@@ -8,7 +8,7 @@ import {
   ReactFlowProvider,
   useReactFlow
 } from '@xyflow/react'
-import { Save, Plus, Sparkles, Box, Layers, Film, AlertTriangle, X } from 'lucide-react'
+import { Save, Check, Sparkles, Box, Layers, Film, AlertTriangle, X } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { CustomNodeType } from '../types/workbench'
 import { RadialMenu } from './RadialMenu'
@@ -67,68 +67,58 @@ const CanvasInner: React.FC = () => {
   }
 
   return (
-    <div className="relative w-full h-full bg-[#0b0d13]">
-      {/* 画布顶部浮动工具栏 */}
-      <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#151821]/90 backdrop-blur border border-white/10 shadow-lg">
-          <span className="text-[11px] text-slate-400 px-1">右键画布呼出径向菜单</span>
-          <div className="h-3.5 w-px bg-white/10 mx-1" />
-          <button
-            onClick={() => addNodeAt('aiGenerate', { x: 420, y: 260 })}
-            className="text-[11px] px-2 py-1 rounded-lg bg-white/5 hover:bg-indigo-500/30 text-slate-200 flex items-center gap-1"
-          >
-            <Sparkles className="w-3 h-3 text-indigo-400" /> +AI绘图
-          </button>
-          <button
-            onClick={() => addNodeAt('preview3d', { x: 240, y: 260 })}
-            className="text-[11px] px-2 py-1 rounded-lg bg-white/5 hover:bg-emerald-500/30 text-slate-200 flex items-center gap-1"
-          >
-            <Box className="w-3 h-3 text-emerald-400" /> +3D预览
-          </button>
-          <button
-            onClick={() => addNodeAt('skillPipeline', { x: 560, y: 260 })}
-            className="text-[11px] px-2 py-1 rounded-lg bg-white/5 hover:bg-violet-500/30 text-slate-200 flex items-center gap-1"
-          >
-            <Layers className="w-3 h-3 text-violet-400" /> +5步Skill
-          </button>
-          <button
-            onClick={() => addNodeAt('storyboard', { x: 760, y: 260 })}
-            className="text-[11px] px-2 py-1 rounded-lg bg-white/5 hover:bg-fuchsia-500/30 text-slate-200 flex items-center gap-1"
-          >
-            <Film className="w-3 h-3 text-fuchsia-400" /> +分镜板
-          </button>
+    <div className="relative w-full h-full bg-[#09090b]">
+      {/* 极简浮动工具条 */}
+      <div className="absolute top-3.5 left-3.5 right-3.5 z-10 flex items-center justify-between pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#141418]/92 backdrop-blur-md border border-white/[0.08] shadow-xl">
+          <span className="text-[11px] text-[#71717a] px-2">右键呼出径向菜单</span>
+          <div className="h-3.5 w-px bg-white/[0.08] mx-0.5" />
+          {[
+            { type: 'preview3d' as const, label: '3D 预览', icon: <Box className="w-3.5 h-3.5 text-[#6ee7b7]" />, x: 240 },
+            { type: 'aiGenerate' as const, label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5 text-[#d4b483]" />, x: 420 },
+            { type: 'skillPipeline' as const, label: '5步流水线', icon: <Layers className="w-3.5 h-3.5 text-[#a1a1aa]" />, x: 560 },
+            { type: 'storyboard' as const, label: '分镜剪映', icon: <Film className="w-3.5 h-3.5 text-[#a1a1aa]" />, x: 760 }
+          ].map((btn) => (
+            <button
+              key={btn.type}
+              onClick={() => addNodeAt(btn.type, { x: btn.x, y: 260 })}
+              className="text-[11px] px-2.5 py-1 rounded-lg hover:bg-[#1b1b21] text-[#d4d4d8] hover:text-[#f4f4f5] flex items-center gap-1.5 transition cursor-pointer"
+            >
+              {btn.icon}
+              <span>{btn.label}</span>
+            </button>
+          ))}
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
-          {/* 端口契约图例 */}
-          <div className="hidden xl:flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-[#151821]/90 border border-white/10 text-[10px] text-slate-400">
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-cyan-400" /> planAsset
+          <div className="hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#141418]/92 border border-white/[0.08] text-[10px] font-mono text-[#a1a1aa]">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#5eead4]" /> planAsset
             </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-400" /> scene
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#6ee7b7]" /> scene
             </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-indigo-400" /> renderBundle
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[#d4b483]" /> renderBundle
             </span>
           </div>
 
           <button
             onClick={handleSave}
-            className="px-3 py-1.5 rounded-xl bg-[#151821]/90 hover:bg-indigo-600 border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 shadow-lg transition"
+            className="px-3.5 py-1.5 rounded-xl bg-[#141418]/92 hover:bg-[#1b1b21] border border-white/[0.10] text-xs text-[#f4f4f5] flex items-center gap-1.5 shadow-xl transition cursor-pointer"
           >
-            {savedToast ? <Plus className="w-3.5 h-3.5 text-emerald-400" /> : <Save className="w-3.5 h-3.5" />}
-            {savedToast ? '已原子保存到工作区' : '保存画布'}
+            {savedToast ? <Check className="w-3.5 h-3.5 text-[#6ee7b7]" /> : <Save className="w-3.5 h-3.5 text-[#d4b483]" />}
+            <span>{savedToast ? '已原子保存' : '保存画布'}</span>
           </button>
         </div>
       </div>
 
       {/* 错连端口拒绝提示条 */}
       {connectionError && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 px-3.5 py-2 rounded-xl bg-rose-950/95 border border-rose-500/50 text-xs text-rose-100 shadow-2xl flex items-center gap-2">
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2.5 rounded-xl bg-[#1c1315]/95 border border-rose-500/40 text-xs text-rose-200 shadow-2xl flex items-center gap-2.5 backdrop-blur-md">
           <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
           <span>{connectionError}</span>
-          <button onClick={clearConnectionError} className="text-rose-300 hover:text-white">
+          <button onClick={clearConnectionError} className="text-rose-300 hover:text-white cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -145,14 +135,13 @@ const CanvasInner: React.FC = () => {
         fitView
         colorMode="dark"
       >
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#262c3d" />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#27272a" />
         <Controls />
         <MiniMap
           nodeColor={(n) => {
-            if (n.type === 'preview3d') return '#34d399'
-            if (n.type === 'relight') return '#fbbf24'
-            if (n.type === 'storyboard') return '#e879f9'
-            return '#6366f1'
+            if (n.type === 'preview3d') return '#6ee7b7'
+            if (n.type === 'imageInput') return '#5eead4'
+            return '#d4b483'
           }}
         />
       </ReactFlow>

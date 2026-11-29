@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Cpu, Workflow, Columns2, Settings, Sparkles, Presentation } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Compass } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { Sidebar } from './components/Sidebar'
 import { CodeModePanel } from './components/CodeModePanel'
@@ -42,59 +42,59 @@ export const App: React.FC = () => {
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0a0b0f] text-slate-100 overflow-hidden">
-      {/* 顶部跨平台标题栏（兼容 macOS 红绿灯与 Windows） */}
-      <header className="app-drag-region h-12 shrink-0 px-4 pl-20 bg-[#101218] border-b border-white/10 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-indigo-500 to-cyan-400 flex items-center justify-center shadow">
-            <Sparkles className="w-3.5 h-3.5 text-white" />
+    <div className="h-screen w-screen flex flex-col bg-[#09090b] text-[#f4f4f5] overflow-hidden">
+      {/* 极简工业级顶栏（Obsidian & Warm Brass） */}
+      <header className="app-drag-region h-13 py-2 shrink-0 px-4 pl-20 bg-[#0e0e11] border-b border-white/[0.07] flex items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-[#1b1b21] border border-[#d4b483]/35 flex items-center justify-center shadow-inner">
+            <Compass className="w-3.5 h-3.5 text-[#d4b483]" />
           </div>
-          <span className="text-sm font-bold tracking-wide">造境工作台</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">v0.1 Desktop</span>
+          <div className="flex items-baseline gap-2">
+            <span className="font-editorial text-[15px] font-semibold tracking-wider text-[#f4f4f5]">造境</span>
+            <span className="text-[10px] tracking-[0.22em] uppercase text-[#a1a1aa]">STUDIO</span>
+          </div>
         </div>
 
-        {/* 双引擎模式切换器 */}
-        <div className="app-no-drag flex items-center gap-1 p-1 rounded-xl bg-[#0a0b0f] border border-white/10">
-          <button
-            onClick={() => setViewMode('code')}
-            className={`px-3 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
-              viewMode === 'code' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5" /> Code 模式
-          </button>
-          <button
-            onClick={() => setViewMode('split')}
-            className={`px-3 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
-              viewMode === 'split' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Columns2 className="w-3.5 h-3.5" /> 双屏联动
-          </button>
-          <button
-            onClick={() => setViewMode('canvas')}
-            className={`px-3 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition ${
-              viewMode === 'canvas' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            <Workflow className="w-3.5 h-3.5" /> 自由画布
-          </button>
+        {/* 精密三态分段控制器 */}
+        <div className="app-no-drag flex items-center gap-0.5 p-1 rounded-full bg-[#141418] border border-white/[0.08]">
+          {[
+            { id: 'code' as const, label: '智能体', icon: <Cpu className="w-3.5 h-3.5" /> },
+            { id: 'split' as const, label: '双屏协同', icon: <Columns2 className="w-3.5 h-3.5" /> },
+            { id: 'canvas' as const, label: '无限画布', icon: <Workflow className="w-3.5 h-3.5" /> }
+          ].map((tab) => {
+            const active = viewMode === tab.id
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setViewMode(tab.id)}
+                className={`px-3.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                  active
+                    ? 'bg-[#d4b483] text-[#09090b] shadow-sm'
+                    : 'text-[#a1a1aa] hover:text-[#f4f4f5]'
+                }`}
+              >
+                {tab.icon}
+                <span>{tab.label}</span>
+              </button>
+            )
+          })}
         </div>
 
         <div className="app-no-drag flex items-center gap-2">
           <button
             onClick={handleExportDeck}
             disabled={exportingDeck}
-            className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-[#d4b483]/12 hover:bg-[#d4b483]/20 border border-[#d4b483]/30 text-xs text-[#e4c99b] font-medium flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
           >
             <Presentation className="w-3.5 h-3.5" />
-            {exportingDeck ? '生成汇报中...' : '一键导出汇报 PPT'}
+            <span>{exportingDeck ? '生成提案中...' : '导出提案 PPT'}</span>
           </button>
           <button
             onClick={() => setSettingsOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-lg bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.08] text-xs text-[#d4d4d8] flex items-center gap-1.5 transition cursor-pointer"
           >
-            <Settings className="w-3.5 h-3.5" /> 模型与桥接配置
+            <Settings className="w-3.5 h-3.5 text-[#a1a1aa]" />
+            <span>算力与桥接</span>
           </button>
         </div>
       </header>
@@ -105,7 +105,7 @@ export const App: React.FC = () => {
 
         <div className="flex-1 flex min-w-0">
           {(viewMode === 'code' || viewMode === 'split') && (
-            <div className={viewMode === 'split' ? 'w-[42%] min-w-[380px] h-full' : 'w-full h-full'}>
+            <div className={viewMode === 'split' ? 'w-[41%] min-w-[390px] h-full' : 'w-full h-full'}>
               <CodeModePanel />
             </div>
           )}

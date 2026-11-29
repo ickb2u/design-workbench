@@ -100,17 +100,18 @@ export function createStarterFloorplanScene(
     walls: [
       { wallId: 'w-south', startVertexId: 'v1', endVertexId: 'v2', thicknessMm: 240, heightMm: wallHeightMm },
       { wallId: 'w-east', startVertexId: 'v2', endVertexId: 'v3', thicknessMm: 240, heightMm: wallHeightMm },
-      { wallId: 'w-north', startVertexId: 'v3', endVertexId: 'v4', thicknessMm: 240, heightMm: wallHeightMm },
+      { wallId: 'w-north-east', startVertexId: 'v3', endVertexId: 'v5', thicknessMm: 240, heightMm: wallHeightMm },
+      { wallId: 'w-north-west', startVertexId: 'v5', endVertexId: 'v4', thicknessMm: 240, heightMm: wallHeightMm },
       { wallId: 'w-west', startVertexId: 'v4', endVertexId: 'v1', thicknessMm: 240, heightMm: wallHeightMm },
       { wallId: 'w-t-divider', startVertexId: 'v5', endVertexId: 'v6', thicknessMm: 180, heightMm: wallHeightMm }
     ],
     openings: [
       {
         openingId: 'win-main',
-        wallId: 'w-north',
+        wallId: 'w-north-west',
         kind: 'window',
-        startMm: 900,
-        endMm: 2500,
+        startMm: 600,
+        endMm: 2200,
         bottomMm: 850,
         topMm: 2250
       },

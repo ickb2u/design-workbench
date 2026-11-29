@@ -17,10 +17,18 @@ const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWor
     ? join(process.resourcesPath, 'blender', 'blender_build_scene.py')
     : join(__dirname, '../../scripts/blender_build_scene.py')
 })
-const gateway = new ModelGateway((ref, session) => {
-  if (!session) throw new Error('A project session is required to consume a render bundle')
-  return workspace.readRenderBundle(ref, session)
-})
+const gateway = new ModelGateway(
+  (ref, session) => {
+    if (!session) throw new Error('A project session is required to consume a render bundle')
+    return workspace.readRenderBundle(ref, session)
+  },
+  undefined,
+  undefined,
+  (ref, type, session) => {
+    if (!session) return Promise.resolve(null)
+    return workspace.readRenderChannel(ref, type, session)
+  }
+)
 
 async function readAssetPreview(ref: PlanAssetRef, session: ProjectSession, kind: AssetPreviewKind = 'thumbnail'): Promise<AssetPreview | null> {
   if (kind === 'preview') return workspace.readAssetPreview(ref, session)

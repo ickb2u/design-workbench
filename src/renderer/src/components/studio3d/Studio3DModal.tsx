@@ -469,15 +469,51 @@ export const Studio3DModal: React.FC = () => {
         setDrawStartMm([xMm, yMm])
         setStatusMsg('已设墙体起点，点击终点完成补墙（自动吸附已有端点）')
       } else {
-        const findSnap = (pt: [number, number]) =>
-          scene.vertices.find((v) => Math.hypot(v.xMm - pt[0], v.yMm - pt[1]) <= 260)
-        const snapA = findSnap(drawStartMm)
-        const snapB = findSnap([xMm, yMm])
+        const vMap = new Map(scene.vertices.map((v) => [v.vertexId, v]))
         const ops: Parameters<typeof applyScenePatch>[1]['operations'] = []
-        const idA = snapA?.vertexId ?? `v_${Date.now()}_a`
-        const idB = snapB?.vertexId ?? `v_${Date.now()}_b`
-        if (!snapA) ops.push({ type: 'putVertex', vertex: { vertexId: idA, xMm: drawStartMm[0], yMm: drawStartMm[1] } })
-        if (!snapB) ops.push({ type: 'putVertex', vertex: { vertexId: idB, xMm, yMm } })
+        const splitWallIds = new Set<string>()
+
+        const resolveEndpoint = (pt: [number, number], suffix: string): string => {
+          // 1. 优先吸附已有顶点（L/T 接头端点）
+          const snapV = scene.vertices.find((v) => Math.hypot(v.xMm - pt[0], v.yMm - pt[1]) <= 260)
+          if (snapV) return snapV.vertexId
+
+          // 2. 若落在已有墙体中段，自动拆墙生成 T 接头共享顶点（无感 T 接头）
+          for (const w of scene.walls) {
+            if (splitWallIds.has(w.wallId)) continue
+            const a = vMap.get(w.startVertexId)
+            const b = vMap.get(w.endVertexId)
+            if (!a || !b) continue
+            const len = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm)
+            if (len < 600) continue
+            const ux = (b.xMm - a.xMm) / len
+            const uy = (b.yMm - a.yMm) / len
+            const proj = (pt[0] - a.xMm) * ux + (pt[1] - a.yMm) * uy
+            if (proj <= 260 || proj >= len - 260) continue
+            const perp = Math.hypot(pt[0] - (a.xMm + ux * proj), pt[1] - (a.yMm + uy * proj))
+            if (perp <= 240) {
+              const splitVertexId = `v_t_${Date.now()}_${suffix}`
+              const newWallId = `${w.wallId}_s_${suffix}`
+              splitWallIds.add(w.wallId)
+              ops.push({
+                type: 'splitWall',
+                wallId: w.wallId,
+                vertexId: splitVertexId,
+                newWallId,
+                atMm: Math.round(proj)
+              })
+              return splitVertexId
+            }
+          }
+
+          // 3. 自由空间新建顶点
+          const newId = `v_${Date.now()}_${suffix}`
+          ops.push({ type: 'putVertex', vertex: { vertexId: newId, xMm: pt[0], yMm: pt[1] } })
+          return newId
+        }
+
+        const idA = resolveEndpoint(drawStartMm, 'a')
+        const idB = resolveEndpoint([xMm, yMm], 'b')
         ops.push({
           type: 'putWall',
           wall: {

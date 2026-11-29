@@ -9,18 +9,18 @@ interface RadialMenuProps {
   onClose: () => void
 }
 
-const ITEMS: Array<{ type: CustomNodeType; label: string; icon: React.ReactNode; color: string }> = [
-  { type: 'imageInput', label: '图片输入', icon: <ImageIcon className="w-3.5 h-3.5" />, color: 'text-cyan-300' },
-  { type: 'aiGenerate', label: 'AI 绘图', icon: <Sparkles className="w-3.5 h-3.5" />, color: 'text-indigo-300' },
-  { type: 'preview3d', label: '3D 预览', icon: <Box className="w-3.5 h-3.5" />, color: 'text-emerald-300' },
-  { type: 'relight', label: '重打光', icon: <Sun className="w-3.5 h-3.5" />, color: 'text-amber-300' },
-  { type: 'camera', label: 'AI 摄像机', icon: <Camera className="w-3.5 h-3.5" />, color: 'text-sky-300' },
-  { type: 'storyboard', label: '分镜板', icon: <Film className="w-3.5 h-3.5" />, color: 'text-fuchsia-300' },
-  { type: 'skillPipeline', label: '5步Skill', icon: <Layers className="w-3.5 h-3.5" />, color: 'text-violet-300' }
+const ITEMS: Array<{ type: CustomNodeType; label: string; icon: React.ReactNode }> = [
+  { type: 'imageInput', label: '平面输入', icon: <ImageIcon className="w-3.5 h-3.5 text-[#5eead4]" /> },
+  { type: 'aiGenerate', label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5 text-[#d4b483]" /> },
+  { type: 'preview3d', label: '3D 预览', icon: <Box className="w-3.5 h-3.5 text-[#6ee7b7]" /> },
+  { type: 'relight', label: '重打光', icon: <Sun className="w-3.5 h-3.5 text-[#d4b483]" /> },
+  { type: 'camera', label: 'AI 摄像机', icon: <Camera className="w-3.5 h-3.5 text-[#a1a1aa]" /> },
+  { type: 'storyboard', label: '分镜剪映', icon: <Film className="w-3.5 h-3.5 text-[#a1a1aa]" /> },
+  { type: 'skillPipeline', label: '5步流水线', icon: <Layers className="w-3.5 h-3.5 text-[#d4b483]" /> }
 ]
 
 export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose }) => {
-  const radius = 92
+  const radius = 94
 
   return (
     <div
@@ -31,13 +31,8 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
         onClose()
       }}
     >
-      <div
-        className="absolute"
-        style={{ left: x, top: y }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* 中心圆环提示 */}
-        <div className="absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full bg-[#151821]/95 border border-indigo-400/40 shadow-2xl flex items-center justify-center text-[10px] text-slate-300 text-center leading-tight pointer-events-none">
+      <div className="absolute" style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+        <div className="absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full bg-[#141418]/95 border border-[#d4b483]/35 shadow-2xl flex items-center justify-center text-[10px] text-[#d4b483] text-center leading-tight pointer-events-none backdrop-blur-md">
           新建<br />节点
         </div>
 
@@ -53,9 +48,9 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
                 onClose()
               }}
               style={{ transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))` }}
-              className="absolute px-2.5 py-1.5 rounded-full bg-[#181c27]/95 hover:bg-indigo-600 border border-white/15 hover:border-indigo-300 shadow-xl flex items-center gap-1.5 text-xs text-slate-100 whitespace-nowrap transition-colors"
+              className="absolute px-3 py-1.5 rounded-full bg-[#141418]/95 hover:bg-[#23232b] border border-white/[0.12] hover:border-[#d4b483]/50 shadow-2xl flex items-center gap-1.5 text-xs text-[#f4f4f5] whitespace-nowrap transition-colors backdrop-blur-md cursor-pointer"
             >
-              <span className={item.color}>{item.icon}</span>
+              {item.icon}
               <span>{item.label}</span>
             </button>
           )

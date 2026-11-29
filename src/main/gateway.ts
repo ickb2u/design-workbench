@@ -26,6 +26,12 @@ type BundleResolver = (
   session?: ProjectSession
 ) => RenderBundle | null | Promise<RenderBundle | null>
 
+type ChannelReader = (
+  ref: RenderBundleRef,
+  type: 'rgb' | 'depth' | 'annotations' | 'annotation-overlay',
+  session?: ProjectSession
+) => Promise<{ bytes: Uint8Array; mimeType: string } | null>
+
 const DEFAULT_MAGPIE_IMAGE_MODEL = 'gptfree-pool/gpt-image-2'
 const MAGPIE_TIMEOUT_MS = 120_000
 
@@ -106,7 +112,8 @@ export class ModelGateway {
   constructor(
     private readonly resolveBundle?: BundleResolver,
     private readonly imageTimeoutMs = MAGPIE_TIMEOUT_MS,
-    skillsDir?: string
+    skillsDir?: string,
+    private readonly readChannel?: ChannelReader
   ) {
     this.orchestrator = new AgentOrchestrator({
       getConfig: () => this.getConfig(),
@@ -257,18 +264,110 @@ export class ModelGateway {
     }
   }
 
+  private async editMagpieWithStructureImage(
+    endpoint: string,
+    prompt: string,
+    model: string,
+    count: number,
+    ratio: string,
+    title: string,
+    referencePng: Uint8Array
+  ): Promise<GeneratedImage[]> {
+    let url: URL
+    try {
+      url = new URL(endpoint)
+      url.pathname = `${url.pathname.replace(/\/+$/, '')}/images/edits`
+    } catch {
+      throw new Error('Invalid Magpie HTTP endpoint')
+    }
+    const form = new FormData()
+    form.append('model', magpieImageModel(model))
+    form.append('prompt', prompt.trim())
+    form.append('n', String(count))
+    form.append('size', magpieImageSize(ratio))
+    const blobBytes = new Uint8Array(referencePng.byteLength)
+    blobBytes.set(referencePng)
+    form.append('image', new Blob([blobBytes], { type: 'image/png' }), 'whitebox_structure.png')
+
+    const signal = AbortSignal.timeout(this.imageTimeoutMs)
+    const response = await fetch(url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Authorization': 'Bearer magpie',
+        'x-openai-actor-authorization': 'magpie'
+      },
+      body: form,
+      signal
+    })
+    const raw = await response.text()
+    let payload: { error?: { message?: unknown }; data?: Array<{ b64_json?: unknown; url?: unknown } | null> } | null = null
+    try {
+      payload = JSON.parse(raw)
+    } catch {
+      if (response.ok) throw new Error('Magpie edits returned invalid JSON')
+    }
+    if (!response.ok || payload?.error || !Array.isArray(payload?.data) || payload.data.length === 0) {
+      throw new Error(`Magpie /images/edits failed (HTTP ${response.status})`)
+    }
+    return payload.data.slice(0, count).map((entry, index) => ({
+      id: randomUUID(),
+      title: `${title} · 结构锁定 #${index + 1}`,
+      url: magpieImageUrl(entry)
+    }))
+  }
+
   async generateImages(request: GenerateImagesRequest): Promise<GenerateImagesResult> {
     const { mode, gptPoolEndpoint } = this.config
     const count = Number.isFinite(request.count) ? Math.min(Math.max(Math.trunc(request.count), 1), 9) : 1
     if (mode === 'live') {
       if (request.renderBundleRef !== undefined) {
         const consumption = await this.validateConsumption(request)
-        return {
-          images: [], simulationStatus: 'live',
-          consumption: consumption.status === 'validated'
-            ? { status: 'rejected', bundleId: consumption.bundleId, reason: 'Magpie image generations accepts text prompts. RGB and Depth inputs require a separate adapter.' }
-            : consumption
+        if (consumption.status !== 'validated') {
+          return { images: [], simulationStatus: 'live', consumption }
         }
+        if (!this.readChannel) {
+          return {
+            images: [],
+            simulationStatus: 'live',
+            consumption: {
+              status: 'rejected',
+              bundleId: consumption.bundleId,
+              reason: 'Magpie image generations accepts text prompts. RGB and Depth inputs require a separate adapter.'
+            }
+          }
+        }
+        // 读取白模 RGB（优先带红字标注的叠图）与结构化家具清单，锁定空间结构生图
+        const overlay = await this.readChannel(request.renderBundleRef, 'annotation-overlay', request.session)
+        const rgb = overlay ?? (await this.readChannel(request.renderBundleRef, 'rgb', request.session))
+        const annRaw = await this.readChannel(request.renderBundleRef, 'annotations', request.session)
+        let structureHint = ''
+        if (annRaw) {
+          try {
+            const parsed = JSON.parse(new TextDecoder().decode(annRaw.bytes)) as { annotations?: Array<{ text: string }> }
+            const names = (parsed.annotations ?? []).map((a) => a.text).filter(Boolean)
+            if (names.length > 0) {
+              structureHint = ` Strictly preserve exact room geometry, ceiling height, window cutout position and furniture layout: ${names.join(', ')}.`
+            }
+          } catch {
+            // ignore malformed annotation JSON
+          }
+        }
+        const enrichedPrompt = `${request.prompt.trim()}.${structureHint} Realistic interior architectural photography, no text, no watermark.`
+        if (rgb) {
+          try {
+            const images = await this.editMagpieWithStructureImage(
+              gptPoolEndpoint, enrichedPrompt, request.model, count, request.ratio, request.nodeType, rgb.bytes
+            )
+            return { images, simulationStatus: 'live', consumption }
+          } catch {
+            // 若上游网关暂未开放 /images/edits，平滑回退到带结构锚定约束的文生图
+          }
+        }
+        const images = await this.generateMagpieImages(
+          gptPoolEndpoint, enrichedPrompt, request.model, count, request.ratio, request.nodeType
+        )
+        return { images, simulationStatus: 'live', consumption }
       }
       const images = await this.generateMagpieImages(
         gptPoolEndpoint, request.prompt, request.model, count, request.ratio, request.nodeType
