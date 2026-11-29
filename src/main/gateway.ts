@@ -1,0 +1,120 @@
+export interface GatewayConfig {
+  mode: 'mock' | 'live'
+  gptPoolEndpoint: string
+  gptPoolKeysCount: number
+  deepseekHarnessEndpoint: string
+  deepseekModel: string
+  imageProvider: string
+  videoProvider: string
+  comfyuiEndpoint: string
+  blenderMcpEndpoint: string
+  jianyingDraftDir: string
+}
+
+function makeArchitecturalPlaceholderSvg(title: string, subtitle: string, hueA: number, hueB: number): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="hsl(${hueA}, 28%, 16%)"/>
+        <stop offset="100%" stop-color="hsl(${hueB}, 32%, 10%)"/>
+      </linearGradient>
+    </defs>
+    <rect width="800" height="450" fill="url(#bg)"/>
+    <g stroke="rgba(255,255,255,0.08)" stroke-width="1">
+      <line x1="0" y1="300" x2="800" y2="300"/>
+      <line x1="160" y1="80" x2="160" y2="300"/>
+      <line x1="640" y1="80" x2="640" y2="300"/>
+      <line x1="160" y1="80" x2="640" y2="80"/>
+      <line x1="0" y1="450" x2="160" y2="300"/>
+      <line x1="800" y1="450" x2="640" y2="300"/>
+    </g>
+    <rect x="230" y="135" width="340" height="145" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.18)"/>
+    <text x="400" y="205" fill="#f8fafc" font-size="24" font-family="system-ui, sans-serif" font-weight="600" text-anchor="middle">${title}</text>
+    <text x="400" y="238" fill="#94a3b8" font-size="14" font-family="system-ui, sans-serif" text-anchor="middle">${subtitle}</text>
+    <text x="400" y="410" fill="#64748b" font-size="12" font-family="monospace" text-anchor="middle">MOCK PREVIEW · READY FOR GPT POOL &amp; DEEPSEEK HARNESS</text>
+  </svg>`
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+}
+
+export class ModelGateway {
+  private config: GatewayConfig = {
+    mode: 'mock',
+    gptPoolEndpoint: 'http://127.0.0.1:8080/v1',
+    gptPoolKeysCount: 0,
+    deepseekHarnessEndpoint: 'http://127.0.0.1:8081/v1',
+    deepseekModel: 'deepseek-reasoner',
+    imageProvider: 'gpt-image / nano-banana-2 (可插拔)',
+    videoProvider: 'veo-3.1 / seedance-2.0 (可插拔)',
+    comfyuiEndpoint: 'http://127.0.0.1:8188',
+    blenderMcpEndpoint: 'tcp://127.0.0.1:9876',
+    jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft'
+  }
+
+  getConfig(): GatewayConfig {
+    return { ...this.config }
+  }
+
+  updateConfig(partial: Partial<GatewayConfig>): GatewayConfig {
+    this.config = { ...this.config, ...partial }
+    return this.getConfig()
+  }
+
+  async runAgentTask(request: { prompt: string; skill?: string; attachments?: string[] }) {
+    // 后期接入真实 DeepSeek Harness + GPT 号池时，在此替换为真实流式编排调用
+    await new Promise((r) => setTimeout(r, 650))
+
+    const loadedSkills = [
+      'interior-design-director',
+      'style-ref-extract-zh',
+      'design-image-prompting',
+      'consistency-qa-loop'
+    ]
+
+    const spaces = [
+      { title: '客厅主视角 · 自然采光', hueA: 32, hueB: 215 },
+      { title: '客餐厅联动 · 材质一致', hueA: 28, hueB: 200 },
+      { title: '开放式厨房 · 岛台细节', hueA: 38, hueB: 195 },
+      { title: '主卧套间 · 静谧木饰面', hueA: 24, hueB: 225 }
+    ]
+
+    const images = spaces.map((s, idx) => ({
+      id: `gen_${Date.now()}_${idx}`,
+      title: s.title,
+      url: makeArchitecturalPlaceholderSvg(
+        s.title,
+        `Skill: ${request.skill || '全链路出图'} · 16:9 · 2K`,
+        s.hueA,
+        s.hueB
+      )
+    }))
+
+    return {
+      status: 'completed',
+      provider: this.config.mode === 'mock' ? 'Mock Harness (待接入 DeepSeek + GPT号池)' : 'Live Gateway',
+      loadedSkills,
+      steps: [
+        `[Harness] 解析用户意图与上传平面图，激活技能组: ${loadedSkills.join(', ')}`,
+        `[Style Extract] 提取材质/色温/光影锚点：胡桃木饰面 + 微水泥 + 3500K 暖光`,
+        `[Render Batch] 并发调度 ${images.length} 个空间视角渲染（16:9 / 2K）`,
+        `[Vision QA] 多视角一致性检查通过（地板纹理、主吊顶与光影方向匹配度 96%）`
+      ],
+      summary: `已完成「${request.prompt.slice(0, 28)}」的演示方案生成，共输出 ${images.length} 张风格一致的效果图。你可以点击任意图片「同步到画布」进行重打光、换家具或 3D 预览精修。`,
+      images
+    }
+  }
+
+  async generateImages(request: { prompt: string; count: number; ratio: string; model: string; nodeType: string }) {
+    await new Promise((r) => setTimeout(r, 500))
+    const count = Math.min(Math.max(request.count || 1, 1), 9)
+    return Array.from({ length: count }).map((_, i) => ({
+      id: `node_img_${Date.now()}_${i}`,
+      title: `${request.nodeType} #${i + 1}`,
+      url: makeArchitecturalPlaceholderSvg(
+        `${request.nodeType} · 方案 ${i + 1}`,
+        `${request.model} · ${request.ratio} · ${(request.prompt || '默认空间风格').slice(0, 18)}`,
+        200 + i * 18,
+        240 + i * 12
+      )
+    }))
+  }
+}

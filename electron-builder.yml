@@ -1,0 +1,20 @@
+appId: com.designworkbench.app
+productName: 造境工作台
+directories:
+  buildResources: build
+  output: dist
+files:
+  - "out/**"
+  - "package.json"
+mac:
+  category: public.app-category.graphics-design
+  target:
+    - dmg
+    - zip
+win:
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
