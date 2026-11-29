@@ -97,6 +97,7 @@ interface WorkbenchState {
   scenes: SceneRef[]
   renderBundles: Array<{ ref: RenderBundleRef; status: 'current' | 'stale' }>
   connectionError: string | null
+  activeStudioNodeId: string | null
   viewMode: ViewMode
   settingsOpen: boolean
   gatewayConfig: GatewaySettings
@@ -108,6 +109,9 @@ interface WorkbenchState {
   edges: Edge[]
 
   initWorkspace: () => Promise<void>
+  refreshProjectSnapshot: () => Promise<void>
+  openStudio3D: (nodeId: string) => void
+  closeStudio3D: () => void
   setViewMode: (mode: ViewMode) => void
   setSettingsOpen: (open: boolean) => void
   clearConnectionError: () => void
@@ -189,6 +193,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   scenes: [],
   renderBundles: [],
   connectionError: null,
+  activeStudioNodeId: null,
   viewMode: 'split',
   settingsOpen: false,
   gatewayConfig: DEFAULT_GATEWAY,
@@ -222,6 +227,23 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     ])
     if (!get().projectSession) set({ ...restoreProject(snapshot, true), gatewayConfig: cfg })
   },
+
+  refreshProjectSnapshot: async () => {
+    if (!window.workbenchApi) return
+    const { projectSession } = get()
+    if (!projectSession) return
+    const snapshot = await window.workbenchApi.workspace.getSnapshot(projectSession)
+    if (get().projectSession === projectSession) {
+      set({
+        scenes: snapshot.scenes ?? [],
+        renderBundles: snapshot.renderBundles ?? [],
+        assets: snapshot.assets.map(mapLocalAsset)
+      })
+    }
+  },
+
+  openStudio3D: (nodeId) => set({ activeStudioNodeId: nodeId }),
+  closeStudio3D: () => set({ activeStudioNodeId: null }),
 
   setViewMode: (viewMode) => set({ viewMode }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),

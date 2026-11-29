@@ -1,12 +1,13 @@
 import React from 'react'
 import { Handle, Position, NodeProps } from '@xyflow/react'
-import { Box, Plus, Link2 } from 'lucide-react'
+import { Box, Plus, Link2, Maximize2 } from 'lucide-react'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import { resolveUpstreamRef } from '../../utils/portRegistry'
 import type { RenderBundleRef, SceneRef } from '../../../../shared/sceneContract'
 
 export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
   const updateNodeData = useWorkbenchStore((s) => s.updateNodeData)
+  const openStudio3D = useWorkbenchStore((s) => s.openStudio3D)
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const renderBundles = useWorkbenchStore((s) => s.renderBundles)
@@ -15,6 +16,7 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
   const boxes = (data.boxes as string[]) || ['双人沙发', '岛台']
   const sceneRef = data.sceneRef as SceneRef | undefined
   const renderBundleRef = data.renderBundleRef as RenderBundleRef | undefined
+  const thumbnailUrl = (data.thumbnailUrl as string) || ''
 
   const upstreamPlan = resolveUpstreamRef(id, 'planAsset', nodes, edges)
   const matchedBundleStatus = renderBundleRef
@@ -60,31 +62,41 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
           )}
         </div>
 
-        {/* 轻量等轴测线框预览（静态卡片，M2.2 接入单实例 Three.js 工作室） */}
-        <div className="h-28 rounded-lg bg-[#0c1014] border border-white/10 relative flex items-center justify-center overflow-hidden">
-          <svg viewBox="0 0 220 110" className="w-full h-full">
-            <polygon
-              points="110,16 190,46 110,76 30,46"
-              fill="rgba(16,185,129,0.08)"
-              stroke="rgba(52,211,153,0.55)"
-              strokeWidth="1.2"
-            />
-            <polygon
-              points="30,46 110,76 110,98 30,68"
-              fill="rgba(16,185,129,0.14)"
-              stroke="rgba(52,211,153,0.4)"
-              strokeWidth="1"
-            />
-            <polygon
-              points="190,46 110,76 110,98 190,68"
-              fill="rgba(16,185,129,0.05)"
-              stroke="rgba(52,211,153,0.4)"
-              strokeWidth="1"
-            />
-            <text x="110" y="52" textAnchor="middle" fill="#a7f3d0" fontSize="10" fontFamily="monospace">
-              H={wallHeight}mm · {boxes.length} Box
-            </text>
-          </svg>
+        {/* 静态白模缩略图（零 WebGL 上下文占用），点击进入单实例 3D 工作室 */}
+        <div className="h-28 rounded-lg bg-[#0c1014] border border-white/10 relative flex items-center justify-center overflow-hidden group">
+          {thumbnailUrl ? (
+            <img src={thumbnailUrl} alt="3D 白模缩略图" className="w-full h-full object-cover" />
+          ) : (
+            <svg viewBox="0 0 220 110" className="w-full h-full">
+              <polygon
+                points="110,16 190,46 110,76 30,46"
+                fill="rgba(16,185,129,0.08)"
+                stroke="rgba(52,211,153,0.55)"
+                strokeWidth="1.2"
+              />
+              <polygon
+                points="30,46 110,76 110,98 30,68"
+                fill="rgba(16,185,129,0.14)"
+                stroke="rgba(52,211,153,0.4)"
+                strokeWidth="1"
+              />
+              <polygon
+                points="190,46 110,76 110,98 190,68"
+                fill="rgba(16,185,129,0.05)"
+                stroke="rgba(52,211,153,0.4)"
+                strokeWidth="1"
+              />
+              <text x="110" y="52" textAnchor="middle" fill="#a7f3d0" fontSize="10" fontFamily="monospace">
+                H={wallHeight}mm · {boxes.length} Box
+              </text>
+            </svg>
+          )}
+          <button
+            onClick={() => openStudio3D(id)}
+            className="nodrag absolute bottom-1.5 right-1.5 px-2 py-1 rounded-md bg-emerald-600/90 hover:bg-emerald-500 text-[10px] text-white font-medium flex items-center gap-1 shadow"
+          >
+            <Maximize2 className="w-3 h-3" /> 展开 3D 工作室
+          </button>
         </div>
 
         <div className="space-y-1">

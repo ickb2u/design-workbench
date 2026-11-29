@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar'
 import { CodeModePanel } from './components/CodeModePanel'
 import { CanvasWorkspace } from './components/CanvasWorkspace'
 import { SettingsModal } from './components/SettingsModal'
+import { Studio3DModal } from './components/studio3d/Studio3DModal'
 
 export const App: React.FC = () => {
   const { viewMode, setViewMode, setSettingsOpen, initWorkspace } = useWorkbenchStore()
@@ -83,6 +84,7 @@ export const App: React.FC = () => {
       </main>
 
       <SettingsModal />
+      <Studio3DModal />
     </div>
   )
 }
