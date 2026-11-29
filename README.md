@@ -43,4 +43,6 @@ uv --directory vendor/draftseal sync
 node scripts/verify-draftseal.mjs
 ```
 
-> **开源致谢**：离线 CAD/DXF 绘图与 QA 质检能力基于 [luomufanye-cloud/draftseal](https://github.com/luomufanye-cloud/draftseal)（MIT License）。
+> **开源致谢**：
+> - 离线 CAD/DXF 绘图与 QA 质检能力基于 [luomufanye-cloud/draftseal](https://github.com/luomufanye-cloud/draftseal)（MIT License）。
+> - 3D 轻建模工作室内置的 60 项离线程序化家装/家电素材库、贴墙吸附交互与日照/夜景参数体系参考自 [wy51ai/floorplan-3d](https://github.com/wy51ai/floorplan-3d)（MIT License），并已按 `FloorplanSceneIR` 毫米契约完成模块化重构。

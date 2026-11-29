@@ -23,6 +23,7 @@ import {
   generateFurnitureAnnotations,
   rasterizeDepthMm
 } from '../../../../shared/geometry/cameraMath'
+import { buildInteractiveDoorsGroup, buildProceduralFurnitureMesh } from './furnitureMeshBuilder'
 
 export const STUDIO_RENDER_PROFILE: RenderProfile = {
   profileId: 'studio-whitebox-16x9',
@@ -152,11 +153,22 @@ export function createStarterFloorplanScene(
   }
 }
 
-export function buildThreeSceneFromCompiled(compiled: CompiledSceneGeometry): THREE.Group {
+export interface BuildThreeSceneOptions {
+  selectedFurnitureId?: string | null
+  openDoorIds?: Set<string>
+}
+
+export function buildThreeSceneFromCompiled(
+  compiled: CompiledSceneGeometry,
+  floorplan?: FloorplanSceneIR,
+  options: BuildThreeSceneOptions = {}
+): THREE.Group {
   const group = new THREE.Group()
   const buckets = new Map<string, number[]>()
+  const useProceduralFurniture = Boolean(floorplan)
 
   for (const tri of compiled.triangles) {
+    if (useProceduralFurniture && tri.faceTag === 'furniture') continue
     const key = tri.faceTag === 'slab' ? 'slab' : tri.faceTag === 'furniture' ? 'furniture' : 'wall'
     let list = buckets.get(key)
     if (!list) {
@@ -170,8 +182,8 @@ export function buildThreeSceneFromCompiled(compiled: CompiledSceneGeometry): TH
   }
 
   const materials: Record<string, THREE.MeshStandardMaterial> = {
-    wall: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85, metalness: 0.04 }),
-    slab: new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.92, metalness: 0.02 }),
+    wall: new THREE.MeshStandardMaterial({ color: 0xe8e4dc, roughness: 0.86, metalness: 0.03 }),
+    slab: new THREE.MeshStandardMaterial({ color: 0x3b3834, roughness: 0.9, metalness: 0.02 }),
     furniture: new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.65, metalness: 0.08 })
   }
 
@@ -180,10 +192,89 @@ export function buildThreeSceneFromCompiled(compiled: CompiledSceneGeometry): TH
     geom.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3))
     geom.computeVertexNormals()
     const mesh = new THREE.Mesh(geom, materials[key] ?? materials.wall)
+    mesh.castShadow = key !== 'slab'
+    mesh.receiveShadow = true
     group.add(mesh)
   }
 
+  if (floorplan) {
+    const furnRoot = new THREE.Group()
+    furnRoot.name = 'procedural-furniture'
+    for (const box of floorplan.furnitureBoxes) {
+      furnRoot.add(buildProceduralFurnitureMesh(box, options.selectedFurnitureId === box.furnitureId))
+    }
+    group.add(furnRoot)
+    group.add(buildInteractiveDoorsGroup(floorplan, options.openDoorIds ?? new Set()))
+  }
+
   return group
+}
+
+/**
+ * 将第一人称漫游视角（场景毫米坐标 + 水平偏航/俯仰角）转为标准 CameraSpec，
+ * 以便直接锁死并导出 RGB + 16-bit Depth + 自动红字标注机位包。
+ */
+export function cameraSpecFromWalkState(
+  eyeMm: Vec3,
+  yawRad: number,
+  pitchRad: number,
+  cameraId: string
+): CameraSpec {
+  const cosP = Math.cos(pitchRad)
+  const dirX = Math.cos(yawRad) * cosP
+  const dirY = Math.sin(yawRad) * cosP
+  const dirZ = Math.sin(pitchRad)
+  const targetMm: Vec3 = [
+    eyeMm[0] + dirX * 2000,
+    eyeMm[1] + dirY * 2000,
+    eyeMm[2] + dirZ * 2000
+  ]
+  return {
+    cameraId,
+    cameraRevision: 1,
+    positionMm: [Math.round(eyeMm[0]), Math.round(eyeMm[1]), Math.round(eyeMm[2])],
+    orientationXyzw: lookAtQuaternionScene(eyeMm, targetMm),
+    projection: 'perspective',
+    verticalFovDeg: 55,
+    nearMm: 100,
+    farMm: 22000
+  }
+}
+
+/**
+ * 日照时段（07:00-18:00）与夜景暖光照明控制
+ * 参考 wy51ai/floorplan-3d (MIT) 日照太阳高度角与色温映射。
+ */
+export function applyDaylightAndNight(
+  sunLight: THREE.DirectionalLight,
+  hemiLight: THREE.HemisphereLight,
+  nightPointLights: THREE.PointLight[],
+  renderer: THREE.WebGLRenderer,
+  threeScene: THREE.Scene,
+  sunHour: number,
+  isNight: boolean
+): void {
+  const clamped = Math.max(7, Math.min(18, sunHour))
+  const t = (clamped - 6) / 12
+  const az = Math.PI * (0.15 + t * 0.7)
+  const el = Math.sin(Math.PI * t) * 1.05 + 0.15
+  const warm = 1 - Math.sin(Math.PI * t)
+
+  sunLight.position.set(
+    3.2 + Math.cos(az) * 14,
+    Math.sin(el) * 16 + 2.5,
+    -2.6 - Math.sin(az) * 10 + 4
+  )
+  sunLight.color.setHSL(0.09, 0.45 + warm * 0.4, 0.92 - warm * 0.14)
+  sunLight.intensity = isNight ? 0.08 : 1.15 + Math.sin(Math.PI * t) * 1.1
+  hemiLight.intensity = isNight ? 0.22 : 0.82
+
+  for (const pt of nightPointLights) {
+    pt.intensity = isNight ? 5.5 : 0.35
+  }
+
+  threeScene.background = new THREE.Color(isNight ? 0x0b0e17 : 0x161b26)
+  renderer.setClearColor(isNight ? 0x0b0e17 : 0x161b26, 1)
 }
 
 export function applyCameraSpecToThree(camera: THREE.PerspectiveCamera, spec: CameraSpec, profile: RenderProfile): void {
