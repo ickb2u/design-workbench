@@ -8,7 +8,7 @@ import {
   ReactFlowProvider,
   useReactFlow
 } from '@xyflow/react'
-import { Save, Plus, Sparkles, Box, Layers, Film } from 'lucide-react'
+import { Save, Plus, Sparkles, Box, Layers, Film, AlertTriangle, X } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { CustomNodeType } from '../types/workbench'
 import { RadialMenu } from './RadialMenu'
@@ -21,8 +21,17 @@ import { StoryboardNode } from './nodes/StoryboardNode'
 import { SkillPipelineNode } from './nodes/SkillPipelineNode'
 
 const CanvasInner: React.FC = () => {
-  const { nodes, edges, onNodesChange, onEdgesChange, onConnect, addNodeAt, saveCanvasToDisk } =
-    useWorkbenchStore()
+  const {
+    nodes,
+    edges,
+    connectionError,
+    clearConnectionError,
+    onNodesChange,
+    onEdgesChange,
+    onConnect,
+    addNodeAt,
+    saveCanvasToDisk
+  } = useWorkbenchStore()
   const { screenToFlowPosition } = useReactFlow()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [savedToast, setSavedToast] = useState(false)
@@ -90,14 +99,40 @@ const CanvasInner: React.FC = () => {
           </button>
         </div>
 
-        <button
-          onClick={handleSave}
-          className="pointer-events-auto px-3 py-1.5 rounded-xl bg-[#151821]/90 hover:bg-indigo-600 border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 shadow-lg transition"
-        >
-          {savedToast ? <Plus className="w-3.5 h-3.5 text-emerald-400" /> : <Save className="w-3.5 h-3.5" />}
-          {savedToast ? '已保存到工作区' : '保存画布'}
-        </button>
+        <div className="pointer-events-auto flex items-center gap-2">
+          {/* 端口契约图例 */}
+          <div className="hidden xl:flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-[#151821]/90 border border-white/10 text-[10px] text-slate-400">
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-cyan-400" /> planAsset
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-400" /> scene
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-indigo-400" /> renderBundle
+            </span>
+          </div>
+
+          <button
+            onClick={handleSave}
+            className="px-3 py-1.5 rounded-xl bg-[#151821]/90 hover:bg-indigo-600 border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 shadow-lg transition"
+          >
+            {savedToast ? <Plus className="w-3.5 h-3.5 text-emerald-400" /> : <Save className="w-3.5 h-3.5" />}
+            {savedToast ? '已原子保存到工作区' : '保存画布'}
+          </button>
+        </div>
       </div>
+
+      {/* 错连端口拒绝提示条 */}
+      {connectionError && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 px-3.5 py-2 rounded-xl bg-rose-950/95 border border-rose-500/50 text-xs text-rose-100 shadow-2xl flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>{connectionError}</span>
+          <button onClick={clearConnectionError} className="text-rose-300 hover:text-white">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       <ReactFlow
         nodes={nodes}

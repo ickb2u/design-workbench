@@ -1,6 +1,12 @@
+import type {
+  AssetCategory as SharedAssetCategory,
+  GatewayConfig
+} from '../../../shared/bridgeApi'
+import type { PlanAssetRef } from '../../../shared/sceneContract'
+
 export type ViewMode = 'code' | 'canvas' | 'split'
 
-export type AssetCategory = 'floorplans' | 'models3d' | 'renders' | 'videos' | 'presentations'
+export type AssetCategory = SharedAssetCategory
 
 export interface WorkspaceAsset {
   id: string
@@ -8,6 +14,7 @@ export interface WorkspaceAsset {
   category: AssetCategory
   filePath?: string
   previewUrl?: string
+  planAssetRef?: PlanAssetRef
   source: 'local' | 'code' | 'canvas'
   createdAt: string
 }
@@ -32,15 +39,4 @@ export type CustomNodeType =
   | 'storyboard'
   | 'skillPipeline'
 
-export interface GatewaySettings {
-  mode: 'mock' | 'live'
-  gptPoolEndpoint: string
-  gptPoolKeysCount: number
-  deepseekHarnessEndpoint: string
-  deepseekModel: string
-  imageProvider: string
-  videoProvider: string
-  comfyuiEndpoint: string
-  blenderMcpEndpoint: string
-  jianyingDraftDir: string
-}
+export type GatewaySettings = GatewayConfig

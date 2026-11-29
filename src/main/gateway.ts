@@ -1,14 +1,31 @@
-export interface GatewayConfig {
-  mode: 'mock' | 'live'
-  gptPoolEndpoint: string
-  gptPoolKeysCount: number
-  deepseekHarnessEndpoint: string
-  deepseekModel: string
-  imageProvider: string
-  videoProvider: string
-  comfyuiEndpoint: string
-  blenderMcpEndpoint: string
-  jianyingDraftDir: string
+import type {
+  AgentTaskRequest,
+  AgentTaskResult,
+  GatewayConfig,
+  GenerateImagesRequest,
+  GenerateImagesResult,
+  ProjectSession,
+  RenderBundleConsumption
+} from '../shared/bridgeApi'
+import { validateRenderBundle, validateRenderBundleRef } from '../shared/sceneContract'
+import type { RenderBundle, RenderBundleRef } from '../shared/sceneContract'
+
+export const MOCK_RENDER_BUNDLE_CAPABILITIES = {
+  supported: ['rgb', 'depth'],
+  required: ['rgb', 'depth']
+} as const
+
+type BundleResolver = (
+  ref: RenderBundleRef,
+  session?: ProjectSession
+) => RenderBundle | null | Promise<RenderBundle | null>
+
+function escapeXml(value: string): string {
+  return value.replace(/[&<>]/g, (char) => {
+    if (char === '&') return '&amp;'
+    if (char === '<') return '&lt;'
+    return '&gt;'
+  })
 }
 
 function makeArchitecturalPlaceholderSvg(title: string, subtitle: string, hueA: number, hueB: number): string {
@@ -29,17 +46,17 @@ function makeArchitecturalPlaceholderSvg(title: string, subtitle: string, hueA: 
       <line x1="800" y1="450" x2="640" y2="300"/>
     </g>
     <rect x="230" y="135" width="340" height="145" rx="8" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.18)"/>
-    <text x="400" y="205" fill="#f8fafc" font-size="24" font-family="system-ui, sans-serif" font-weight="600" text-anchor="middle">${title}</text>
-    <text x="400" y="238" fill="#94a3b8" font-size="14" font-family="system-ui, sans-serif" text-anchor="middle">${subtitle}</text>
+    <text x="400" y="205" fill="#f8fafc" font-size="24" font-family="system-ui, sans-serif" font-weight="600" text-anchor="middle">${escapeXml(title)}</text>
+    <text x="400" y="238" fill="#94a3b8" font-size="14" font-family="system-ui, sans-serif" text-anchor="middle">${escapeXml(subtitle)}</text>
     <text x="400" y="410" fill="#64748b" font-size="12" font-family="monospace" text-anchor="middle">MOCK PREVIEW · READY FOR GPT POOL &amp; DEEPSEEK HARNESS</text>
   </svg>`
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
 }
 
 export class ModelGateway {
   private config: GatewayConfig = {
     mode: 'mock',
-    gptPoolEndpoint: 'http://127.0.0.1:8080/v1',
+    gptPoolEndpoint: 'http://127.0.0.1:3425/v1',
     gptPoolKeysCount: 0,
     deepseekHarnessEndpoint: 'http://127.0.0.1:8081/v1',
     deepseekModel: 'deepseek-reasoner',
@@ -50,6 +67,8 @@ export class ModelGateway {
     jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft'
   }
 
+  constructor(private readonly resolveBundle?: BundleResolver) {}
+
   getConfig(): GatewayConfig {
     return { ...this.config }
   }
@@ -59,7 +78,7 @@ export class ModelGateway {
     return this.getConfig()
   }
 
-  async runAgentTask(request: { prompt: string; skill?: string; attachments?: string[] }) {
+  async runAgentTask(request: AgentTaskRequest): Promise<AgentTaskResult> {
     // 后期接入真实 DeepSeek Harness + GPT 号池时，在此替换为真实流式编排调用
     await new Promise((r) => setTimeout(r, 650))
 
@@ -90,23 +109,72 @@ export class ModelGateway {
 
     return {
       status: 'completed',
-      provider: this.config.mode === 'mock' ? 'Mock Harness (待接入 DeepSeek + GPT号池)' : 'Live Gateway',
+      provider: 'Mock Harness',
+      simulationStatus: 'simulated',
       loadedSkills,
       steps: [
-        `[Harness] 解析用户意图与上传平面图，激活技能组: ${loadedSkills.join(', ')}`,
-        `[Style Extract] 提取材质/色温/光影锚点：胡桃木饰面 + 微水泥 + 3500K 暖光`,
-        `[Render Batch] 并发调度 ${images.length} 个空间视角渲染（16:9 / 2K）`,
-        `[Vision QA] 多视角一致性检查通过（地板纹理、主吊顶与光影方向匹配度 96%）`
+        `[Harness] 模拟技能调度 · ${loadedSkills.join(', ')}`,
+        '[Style Extract] 演示材质与色温 · 胡桃木、微水泥、3500K 暖光',
+        `[Render Batch] 生成 ${images.length} 张占位预览`,
+        '[Vision QA] 校验未执行'
       ],
-      summary: `已完成「${request.prompt.slice(0, 28)}」的演示方案生成，共输出 ${images.length} 张风格一致的效果图。你可以点击任意图片「同步到画布」进行重打光、换家具或 3D 预览精修。`,
+      summary: `已为「${request.prompt.slice(0, 28)}」生成 ${images.length} 张模拟预览。点击「同步到画布」可继续编辑。`,
       images
     }
   }
 
-  async generateImages(request: { prompt: string; count: number; ratio: string; model: string; nodeType: string }) {
+  private async validateConsumption(request: GenerateImagesRequest): Promise<RenderBundleConsumption> {
+    if (request.renderBundleRef === undefined) return { status: 'not-requested' }
+
+    let bundleId: string | undefined
+    try {
+      const ref = validateRenderBundleRef(request.renderBundleRef)
+      bundleId = ref.bundleId
+      if (!this.resolveBundle) throw new Error('Render bundle resolver is unavailable')
+      const resolved = await this.resolveBundle(ref, request.session)
+      if (!resolved) throw new Error(`Render bundle ${bundleId} was not found`)
+      const bundle = validateRenderBundle(resolved)
+
+      const identityFields = ['projectId', 'bundleId', 'sceneId', 'sceneRevision', 'cameraId', 'cameraRevision'] as const
+      for (const field of identityFields) {
+        if (bundle[field] !== ref[field]) {
+          throw new Error(`Render bundle ${field} mismatch: requested ${ref[field]}, received ${bundle[field]}`)
+        }
+      }
+
+      const channels = MOCK_RENDER_BUNDLE_CAPABILITIES.required.map((requiredType) => {
+        const channel = bundle.channels.find(({ type }) => type === requiredType)
+        if (!channel) throw new Error(`Missing required render channel: ${requiredType}`)
+        return { type: channel.type, assetId: channel.assetId, sha256: channel.sha256, transform: 'none' as const }
+      })
+
+      return {
+        status: 'validated',
+        bundleId: bundle.bundleId,
+        sceneId: bundle.sceneId,
+        sceneRevision: bundle.sceneRevision,
+        cameraId: bundle.cameraId,
+        cameraRevision: bundle.cameraRevision,
+        channels
+      }
+    } catch (error) {
+      return {
+        status: 'rejected',
+        bundleId,
+        reason: error instanceof Error ? error.message : 'Render bundle validation failed'
+      }
+    }
+  }
+
+  async generateImages(request: GenerateImagesRequest): Promise<GenerateImagesResult> {
     await new Promise((r) => setTimeout(r, 500))
-    const count = Math.min(Math.max(request.count || 1, 1), 9)
-    return Array.from({ length: count }).map((_, i) => ({
+    const consumption = await this.validateConsumption(request)
+    if (consumption.status === 'rejected') {
+      return { images: [], simulationStatus: 'simulated', consumption }
+    }
+
+    const count = Number.isFinite(request.count) ? Math.min(Math.max(Math.trunc(request.count), 1), 9) : 1
+    const images = Array.from({ length: count }, (_, i) => ({
       id: `node_img_${Date.now()}_${i}`,
       title: `${request.nodeType} #${i + 1}`,
       url: makeArchitecturalPlaceholderSvg(
@@ -116,5 +184,6 @@ export class ModelGateway {
         240 + i * 12
       )
     }))
+    return { images, simulationStatus: 'simulated', consumption }
   }
 }

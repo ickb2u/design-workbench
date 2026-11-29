@@ -18,6 +18,9 @@ import {
   ViewMode,
   WorkspaceAsset
 } from '../types/workbench'
+import type { LocalAsset, ProjectSession, ProjectSnapshot } from '../../../shared/bridgeApi'
+import type { RenderBundleRef, SceneRef } from '../../../shared/sceneContract'
+import { checkTypedConnection } from '../utils/portRegistry'
 
 const INITIAL_NODES: Node[] = [
   {
@@ -81,14 +84,19 @@ const INITIAL_NODES: Node[] = [
 ]
 
 const INITIAL_EDGES: Edge[] = [
-  { id: 'e-1', source: 'node-input-1', target: 'node-3d-1', animated: true },
-  { id: 'e-2', source: 'node-3d-1', target: 'node-ai-1', animated: true },
-  { id: 'e-3', source: 'node-ai-1', target: 'node-storyboard-1', animated: true }
+  { id: 'e-1', source: 'node-input-1', sourceHandle: 'out:planAsset', target: 'node-3d-1', targetHandle: 'in:planAsset', animated: true },
+  { id: 'e-2', source: 'node-3d-1', sourceHandle: 'out:renderBundle', target: 'node-ai-1', targetHandle: 'in:renderBundle', animated: true },
+  { id: 'e-3', source: 'node-ai-1', sourceHandle: 'out:renderBundle', target: 'node-storyboard-1', targetHandle: 'in:renderBundle', animated: true }
 ]
 
 interface WorkbenchState {
   projectName: string
   projectDir: string
+  projectSession: ProjectSession | null
+  canvasFields: Record<string, unknown>
+  scenes: SceneRef[]
+  renderBundles: Array<{ ref: RenderBundleRef; status: 'current' | 'stale' }>
+  connectionError: string | null
   viewMode: ViewMode
   settingsOpen: boolean
   gatewayConfig: GatewaySettings
@@ -102,6 +110,7 @@ interface WorkbenchState {
   initWorkspace: () => Promise<void>
   setViewMode: (mode: ViewMode) => void
   setSettingsOpen: (open: boolean) => void
+  clearConnectionError: () => void
   selectProjectDir: () => Promise<void>
   openProjectFolder: () => Promise<void>
   importLocalAssets: (category: AssetCategory) => Promise<void>
@@ -110,6 +119,7 @@ interface WorkbenchState {
   setPendingCodePrompt: (text: string) => void
   sendCodePrompt: (prompt: string, skill?: string) => Promise<void>
   syncImageToCanvas: (image: { id: string; title: string; url: string }) => void
+  bindPlanAssetToNode: (nodeId: string, assetId: string) => void
   sendNodeToCode: (label: string, previewUrl?: string) => void
 
   onNodesChange: OnNodesChange
@@ -122,7 +132,7 @@ interface WorkbenchState {
 
 const DEFAULT_GATEWAY: GatewaySettings = {
   mode: 'mock',
-  gptPoolEndpoint: 'http://127.0.0.1:8080/v1',
+  gptPoolEndpoint: 'http://127.0.0.1:3425/v1',
   gptPoolKeysCount: 0,
   deepseekHarnessEndpoint: 'http://127.0.0.1:8081/v1',
   deepseekModel: 'deepseek-reasoner',
@@ -133,9 +143,52 @@ const DEFAULT_GATEWAY: GatewaySettings = {
   jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft'
 }
 
+function mapLocalAsset(asset: LocalAsset): WorkspaceAsset {
+  return { ...asset, source: 'local' }
+}
+
+function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
+  const { project, canvas } = snapshot
+  const assets = snapshot.assets.map(mapLocalAsset)
+  const saved = canvas && typeof canvas === 'object' && !Array.isArray(canvas)
+    ? (canvas as Record<string, unknown>)
+    : {}
+  const { nodes, edges, ...canvasFields } = saved
+  const previews = new Map(assets.map((asset) => [asset.id, asset.previewUrl]))
+  const restoredNodes = Array.isArray(nodes)
+    ? (nodes as Node[]).map((node) => {
+        const assetId = node.data?.assetId
+        const previewUrl = typeof assetId === 'string' ? previews.get(assetId) : undefined
+        return previewUrl && !('previewUrl' in node.data)
+          ? { ...node, data: { ...node.data, previewUrl } }
+          : node
+      })
+    : useStarterCanvas && canvas === null ? INITIAL_NODES : []
+  return {
+    projectName: project.projectName,
+    projectDir: project.projectDir,
+    projectSession: { projectId: project.projectId, sessionId: project.sessionId },
+    canvasFields,
+    scenes: snapshot.scenes ?? [],
+    renderBundles: snapshot.renderBundles ?? [],
+    connectionError: null,
+    assets,
+    nodes: restoredNodes,
+    edges: Array.isArray(edges) ? edges as Edge[] : useStarterCanvas && canvas === null ? INITIAL_EDGES : [],
+    messages: [],
+    isRunningAgent: false,
+    pendingCodePrompt: ''
+  }
+}
+
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   projectName: 'DefaultProject',
   projectDir: '~/Documents/DesignWorkbench/DefaultProject',
+  projectSession: null,
+  canvasFields: {},
+  scenes: [],
+  renderBundles: [],
+  connectionError: null,
   viewMode: 'split',
   settingsOpen: false,
   gatewayConfig: DEFAULT_GATEWAY,
@@ -163,28 +216,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   initWorkspace: async () => {
     if (!window.workbenchApi) return
-    const info = await window.workbenchApi.workspace.getInfo()
-    const cfg = (await window.workbenchApi.gateway.getConfig()) as unknown as GatewaySettings
-    const saved = (await window.workbenchApi.workspace.loadCanvas()) as {
-      nodes?: Node[]
-      edges?: Edge[]
-    } | null
-    set({
-      projectName: info.projectName,
-      projectDir: info.projectDir,
-      gatewayConfig: { ...DEFAULT_GATEWAY, ...cfg },
-      ...(saved?.nodes?.length ? { nodes: saved.nodes, edges: saved.edges || [] } : {})
-    })
+    const [snapshot, cfg] = await Promise.all([
+      window.workbenchApi.workspace.getSnapshot(),
+      window.workbenchApi.gateway.getConfig()
+    ])
+    if (!get().projectSession) set({ ...restoreProject(snapshot, true), gatewayConfig: cfg })
   },
 
   setViewMode: (viewMode) => set({ viewMode }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  clearConnectionError: () => set({ connectionError: null }),
 
   selectProjectDir: async () => {
     if (!window.workbenchApi) return
-    const info = await window.workbenchApi.workspace.selectProjectDir()
-    if (info) {
-      set({ projectName: info.projectName, projectDir: info.projectDir })
+    const snapshot = await window.workbenchApi.workspace.selectProjectDir()
+    if (snapshot && snapshot.project.sessionId > (get().projectSession?.sessionId ?? 0)) {
+      set(restoreProject(snapshot))
     }
   },
 
@@ -195,23 +242,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   importLocalAssets: async (category) => {
     if (!window.workbenchApi) return
-    const imported = await window.workbenchApi.workspace.importImage(category)
-    if (!imported.length) return
-    const mapped: WorkspaceAsset[] = imported.map((item) => ({
-      id: item.id,
-      name: item.name,
-      category: category,
-      filePath: item.filePath,
-      previewUrl: item.previewUrl,
-      source: 'local',
-      createdAt: item.createdAt
-    }))
-    set((state) => ({ assets: [...mapped, ...state.assets] }))
+    const { projectSession } = get()
+    if (!projectSession) return
+    try {
+      const imported = await window.workbenchApi.workspace.importImage(category, projectSession)
+      if (imported.length && get().projectSession === projectSession) {
+        set((state) => ({ assets: [...imported.map(mapLocalAsset), ...state.assets] }))
+      }
+    } catch (error) {
+      if (get().projectSession === projectSession) throw error
+    }
   },
 
   updateGatewayConfig: async (partial) => {
     if (window.workbenchApi) {
-      const updated = (await window.workbenchApi.gateway.updateConfig(partial)) as unknown as GatewaySettings
+      const updated = await window.workbenchApi.gateway.updateConfig(partial)
       set({ gatewayConfig: updated })
     } else {
       set((s) => ({ gatewayConfig: { ...s.gatewayConfig, ...partial } }))
@@ -223,6 +268,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   sendCodePrompt: async (prompt, skill) => {
     const trimmed = prompt.trim()
     if (!trimmed) return
+    const { projectSession } = get()
+    if (window.workbenchApi && !projectSession) return
     const userMsg: AgentMessage = {
       id: `msg_u_${Date.now()}`,
       role: 'user',
@@ -238,7 +285,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
     try {
       const res = window.workbenchApi
-        ? await window.workbenchApi.gateway.runAgentTask({ prompt: trimmed, skill })
+        ? await window.workbenchApi.gateway.runAgentTask({ prompt: trimmed, skill, session: projectSession ?? undefined })
         : {
             status: 'completed',
             provider: 'Browser Fallback Mock',
@@ -248,6 +295,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
             images: []
           }
 
+      if (get().projectSession !== projectSession) return
       const assistantMsg: AgentMessage = {
         id: `msg_a_${Date.now()}`,
         role: 'assistant',
@@ -273,21 +321,25 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         isRunningAgent: false
       }))
     } catch {
-      set({ isRunningAgent: false })
+      if (get().projectSession === projectSession) set({ isRunningAgent: false })
     }
   },
 
   syncImageToCanvas: (image) => {
-    const { nodes, viewMode } = get()
+    const { assets, nodes, viewMode } = get()
+    const localAsset = assets.find((asset) =>
+      asset.source === 'local' && asset.id === image.id && asset.previewUrl === image.url)
     const offset = (nodes.length % 5) * 40
     const newNode: Node = {
       id: `synced_${Date.now()}`,
       type: 'imageInput',
       position: { x: 260 + offset, y: 360 + offset },
       data: {
-        label: '来自 Code 模式',
+        label: localAsset ? '平面图 / 白模输入' : '来自 Code 模式',
         title: image.title,
         previewUrl: image.url,
+        ...(localAsset ? { assetId: localAsset.id } : {}),
+        ...(localAsset?.planAssetRef ? { planAssetRef: localAsset.planAssetRef } : {}),
         annotations: ['可局部改光影', '可替换单品家具']
       }
     }
@@ -295,6 +347,27 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       nodes: [...nodes, newNode],
       viewMode: viewMode === 'code' ? 'split' : viewMode
     })
+  },
+
+  bindPlanAssetToNode: (nodeId, assetId) => {
+    const asset = get().assets.find((a) => a.id === assetId)
+    if (!asset) return
+    set((state) => ({
+      nodes: state.nodes.map((n) =>
+        n.id === nodeId
+          ? {
+              ...n,
+              data: {
+                ...n.data,
+                title: asset.name,
+                assetId: asset.id,
+                previewUrl: asset.previewUrl ?? n.data.previewUrl ?? '',
+                ...(asset.planAssetRef ? { planAssetRef: asset.planAssetRef } : {})
+              }
+            }
+          : n
+      )
+    }))
   },
 
   sendNodeToCode: (label, previewUrl) => {
@@ -311,10 +384,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   onEdgesChange: (changes) =>
     set((state) => ({ edges: applyEdgeChanges(changes, state.edges) })),
 
-  onConnect: (connection: Connection) =>
+  onConnect: (connection: Connection) => {
+    const verdict = checkTypedConnection(connection, get().nodes)
+    if (!verdict.ok) {
+      set({ connectionError: verdict.reason })
+      setTimeout(() => {
+        if (get().connectionError === verdict.reason) {
+          set({ connectionError: null })
+        }
+      }, 3600)
+      return
+    }
     set((state) => ({
+      connectionError: null,
       edges: addEdge({ ...connection, animated: true }, state.edges)
-    })),
+    }))
+  },
 
   addNodeAt: (type, position) => {
     const id = `node_${type}_${Date.now()}`
@@ -382,7 +467,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   saveCanvasToDisk: async () => {
     if (!window.workbenchApi) return
-    const { nodes, edges } = get()
-    await window.workbenchApi.workspace.saveCanvas({ nodes, edges })
+    const { nodes, edges, canvasFields, projectSession } = get()
+    if (!projectSession) return
+    await window.workbenchApi.workspace.saveCanvas({ ...canvasFields, nodes, edges }, projectSession)
   }
 }))

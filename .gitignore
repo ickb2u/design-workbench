@@ -1,6 +1,7 @@
 node_modules/
 out/
 dist/
+.omx/
 .DS_Store
 *.log
 .env

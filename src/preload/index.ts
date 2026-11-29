@@ -1,21 +1,40 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type {
+  GeneratedImage, GenerateImagesRequest, GenerateImagesResult, LegacyGenerateImagesRequest,
+  ProjectSession, WorkbenchBridgeApi
+} from '../shared/bridgeApi'
 
-const api = {
+function generateImages(request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
+function generateImages(request: GenerateImagesRequest & { session: ProjectSession }): Promise<GenerateImagesResult>
+async function generateImages(request: GenerateImagesRequest): Promise<GeneratedImage[] | GenerateImagesResult> {
+  const result: GenerateImagesResult = await ipcRenderer.invoke('gateway:generateImages', request)
+  return request.session ? result : result.images
+}
+
+const api: WorkbenchBridgeApi = {
   workspace: {
     getInfo: () => ipcRenderer.invoke('workspace:getInfo'),
+    getSnapshot: (session) => ipcRenderer.invoke('workspace:getSnapshot', session),
     openFolder: () => ipcRenderer.invoke('workspace:openFolder'),
     selectProjectDir: () => ipcRenderer.invoke('workspace:selectProjectDir'),
-    importImage: (category: string) => ipcRenderer.invoke('workspace:importImage', category),
-    saveCanvas: (payload: unknown) => ipcRenderer.invoke('workspace:saveCanvas', payload),
-    loadCanvas: () => ipcRenderer.invoke('workspace:loadCanvas')
+    importImage: (category, session) => ipcRenderer.invoke('workspace:importImage', category, session),
+    saveCanvas: (payload, session) => ipcRenderer.invoke('workspace:saveCanvas', payload, session),
+    loadCanvas: (session) => ipcRenderer.invoke('workspace:loadCanvas', session),
+    readAssetPreview: (ref, session, kind) => ipcRenderer.invoke('workspace:readAssetPreview', ref, session, kind),
+    savePlanAsset: (asset, session) => ipcRenderer.invoke('workspace:savePlanAsset', asset, session),
+    readPlanAsset: (ref, session) => ipcRenderer.invoke('workspace:readPlanAsset', ref, session),
+    saveScene: (scene, session) => ipcRenderer.invoke('workspace:saveScene', scene, session),
+    readScene: (ref, session) => ipcRenderer.invoke('workspace:readScene', ref, session),
+    commitScenePatch: (sceneId, patch, session) => ipcRenderer.invoke('workspace:commitScenePatch', sceneId, patch, session),
+    saveRenderBundle: (bundle, payloads, session) => ipcRenderer.invoke('workspace:saveRenderBundle', bundle, payloads, session),
+    readRenderBundle: (ref, session) => ipcRenderer.invoke('workspace:readRenderBundle', ref, session),
+    readRenderChannel: (ref, type, session) => ipcRenderer.invoke('workspace:readRenderChannel', ref, type, session)
   },
   gateway: {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
-    updateConfig: (partial: Record<string, unknown>) => ipcRenderer.invoke('gateway:updateConfig', partial),
-    runAgentTask: (request: { prompt: string; skill?: string; attachments?: string[] }) =>
-      ipcRenderer.invoke('gateway:runAgentTask', request),
-    generateImages: (request: { prompt: string; count: number; ratio: string; model: string; nodeType: string }) =>
-      ipcRenderer.invoke('gateway:generateImages', request)
+    updateConfig: (partial) => ipcRenderer.invoke('gateway:updateConfig', partial),
+    runAgentTask: (request) => ipcRenderer.invoke('gateway:runAgentTask', request),
+    generateImages
   }
 }
 

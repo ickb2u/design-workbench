@@ -1,0 +1,151 @@
+import type {
+  FloorplanSceneIR,
+  PlanAsset,
+  PlanAssetRef,
+  RenderBundle,
+  RenderBundleRef,
+  ScenePatch,
+  SceneRef
+} from './sceneContract'
+
+export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
+export type AssetCategory = typeof ASSET_CATEGORIES[number]
+
+export interface ProjectSession {
+  projectId: string
+  sessionId: number
+}
+
+export interface ProjectInfo extends ProjectSession {
+  projectDir: string
+  projectName: string
+}
+
+export interface LocalAsset {
+  id: string
+  name: string
+  category: AssetCategory
+  createdAt: string
+  previewUrl?: string
+  planAssetRef?: PlanAssetRef
+}
+
+export interface ProjectSnapshot {
+  project: ProjectInfo
+  canvas: unknown | null
+  assets: LocalAsset[]
+  scenes: SceneRef[]
+  renderBundles: Array<{ ref: RenderBundleRef; status: 'current' | 'stale' }>
+}
+
+export type AssetPreviewKind = 'preview' | 'thumbnail'
+export interface AssetPreview {
+  bytes: Uint8Array
+  mimeType: string
+}
+
+export type RenderChannelType = RenderBundle['channels'][number]['type']
+export interface RenderChannelPayload {
+  assetId: string
+  bytes: Uint8Array
+}
+
+export interface GatewayConfig {
+  mode: 'mock' | 'live'
+  gptPoolEndpoint: string
+  gptPoolKeysCount: number
+  deepseekHarnessEndpoint: string
+  deepseekModel: string
+  imageProvider: string
+  videoProvider: string
+  comfyuiEndpoint: string
+  blenderMcpEndpoint: string
+  jianyingDraftDir: string
+}
+
+export interface GeneratedImage {
+  id: string
+  title: string
+  url: string
+}
+
+export interface AgentTaskRequest {
+  prompt: string
+  skill?: string
+  attachments?: string[]
+  session?: ProjectSession
+}
+
+export interface AgentTaskResult {
+  status: string
+  provider: string
+  loadedSkills: string[]
+  steps: string[]
+  summary: string
+  images: GeneratedImage[]
+  simulationStatus: 'simulated'
+}
+
+export interface GenerateImagesRequest {
+  prompt: string
+  count: number
+  ratio: string
+  model: string
+  nodeType: string
+  renderBundleRef?: RenderBundleRef
+  session?: ProjectSession
+}
+
+export type LegacyGenerateImagesRequest = Omit<GenerateImagesRequest, 'renderBundleRef' | 'session'> & {
+  renderBundleRef?: never
+  session?: never
+}
+
+export type RenderBundleConsumption =
+  | { status: 'not-requested' }
+  | {
+      status: 'validated'
+      bundleId: string
+      sceneId: string
+      sceneRevision: number
+      cameraId: string
+      cameraRevision: number
+      channels: Array<{ type: RenderChannelType; assetId: string; sha256: string; transform: 'none' }>
+    }
+  | { status: 'rejected'; bundleId?: string; reason: string }
+
+export interface GenerateImagesResult {
+  images: GeneratedImage[]
+  simulationStatus: 'simulated'
+  consumption: RenderBundleConsumption
+}
+
+export interface WorkbenchBridgeApi {
+  workspace: {
+    getInfo: () => Promise<ProjectInfo>
+    getSnapshot: (session?: ProjectSession) => Promise<ProjectSnapshot>
+    openFolder: () => Promise<boolean>
+    selectProjectDir: () => Promise<ProjectSnapshot | null>
+    importImage: (category: AssetCategory, session: ProjectSession) => Promise<LocalAsset[]>
+    saveCanvas: (payload: unknown, session: ProjectSession) => Promise<boolean>
+    loadCanvas: (session: ProjectSession) => Promise<unknown | null>
+    readAssetPreview: (ref: PlanAssetRef, session: ProjectSession, kind?: AssetPreviewKind) => Promise<AssetPreview | null>
+    savePlanAsset: (asset: PlanAsset, session: ProjectSession) => Promise<PlanAssetRef>
+    readPlanAsset: (ref: PlanAssetRef, session: ProjectSession) => Promise<PlanAsset | null>
+    saveScene: (scene: FloorplanSceneIR, session: ProjectSession) => Promise<SceneRef>
+    readScene: (ref: SceneRef, session: ProjectSession) => Promise<FloorplanSceneIR | null>
+    commitScenePatch: (sceneId: string, patch: ScenePatch, session: ProjectSession) => Promise<SceneRef>
+    saveRenderBundle: (bundle: RenderBundle, payloads: RenderChannelPayload[], session: ProjectSession) => Promise<RenderBundleRef>
+    readRenderBundle: (ref: RenderBundleRef, session: ProjectSession) => Promise<RenderBundle | null>
+    readRenderChannel: (ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession) => Promise<AssetPreview | null>
+  }
+  gateway: {
+    getConfig: () => Promise<GatewayConfig>
+    updateConfig: (partial: Partial<GatewayConfig>) => Promise<GatewayConfig>
+    runAgentTask: (request: AgentTaskRequest) => Promise<AgentTaskResult>
+    generateImages: {
+      (request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
+      (request: GenerateImagesRequest & { session: ProjectSession }): Promise<GenerateImagesResult>
+    }
+  }
+}

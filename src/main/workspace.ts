@@ -1,103 +1,567 @@
-import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'fs'
-import { basename, extname, join } from 'path'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises'
+import { basename, extname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import {
+  ASSET_CATEGORIES,
+  type AssetCategory,
+  type AssetPreview,
+  type LocalAsset,
+  type ProjectInfo,
+  type ProjectSession,
+  type ProjectSnapshot,
+  type RenderChannelPayload,
+  type RenderChannelType
+} from '../shared/bridgeApi'
+import {
+  applyScenePatch,
+  validateFloorplanSceneIR,
+  validatePlanAsset,
+  validatePlanAssetRef,
+  validateRenderBundle,
+  validateRenderBundleRef,
+  validateSceneRef,
+  type FloorplanSceneIR,
+  type PlanAsset,
+  type PlanAssetRef,
+  type RenderBundle,
+  type RenderBundleRef,
+  type ScenePatch,
+  type SceneRef
+} from '../shared/sceneContract'
+import { readBitmapSource, readDxfSource, validateRenderChannelBytes } from './assetFiles'
 
-export interface LocalAsset {
+export const ASSET_PREVIEW_SCHEME = 'workbench-asset'
+
+const INDEX_FILE = 'project.index.json'
+const CANVAS_FILE = 'canvas.workbench.json'
+const STORAGE_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
+const FORMATS: Readonly<Record<string, PlanAsset['format']>> = {
+  '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp', '.dxf': 'dxf'
+}
+const BITMAP_MIME = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const
+
+interface IndexedAsset {
   id: string
   name: string
-  category: string
-  filePath: string
-  previewUrl?: string
+  category: AssetCategory
+  extension: string
   createdAt: string
 }
 
-export class WorkspaceManager {
-  private projectDir: string
+interface IndexedScene {
+  sceneId: string
+  revision: number
+  storageId: string
+}
 
-  constructor() {
-    const baseDir = join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject')
-    this.projectDir = baseDir
-    this.ensureStructure()
+interface IndexedBundle {
+  ref: RenderBundleRef
+  storageId: string
+  channelAssetIds: string[]
+}
+
+interface ProjectIndex {
+  schemaVersion: 1
+  projectId: string
+  assets: IndexedAsset[]
+  plans: PlanAsset[]
+  scenes: IndexedScene[]
+  bundles: IndexedBundle[]
+}
+
+interface ActiveProject {
+  project: ProjectInfo
+  index: ProjectIndex
+}
+
+function isNotFound(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === 'ENOENT'
+}
+
+async function readJson(path: string): Promise<unknown> {
+  try {
+    if (!(await lstat(path)).isFile()) throw new Error(`Expected a regular file: ${basename(path)}`)
+    return JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    if (isNotFound(error)) return undefined
+    throw error
   }
+}
 
-  private ensureStructure(): void {
-    const dirs = [
-      this.projectDir,
-      join(this.projectDir, 'floorplans'),
-      join(this.projectDir, 'models3d'),
-      join(this.projectDir, 'renders'),
-      join(this.projectDir, 'videos'),
-      join(this.projectDir, 'presentations')
-    ]
-    for (const dir of dirs) {
-      if (!existsSync(dir)) {
-        mkdirSync(dir, { recursive: true })
-      }
-    }
-  }
-
-  getProjectDir(): string {
-    return this.projectDir
-  }
-
-  setProjectDir(newDir: string): { projectDir: string; projectName: string } {
-    this.projectDir = newDir
-    this.ensureStructure()
-    return this.getInfo()
-  }
-
-  getInfo(): { projectDir: string; projectName: string } {
-    return {
-      projectDir: this.projectDir,
-      projectName: basename(this.projectDir)
-    }
-  }
-
-  importFiles(filePaths: string[], category = 'floorplans'): LocalAsset[] {
-    this.ensureStructure()
-    const targetFolder = join(this.projectDir, category)
-    if (!existsSync(targetFolder)) {
-      mkdirSync(targetFolder, { recursive: true })
-    }
-
-    const imported: LocalAsset[] = []
-    for (const src of filePaths) {
-      const name = basename(src)
-      const dest = join(targetFolder, `${Date.now()}_${name}`)
-      copyFileSync(src, dest)
-      const ext = extname(src).toLowerCase()
-      let previewUrl: string | undefined
-      if (['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
-        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
-        const b64 = readFileSync(dest).toString('base64')
-        previewUrl = `data:${mime};base64,${b64}`
-      }
-      imported.push({
-        id: `asset_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        name,
-        category,
-        filePath: dest,
-        previewUrl,
-        createdAt: new Date().toISOString()
-      })
-    }
-    return imported
-  }
-
-  saveCanvasState(payload: unknown): boolean {
-    this.ensureStructure()
-    const file = join(this.projectDir, 'canvas.workbench.json')
-    writeFileSync(file, JSON.stringify(payload, null, 2), 'utf-8')
-    return true
-  }
-
-  loadCanvasState(): unknown | null {
-    const file = join(this.projectDir, 'canvas.workbench.json')
-    if (!existsSync(file)) return null
+async function publishFile(path: string, stage: (temporary: string) => Promise<void>): Promise<void> {
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    await stage(temporary)
+    const handle = await open(temporary, 'r+')
     try {
-      return JSON.parse(readFileSync(file, 'utf-8'))
-    } catch {
-      return null
+      await handle.sync()
+    } finally {
+      await handle.close()
     }
+    await rename(temporary, path)
+  } catch (error) {
+    await rm(temporary, { force: true })
+    throw error
+  }
+}
+
+async function writeJson(path: string, data: unknown): Promise<void> {
+  const json = JSON.stringify(data, null, 2)
+  if (json === undefined) throw new Error('Expected a JSON payload')
+  await publishFile(path, async (temporary) => {
+    const handle = await open(temporary, 'wx')
+    try {
+      await handle.writeFile(json)
+    } finally {
+      await handle.close()
+    }
+  })
+}
+
+async function digestFile(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+async function projectFolder(directory: string, category: AssetCategory | 'scenes'): Promise<string> {
+  if (category !== 'scenes' && !ASSET_CATEGORIES.includes(category)) throw new Error('Unknown asset category')
+  const path = join(directory, category)
+  await mkdir(path, { recursive: true })
+  if (!(await lstat(path)).isDirectory()) throw new Error(`Expected a project directory: ${category}`)
+  return path
+}
+
+function storageId(id: string): string {
+  if (!STORAGE_ID.test(id)) throw new Error('Invalid project storage ID')
+  return id
+}
+
+function channelFilename(type: RenderChannelType): string {
+  return type === 'annotations' ? 'annotations.json' : `${type}.png`
+}
+
+function bundleRef(bundle: RenderBundleRef): RenderBundleRef {
+  const { projectId, bundleId, sceneId, sceneRevision, cameraId, cameraRevision } = bundle
+  return { projectId, bundleId, sceneId, sceneRevision, cameraId, cameraRevision }
+}
+
+function referenceCanvasAssets(payload: unknown, assets: IndexedAsset[]): unknown {
+  if (payload === null || typeof payload !== 'object' || !('nodes' in payload) || !Array.isArray(payload.nodes)) {
+    return payload
+  }
+  const assetIds = new Set(assets.map(({ id }) => id))
+  const nodes = (payload.nodes as unknown[]).map((node) => {
+    if (node === null || typeof node !== 'object' || !('data' in node) ||
+        node.data === null || typeof node.data !== 'object' || !('assetId' in node.data) ||
+        typeof node.data.assetId !== 'string' || !assetIds.has(node.data.assetId)) return node
+    const { previewUrl, filePath, ...data } = node.data as Record<string, unknown>
+    return { ...node, data }
+  })
+  return { ...payload, nodes }
+}
+
+export class WorkspaceManager {
+  private active?: ActiveProject
+  private queue: Promise<unknown> = Promise.resolve()
+
+  constructor(private readonly initialDir: string) {}
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(operation)
+    this.queue = next.catch(() => {})
+    return next
+  }
+
+  private async openProject(dir: string, sessionId: number): Promise<ActiveProject> {
+    await mkdir(dir, { recursive: true })
+    const projectDir = await realpath(resolve(dir))
+    const path = join(projectDir, INDEX_FILE)
+    const existing = await readJson(path) as ProjectIndex | null | undefined
+    let index: ProjectIndex
+    if (existing !== undefined) {
+      if (!existing || existing.schemaVersion !== 1 || !STORAGE_ID.test(existing.projectId) ||
+          ![existing.assets, existing.plans, existing.scenes, existing.bundles].every(Array.isArray)) {
+        throw new Error('Unsupported or invalid project.index.json')
+      }
+      index = existing
+    } else {
+      index = { schemaVersion: 1, projectId: randomUUID(), assets: [], plans: [], scenes: [], bundles: [] }
+      await writeJson(path, index)
+    }
+    return { project: { projectDir, projectName: basename(projectDir), projectId: index.projectId, sessionId }, index }
+  }
+
+  private async context(session?: ProjectSession): Promise<ActiveProject> {
+    this.active ??= await this.openProject(this.initialDir, 1)
+    if (session !== undefined) this.checkSession(this.active, session)
+    return this.active
+  }
+
+  private checkSession(active: ActiveProject, session: ProjectSession): void {
+    if (!session || session.projectId !== active.project.projectId || session.sessionId !== active.project.sessionId) {
+      throw new Error('Stale project session')
+    }
+  }
+
+  private withSession<T>(session: ProjectSession, operation: (active: ActiveProject) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const active = await this.context()
+      this.checkSession(active, session)
+      return operation(active)
+    })
+  }
+
+  private checkProject(active: ActiveProject, projectId: string): void {
+    if (projectId !== active.project.projectId) throw new Error('Reference belongs to a different project')
+  }
+
+  private async writeIndex(active: ActiveProject, index: ProjectIndex): Promise<void> {
+    await writeJson(join(active.project.projectDir, INDEX_FILE), index)
+    active.index = index
+  }
+
+  private async loadCanvas(active: ActiveProject): Promise<unknown | null> {
+    try {
+      return (await readJson(join(active.project.projectDir, CANVAS_FILE))) ?? null
+    } catch (error) {
+      if (error instanceof SyntaxError) return null
+      throw error
+    }
+  }
+
+  private localAsset(active: ActiveProject, asset: IndexedAsset): LocalAsset {
+    const { id, name, category, createdAt, extension } = asset
+    const { projectId, sessionId } = active.project
+    const format = FORMATS[extension]
+    return {
+      id, name, category, createdAt,
+      ...(format ? { planAssetRef: { projectId, assetId: id } } : {}),
+      ...(format && format !== 'dxf'
+        ? { previewUrl: `${ASSET_PREVIEW_SCHEME}://${projectId}/${sessionId}/${id}/thumbnail` }
+        : {})
+    }
+  }
+
+  private latestScene(active: ActiveProject, sceneId: string): IndexedScene | undefined {
+    const { scenes } = active.index
+    for (let index = scenes.length - 1; index >= 0; index--) {
+      if (scenes[index].sceneId === sceneId) return scenes[index]
+    }
+  }
+
+  private async snapshot(active: ActiveProject): Promise<ProjectSnapshot> {
+    const revisions = new Map(active.index.scenes.map(({ sceneId, revision }) => [sceneId, revision]))
+    const { projectId } = active.project
+    return {
+      project: { ...active.project },
+      canvas: await this.loadCanvas(active),
+      assets: active.index.assets.map((asset) => this.localAsset(active, asset)),
+      scenes: Array.from(revisions, ([sceneId, sceneRevision]) => ({ projectId, sceneId, sceneRevision })),
+      renderBundles: active.index.bundles.map(({ ref }) => ({
+        ref: bundleRef(ref),
+        status: revisions.get(ref.sceneId) === ref.sceneRevision ? 'current' : 'stale'
+      }))
+    }
+  }
+
+  getInfo(): Promise<ProjectInfo> {
+    return this.enqueue(async () => ({ ...(await this.context()).project }))
+  }
+
+  assertSession(session: ProjectSession): Promise<void> {
+    return this.withSession(session, async () => {})
+  }
+
+  selectProjectDir(dir: string, session: ProjectSession): Promise<ProjectSnapshot> {
+    return this.withSession(session, async (previous) => {
+      const next = await this.openProject(dir, previous.project.sessionId + 1)
+      const snapshot = await this.snapshot(next)
+      this.active = next
+      return snapshot
+    })
+  }
+
+  getSnapshot(session?: ProjectSession): Promise<ProjectSnapshot> {
+    return this.enqueue(async () => this.snapshot(await this.context(session)))
+  }
+
+  importFiles(filePaths: string[], category: AssetCategory, session: ProjectSession): Promise<LocalAsset[]> {
+    return this.withSession(session, async (active) => {
+      const folder = await projectFolder(active.project.projectDir, category)
+      const index: ProjectIndex = { ...active.index, assets: [...active.index.assets], plans: [...active.index.plans] }
+      const imported: LocalAsset[] = []
+      const published: string[] = []
+      try {
+        for (const sourcePath of filePaths) {
+          const extension = extname(sourcePath).toLowerCase()
+          const format = FORMATS[extension]
+          if (!format && extension !== '.dwg') throw new Error('Unsupported import format')
+          const id = randomUUID()
+          const path = join(folder, id + extension)
+          let plan: PlanAsset | undefined
+          await publishFile(path, async (temporary) => {
+            await copyFile(sourcePath, temporary, constants.COPYFILE_EXCL)
+            if (!format) return
+            const [source, sourceSha256] = await Promise.all([
+              format === 'dxf' ? readDxfSource(temporary) : readBitmapSource(temporary, format),
+              digestFile(temporary)
+            ])
+            plan = validatePlanAsset({
+              schemaVersion: 1, assetId: id, format, source, sourceSha256,
+              calibration: { revision: 0, status: 'uncalibrated' }
+            })
+          })
+          published.push(path)
+          const asset = { id, name: basename(sourcePath), category, extension, createdAt: new Date().toISOString() }
+          index.assets.push(asset)
+          if (plan) index.plans.push(plan)
+          imported.push(this.localAsset(active, asset))
+        }
+        await this.writeIndex(active, index)
+      } catch (error) {
+        await Promise.all(published.map((path) => rm(path, { force: true })))
+        throw error
+      }
+      return imported
+    })
+  }
+
+  saveCanvasState(payload: unknown, session: ProjectSession): Promise<boolean> {
+    return this.withSession(session, async ({ project, index }) => {
+      await writeJson(join(project.projectDir, CANVAS_FILE), referenceCanvasAssets(payload, index.assets))
+      return true
+    })
+  }
+
+  loadCanvasState(session: ProjectSession): Promise<unknown | null> {
+    return this.withSession(session, (active) => this.loadCanvas(active))
+  }
+
+  private findPlan(active: ActiveProject, assetId: string, revision?: number): PlanAsset | undefined {
+    const { plans } = active.index
+    for (let index = plans.length - 1; index >= 0; index--) {
+      const plan = plans[index]
+      if (plan.assetId === assetId && (revision === undefined || plan.calibration.revision === revision)) return plan
+    }
+  }
+
+  readPlanAsset(ref: PlanAssetRef, session: ProjectSession): Promise<PlanAsset | null> {
+    return this.withSession(session, async (active) => {
+      validatePlanAssetRef(ref)
+      this.checkProject(active, ref.projectId)
+      const plan = this.findPlan(active, ref.assetId, ref.calibrationRevision)
+      return plan ? structuredClone(validatePlanAsset(plan)) : null
+    })
+  }
+
+  savePlanAsset(asset: PlanAsset, session: ProjectSession): Promise<PlanAssetRef> {
+    return this.withSession(session, async (active) => {
+      validatePlanAsset(asset)
+      const latest = this.findPlan(active, asset.assetId)
+      if (!latest) throw new Error('Import the plan source before saving calibration')
+      if (asset.format !== latest.format || asset.sourceSha256 !== latest.sourceSha256 ||
+          !isDeepStrictEqual(asset.source, latest.source)) {
+        throw new Error('Plan source metadata is immutable')
+      }
+      if (asset.calibration.revision !== latest.calibration.revision + 1) {
+        throw new Error('Calibration revision must follow the current revision')
+      }
+      await this.writeIndex(active, { ...active.index, plans: [...active.index.plans, structuredClone(asset)] })
+      return { projectId: active.project.projectId, assetId: asset.assetId, calibrationRevision: asset.calibration.revision }
+    })
+  }
+
+  private async bitmapPath(active: ActiveProject, ref: PlanAssetRef) {
+    validatePlanAssetRef(ref)
+    this.checkProject(active, ref.projectId)
+    const asset = active.index.assets.find(({ id }) => id === ref.assetId)
+    const plan = this.findPlan(active, ref.assetId, ref.calibrationRevision)
+    if (!asset || !plan || plan.source.kind !== 'bitmap' || plan.format === 'dxf') return null
+    const format = FORMATS[asset.extension]
+    if (format !== plan.format) throw new Error('Indexed plan format mismatch')
+    const folder = await projectFolder(active.project.projectDir, asset.category)
+    const path = join(folder, storageId(asset.id) + asset.extension)
+    if (!(await lstat(path)).isFile()) throw new Error('Expected a regular plan source file')
+    return { path, mimeType: BITMAP_MIME[plan.format], width: plan.source.width, height: plan.source.height }
+  }
+
+  getBitmapPath(ref: PlanAssetRef, session: ProjectSession) {
+    return this.withSession(session, (active) => this.bitmapPath(active, ref))
+  }
+
+  readAssetPreview(ref: PlanAssetRef, session: ProjectSession): Promise<AssetPreview | null> {
+    return this.withSession(session, async (active) => {
+      const bitmap = await this.bitmapPath(active, ref)
+      if (!bitmap) return null
+      return { bytes: new Uint8Array(await readFile(bitmap.path)), mimeType: bitmap.mimeType }
+    })
+  }
+
+  private async readIndexedScene(active: ActiveProject, record: IndexedScene): Promise<FloorplanSceneIR> {
+    const folder = await projectFolder(active.project.projectDir, 'scenes')
+    const scene = validateFloorplanSceneIR(await readJson(join(folder, storageId(record.storageId) + '.json')))
+    if (scene.sceneId !== record.sceneId || scene.revision !== record.revision) throw new Error('Indexed scene identity mismatch')
+    return scene
+  }
+
+  private async writeScene(active: ActiveProject, scene: FloorplanSceneIR): Promise<SceneRef> {
+    if (!this.findPlan(active, scene.source.assetId, scene.source.calibrationRevision)) {
+      throw new Error('Scene source or calibration revision is missing')
+    }
+    const storageId = randomUUID()
+    const folder = await projectFolder(active.project.projectDir, 'scenes')
+    const path = join(folder, storageId + '.json')
+    await writeJson(path, scene)
+    try {
+      const scenes = [...active.index.scenes, { sceneId: scene.sceneId, revision: scene.revision, storageId }]
+      await this.writeIndex(active, { ...active.index, scenes })
+    } catch (error) {
+      await rm(path, { force: true })
+      throw error
+    }
+    return { projectId: active.project.projectId, sceneId: scene.sceneId, sceneRevision: scene.revision }
+  }
+
+  saveScene(scene: FloorplanSceneIR, session: ProjectSession): Promise<SceneRef> {
+    return this.withSession(session, async (active) => {
+      validateFloorplanSceneIR(scene)
+      if (this.latestScene(active, scene.sceneId)) throw new Error('Existing scenes must be edited with a ScenePatch')
+      return this.writeScene(active, scene)
+    })
+  }
+
+  readScene(ref: SceneRef, session: ProjectSession): Promise<FloorplanSceneIR | null> {
+    return this.withSession(session, async (active) => {
+      validateSceneRef(ref)
+      this.checkProject(active, ref.projectId)
+      const record = active.index.scenes.find(({ sceneId, revision }) =>
+        sceneId === ref.sceneId && revision === ref.sceneRevision)
+      return record ? this.readIndexedScene(active, record) : null
+    })
+  }
+
+  commitScenePatch(sceneId: string, patch: ScenePatch, session: ProjectSession): Promise<SceneRef> {
+    return this.withSession(session, async (active) => {
+      const record = this.latestScene(active, sceneId)
+      if (!record) throw new Error('Scene does not exist')
+      const current = await this.readIndexedScene(active, record)
+      return this.writeScene(active, applyScenePatch(current, patch))
+    })
+  }
+
+  private async readBundleRecord(active: ActiveProject, ref: RenderBundleRef) {
+    validateRenderBundleRef(ref)
+    this.checkProject(active, ref.projectId)
+    const record = active.index.bundles.find((record) => record.ref.bundleId === ref.bundleId)
+    if (!record) return null
+    const directory = join(await projectFolder(active.project.projectDir, 'renders'), storageId(record.storageId))
+    if (!(await lstat(directory)).isDirectory()) throw new Error('Expected a regular render bundle directory')
+    const bundle = validateRenderBundle(await readJson(join(directory, 'bundle.json')))
+    if (!isDeepStrictEqual(bundleRef(bundle), bundleRef(ref))) throw new Error('Render bundle ID, revision or camera does not match the reference')
+    if (!ref.allowHistorical && this.latestScene(active, bundle.sceneId)?.revision !== bundle.sceneRevision) {
+      throw new Error('Scene has been updated; use a current bundle or explicitly select the historical bundle')
+    }
+    return { bundle, directory }
+  }
+
+  private async readChannel(directory: string, bundle: RenderBundle, channel: RenderBundle['channels'][number]) {
+    const path = join(directory, channelFilename(channel.type))
+    if (!(await lstat(path)).isFile()) throw new Error(`Render channel ${channel.type} is not a regular file`)
+    const bytes = new Uint8Array(await readFile(path))
+    validateRenderChannelBytes(channel, bytes, bundle)
+    const mimeType = channel.type === 'annotations' ? 'application/json' : 'image/png'
+    return { bytes, mimeType }
+  }
+
+  saveRenderBundle(bundle: RenderBundle, payloads: RenderChannelPayload[], session: ProjectSession): Promise<RenderBundleRef> {
+    return this.withSession(session, async (active) => {
+      validateRenderBundle(bundle)
+      this.checkProject(active, bundle.projectId)
+      for (const type of ['rgb', 'depth'] as const) {
+        if (!bundle.channels.some((channel) => channel.type === type)) throw new Error(`Missing required render channel: ${type}`)
+      }
+      const record = active.index.scenes.find(({ sceneId, revision }) =>
+        sceneId === bundle.sceneId && revision === bundle.sceneRevision)
+      if (!record) throw new Error('Render bundle scene revision does not exist')
+      const scene = await this.readIndexedScene(active, record)
+      const camera = scene.cameras.find((camera) => camera.cameraId === bundle.cameraId)
+      if (camera?.cameraRevision !== bundle.cameraRevision) throw new Error('Render bundle camera revision does not exist')
+      if (this.findPlan(active, scene.source.assetId, scene.source.calibrationRevision)?.calibration.status !== 'confirmed') {
+        throw new Error('Confirm plan calibration before publishing a render bundle')
+      }
+
+      if (!Array.isArray(payloads) || payloads.length !== bundle.channels.length) throw new Error('Render channel payload count mismatch')
+      const channels = bundle.channels.map((channel) => {
+        const payload = payloads.find(({ assetId }) => assetId === channel.assetId)
+        if (!(payload?.bytes instanceof Uint8Array)) throw new Error(`Missing bytes for channel ${channel.type}`)
+        validateRenderChannelBytes(channel, payload.bytes, bundle)
+        return { channel, bytes: payload.bytes }
+      })
+      const ref = bundleRef(bundle)
+      if (active.index.bundles.some((record) => record.ref.bundleId === bundle.bundleId)) {
+        const existing = await this.readBundleRecord(active, { ...ref, allowHistorical: true })
+        if (!existing || !isDeepStrictEqual(existing.bundle, bundle)) throw new Error('Render bundle ID is immutable')
+        for (const channel of existing.bundle.channels) await this.readChannel(existing.directory, existing.bundle, channel)
+        return ref
+      }
+      const existingAssetIds = new Set([
+        ...active.index.assets.map(({ id }) => id),
+        ...active.index.bundles.flatMap(({ channelAssetIds }) => channelAssetIds)
+      ])
+      const channelAssetIds = bundle.channels.map(({ assetId }) => assetId)
+      if (channelAssetIds.some((assetId) => existingAssetIds.has(assetId))) {
+        throw new Error('Render channel asset ID is already indexed')
+      }
+
+      const storageId = randomUUID()
+      const directory = join(await projectFolder(active.project.projectDir, 'renders'), storageId)
+      const temporary = directory + '.tmp'
+      await mkdir(temporary)
+      try {
+        for (const { channel, bytes } of channels) {
+          await publishFile(join(temporary, channelFilename(channel.type)), async (path) => {
+            const handle = await open(path, 'wx')
+            try {
+              await handle.writeFile(bytes)
+            } finally {
+              await handle.close()
+            }
+          })
+          await this.readChannel(temporary, bundle, channel)
+        }
+        await writeJson(join(temporary, 'bundle.json'), bundle)
+        await rename(temporary, directory)
+        try {
+          const bundles = [...active.index.bundles, { ref: bundleRef(ref), storageId, channelAssetIds }]
+          await this.writeIndex(active, { ...active.index, bundles })
+        } catch (error) {
+          await rm(directory, { recursive: true, force: true })
+          throw error
+        }
+      } finally {
+        await rm(temporary, { recursive: true, force: true })
+      }
+      return ref
+    })
+  }
+
+  readRenderBundle(ref: RenderBundleRef, session: ProjectSession): Promise<RenderBundle | null> {
+    return this.withSession(session, async (active) => {
+      const result = await this.readBundleRecord(active, ref)
+      if (!result) return null
+      for (const channel of result.bundle.channels) await this.readChannel(result.directory, result.bundle, channel)
+      return result.bundle
+    })
+  }
+
+  readRenderChannel(ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession): Promise<AssetPreview | null> {
+    return this.withSession(session, async (active) => {
+      const result = await this.readBundleRecord(active, ref)
+      const channel = result?.bundle.channels.find((channel) => channel.type === type)
+      return result && channel ? this.readChannel(result.directory, result.bundle, channel) : null
+    })
   }
 }

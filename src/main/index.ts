@@ -1,10 +1,63 @@
-import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } from 'electron'
 import { join } from 'path'
-import { WorkspaceManager } from './workspace'
+import type {
+  AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
+  ProjectSession, RenderChannelPayload, RenderChannelType
+} from '../shared/bridgeApi'
+import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
+import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
 import { ModelGateway } from './gateway'
 
-const workspace = new WorkspaceManager()
-const gateway = new ModelGateway()
+const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject'))
+const gateway = new ModelGateway((ref, session) => {
+  if (!session) throw new Error('A project session is required to consume a render bundle')
+  return workspace.readRenderBundle(ref, session)
+})
+
+async function readAssetPreview(ref: PlanAssetRef, session: ProjectSession, kind: AssetPreviewKind = 'thumbnail'): Promise<AssetPreview | null> {
+  if (kind === 'preview') return workspace.readAssetPreview(ref, session)
+  if (kind !== 'thumbnail') throw new Error('Unknown preview kind')
+  const bitmap = await workspace.getBitmapPath(ref, session)
+  if (!bitmap) return null
+
+  const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height))
+  const width = Math.max(1, Math.round(bitmap.width * scale))
+  const height = Math.max(1, Math.round(bitmap.height * scale))
+  let thumbnail = nativeImage.createEmpty()
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    thumbnail = await nativeImage.createThumbnailFromPath(bitmap.path, { width, height }).catch(() => nativeImage.createEmpty())
+  }
+  if (thumbnail.isEmpty() && bitmap.width * bitmap.height <= 16_000_000) {
+    thumbnail = nativeImage.createFromPath(bitmap.path)
+  }
+  await workspace.assertSession(session)
+  if (thumbnail.isEmpty()) return null
+  const size = thumbnail.getSize()
+  const fit = Math.min(1, 512 / Math.max(size.width, size.height))
+  const fitted = fit < 1
+    ? thumbnail.resize({ width: Math.max(1, Math.round(size.width * fit)), height: Math.max(1, Math.round(size.height * fit)) })
+    : thumbnail
+  return { bytes: new Uint8Array(fitted.toPNG()), mimeType: 'image/png' }
+}
+
+async function serveAssetPreview(request: Request): Promise<Response> {
+  const url = new URL(request.url)
+  const [, session, assetId, kind, ...rest] = url.pathname.split('/')
+  if (request.method !== 'GET' || rest.length || (kind !== 'preview' && kind !== 'thumbnail')) {
+    return new Response(null, { status: 400 })
+  }
+  const projectId = url.hostname
+  const projectSession = { projectId, sessionId: Number(session) }
+  try {
+    const result = await readAssetPreview({ projectId, assetId }, projectSession, kind)
+    if (!result) return new Response(null, { status: 404 })
+    return new Response(new Uint8Array(result.bytes), {
+      headers: { 'Content-Type': result.mimeType, 'Cache-Control': 'no-store' }
+    })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
+}
 
 function createWindow(): void {
   const mainWindow = new BrowserWindow({
@@ -41,52 +94,82 @@ function createWindow(): void {
 
 function registerIpcHandlers(): void {
   ipcMain.handle('workspace:getInfo', () => workspace.getInfo())
-  ipcMain.handle('workspace:openFolder', () => {
-    shell.openPath(workspace.getProjectDir())
-    return true
+  ipcMain.handle('workspace:getSnapshot', (_event, session?: ProjectSession) => workspace.getSnapshot(session))
+  ipcMain.handle('workspace:openFolder', async () => {
+    const { projectDir } = await workspace.getInfo()
+    return (await shell.openPath(projectDir)) === ''
   })
   ipcMain.handle('workspace:selectProjectDir', async () => {
+    const session = await workspace.getInfo()
     const res = await dialog.showOpenDialog({
       properties: ['openDirectory', 'createDirectory']
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    return workspace.setProjectDir(res.filePaths[0])
+    return workspace.selectProjectDir(res.filePaths[0], session)
   })
-  ipcMain.handle('workspace:importImage', async (_event, category: string) => {
+  ipcMain.handle('workspace:importImage', async (_event, category: AssetCategory, session: ProjectSession) => {
+    await workspace.assertSession(session)
     const res = await dialog.showOpenDialog({
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'Images & CAD', extensions: ['png', 'jpg', 'jpeg', 'webp', 'dwg', 'dxf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return []
-    return workspace.importFiles(res.filePaths, category)
+    return workspace.importFiles(res.filePaths, category, session)
   })
-  ipcMain.handle('workspace:saveCanvas', (_event, payload: unknown) => {
-    return workspace.saveCanvasState(payload)
-  })
-  ipcMain.handle('workspace:loadCanvas', () => {
-    return workspace.loadCanvasState()
-  })
+  ipcMain.handle('workspace:saveCanvas', (_event, payload: unknown, session: ProjectSession) => workspace.saveCanvasState(payload, session))
+  ipcMain.handle('workspace:loadCanvas', (_event, session: ProjectSession) => workspace.loadCanvasState(session))
+  ipcMain.handle('workspace:readAssetPreview', (_event, ref: PlanAssetRef, session: ProjectSession, kind?: AssetPreviewKind) =>
+    readAssetPreview(ref, session, kind))
+  ipcMain.handle('workspace:savePlanAsset', (_event, asset: PlanAsset, session: ProjectSession) => workspace.savePlanAsset(asset, session))
+  ipcMain.handle('workspace:readPlanAsset', (_event, ref: PlanAssetRef, session: ProjectSession) => workspace.readPlanAsset(ref, session))
+  ipcMain.handle('workspace:saveScene', (_event, scene: FloorplanSceneIR, session: ProjectSession) => workspace.saveScene(scene, session))
+  ipcMain.handle('workspace:readScene', (_event, ref: SceneRef, session: ProjectSession) => workspace.readScene(ref, session))
+  ipcMain.handle('workspace:commitScenePatch', (_event, sceneId: string, patch: ScenePatch, session: ProjectSession) =>
+    workspace.commitScenePatch(sceneId, patch, session))
+  ipcMain.handle('workspace:saveRenderBundle', (_event, bundle: RenderBundle, payloads: RenderChannelPayload[], session: ProjectSession) =>
+    workspace.saveRenderBundle(bundle, payloads, session))
+  ipcMain.handle('workspace:readRenderBundle', (_event, ref: RenderBundleRef, session: ProjectSession) =>
+    workspace.readRenderBundle(ref, session))
+  ipcMain.handle('workspace:readRenderChannel', (_event, ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession) =>
+    workspace.readRenderChannel(ref, type, session))
 
   ipcMain.handle('gateway:getConfig', () => gateway.getConfig())
-  ipcMain.handle('gateway:updateConfig', (_event, partial: Record<string, unknown>) => {
+  ipcMain.handle('gateway:updateConfig', (_event, partial: Partial<GatewayConfig>) => {
     return gateway.updateConfig(partial)
   })
-  ipcMain.handle('gateway:runAgentTask', (_event, request: { prompt: string; skill?: string; attachments?: string[] }) => {
-    return gateway.runAgentTask(request)
+  ipcMain.handle('gateway:runAgentTask', async (_event, request: AgentTaskRequest) => {
+    const session = request.session ?? await workspace.getInfo()
+    await workspace.assertSession(session)
+    const result = await gateway.runAgentTask(request)
+    await workspace.assertSession(session)
+    return result
   })
-  ipcMain.handle('gateway:generateImages', (_event, request: { prompt: string; count: number; ratio: string; model: string; nodeType: string }) => {
-    return gateway.generateImages(request)
+  ipcMain.handle('gateway:generateImages', async (_event, request: GenerateImagesRequest) => {
+    if (request.renderBundleRef !== undefined && !request.session) {
+      throw new Error('A project session is required to consume a render bundle')
+    }
+    const session = request.session ?? await workspace.getInfo()
+    await workspace.assertSession(session)
+    const result = await gateway.generateImages({ ...request, session })
+    await workspace.assertSession(session)
+    return result
   })
 }
 
-app.whenReady().then(() => {
-  registerIpcHandlers()
-  createWindow()
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  protocol.registerSchemesAsPrivileged([{ scheme: ASSET_PREVIEW_SCHEME, privileges: { standard: true, secure: true } }])
+  app.whenReady().then(() => {
+    protocol.handle(ASSET_PREVIEW_SCHEME, serveAssetPreview)
+    registerIpcHandlers()
+    createWindow()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
   })
-})
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
