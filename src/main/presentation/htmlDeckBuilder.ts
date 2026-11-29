@@ -9,6 +9,33 @@ function escapeHtml(text: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/
+const FALLBACK_HEX = '#d4b483'
+
+function sanitizeHexColor(hex: string | undefined): string {
+  const trimmed = typeof hex === 'string' ? hex.trim() : ''
+  return HEX_COLOR_RE.test(trimmed) ? trimmed : FALLBACK_HEX
+}
+
+function sanitizeImageUrl(url: string | undefined): string {
+  if (typeof url !== 'string') return ''
+  const trimmed = url.trim()
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return ''
+  if (/^data:image\//i.test(trimmed)) {
+    return trimmed
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed
+    }
+  } catch {
+    return ''
+  }
+  return ''
 }
 
 const DEFAULT_PALETTE = [
@@ -32,15 +59,20 @@ export function exportPresentationHtml(
     '不是把自然搬进室内，而是让空间在材质、光影与尺度的秩序里自然生长。从原始户型动线出发，以胡桃木饰面与微水泥构建静谧基底，通过多视角一致性渲染与3D结构锁定，确保方案所见即所得。'
   const palette = request.palette && request.palette.length > 0 ? request.palette : DEFAULT_PALETTE
   const renders = request.renders || []
-  const heroImage = renders[0]?.url || request.floorplanUrl || ''
+  const safeFloorplanUrl = sanitizeImageUrl(request.floorplanUrl)
+  const sanitizedRenders = renders.map((img) => ({
+    title: img.title,
+    url: sanitizeImageUrl(img.url)
+  }))
+  const heroImage = sanitizedRenders.find((img) => img.url.length > 0)?.url || safeFloorplanUrl || ''
 
   const renderCardsHtml =
-    renders.length > 0
-      ? renders
+    sanitizedRenders.length > 0
+      ? sanitizedRenders
           .map(
             (img, idx) => `
           <figure class="card">
-            <img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.title)}" />
+            ${img.url ? `<img src="${escapeHtml(img.url)}" alt="${escapeHtml(img.title)}" />` : `<div class="empty-card" style="height:28vh;border:0;border-radius:0;">图片链接无效，已拦截</div>`}
             <figcaption><span>0${idx + 1}</span> ${escapeHtml(img.title)}</figcaption>
           </figure>`
           )
@@ -48,16 +80,17 @@ export function exportPresentationHtml(
       : `<div class="empty-card">暂无已导入效果图，可在 Code 模式或无限画布生成后重新导出</div>`
 
   const paletteHtml = palette
-    .map(
-      (c) => `
+    .map((c) => {
+      const safeHex = sanitizeHexColor(c.hex)
+      return `
       <div class="swatch">
-        <div class="swatch-color" style="background:${escapeHtml(c.hex)}"></div>
+        <div class="swatch-color" style="background:${safeHex}"></div>
         <div class="swatch-meta">
           <strong>${escapeHtml(c.name)}</strong>
-          <span>${escapeHtml(c.hex)}</span>
+          <span>${safeHex}</span>
         </div>
       </div>`
-    )
+    })
     .join('\n')
 
   const html = `<!doctype html>
@@ -133,7 +166,7 @@ export function exportPresentationHtml(
       <div class="kicker">03 / FLOORPLAN &amp; 3D STRUCTURE</div>
       <div class="plan-wrap">
         <div class="plan-box">
-          ${request.floorplanUrl ? `<img src="${escapeHtml(request.floorplanUrl)}" alt="平面图" />` : `<span style="color:#64748b">平面图 / 3D 拓扑已锁定</span>`}
+          ${safeFloorplanUrl ? `<img src="${escapeHtml(safeFloorplanUrl)}" alt="平面图" />` : `<span style="color:#64748b">平面图 / 3D 拓扑已锁定</span>`}
         </div>
         <div>
           <h2>空间动线与毫米级结构锚定</h2>

@@ -230,8 +230,8 @@ export interface WallSnapResult {
 }
 
 /**
- * 2D 家具贴墙自动吸附（基于 FloorplanSceneIR 墙体中心线与墙厚，0mm 穿墙）
- * 当家具边缘进入距墙面 `snapThresholdMm` 范围内时，自动沿墙法线贴齐墙表面。
+ * 2D 家具贴墙自动吸附（基于 FloorplanSceneIR 墙体中心线与墙厚，双墙角两轮约束，0mm 穿墙）
+ * 当家具边缘进入距墙面 `snapThresholdMm` 范围内或已发生穿墙时，自动沿墙法线贴齐墙表面。
  */
 export function snapFurnitureToWalls(
   cxMm: number,
@@ -241,62 +241,124 @@ export function snapFurnitureToWalls(
   scene: FloorplanSceneIR,
   snapThresholdMm = 260
 ): WallSnapResult {
-  const vMap = new Map(scene.vertices.map((v) => [v.vertexId, v]))
-  const rad = (yawDeg * Math.PI) / 180
-  const cos = Math.abs(Math.cos(rad))
-  const sin = Math.abs(Math.sin(rad))
+  if (!Number.isFinite(cxMm) || !Number.isFinite(cyMm)) {
+    return {
+      xMm: Number.isFinite(cxMm) ? Math.round(cxMm) : 0,
+      yMm: Number.isFinite(cyMm) ? Math.round(cyMm) : 0,
+      snapped: false
+    }
+  }
 
-  let bestX = cxMm
-  let bestY = cyMm
-  let bestGap = snapThresholdMm + 1
+  const safeYaw = Number.isFinite(yawDeg) ? yawDeg : 0
+  const safeW = Number.isFinite(sizeMm[0]) && sizeMm[0] > 0 ? sizeMm[0] : 0
+  const safeD = Number.isFinite(sizeMm[1]) && sizeMm[1] > 0 ? sizeMm[1] : 0
+  const safeThreshold = Number.isFinite(snapThresholdMm) && snapThresholdMm >= 0 ? snapThresholdMm : 260
+
+  const vMap = new Map(scene.vertices.map((v) => [v.vertexId, v]))
+  const rad = (safeYaw * Math.PI) / 180
+  const cosNeg = Math.cos(-rad)
+  const sinNeg = Math.sin(-rad)
+  const cosAbs = Math.abs(Math.cos(rad))
+  const sinAbs = Math.abs(Math.sin(rad))
+
+  interface Candidate {
+    wallId: string
+    nx: number
+    ny: number
+    delta: number
+    gap: number
+    penetration: number
+  }
+
+  const findBestWall = (
+    px: number,
+    py: number,
+    excludeWallId?: string,
+    prevNormal?: [number, number]
+  ): Candidate | null => {
+    let best: Candidate | null = null
+    for (const wall of scene.walls) {
+      if (wall.wallId === excludeWallId) continue
+      const a = vMap.get(wall.startVertexId)
+      const b = vMap.get(wall.endVertexId)
+      if (!a || !b) continue
+
+      const dx = b.xMm - a.xMm
+      const dy = b.yMm - a.yMm
+      const len = Math.hypot(dx, dy)
+      if (len < 100) continue
+
+      const ux = dx / len
+      const uy = dy / len
+      const nx = -uy
+      const ny = ux
+
+      const relX = px - a.xMm
+      const relY = py - a.yMm
+      const along = relX * ux + relY * uy
+      // 仅匹配真实墙段投影区间 [0, len]，避免短墙端点外悬空误吸附
+      if (along < 0 || along > len) continue
+
+      const signedDist = relX * nx + relY * ny
+      const side = signedDist >= 0 ? 1 : -1
+
+      // 计算旋转后家具在墙法线方向上的半投影深度
+      const localNx = nx * cosNeg - ny * sinNeg
+      const localNy = nx * sinNeg + ny * cosNeg
+      const halfProj =
+        (Math.abs(localNx) * safeW + Math.abs(localNy) * safeD) / 2 ||
+        (cosAbs * safeD + sinAbs * safeW) / 2
+
+      const targetDist = wall.thicknessMm / 2 + halfProj
+      const absDist = Math.abs(signedDist)
+      const penetration = targetDist - absDist
+      const gap = Math.abs(absDist - targetDist)
+
+      // 第二轮仅约束已穿墙的墙体或非平行拐角墙
+      if (prevNormal) {
+        const dot = Math.abs(nx * prevNormal[0] + ny * prevNormal[1])
+        if (penetration <= 0 && (dot > 0.85 || gap > safeThreshold)) continue
+      } else if (penetration <= 0 && gap > safeThreshold) {
+        continue
+      }
+
+      const delta = side * targetDist - signedDist
+      const cand: Candidate = { wallId: wall.wallId, nx, ny, delta, gap, penetration }
+
+      if (!best) {
+        best = cand
+      } else if (cand.penetration > 0 && best.penetration <= 0) {
+        best = cand
+      } else if (cand.penetration > 0 && best.penetration > 0) {
+        if (cand.penetration > best.penetration) best = cand
+      } else if (best.penetration <= 0 && cand.gap < best.gap) {
+        best = cand
+      }
+    }
+    return best
+  }
+
+  let curX = cxMm
+  let curY = cyMm
   let snappedWallId: string | undefined
 
-  for (const wall of scene.walls) {
-    const a = vMap.get(wall.startVertexId)
-    const b = vMap.get(wall.endVertexId)
-    if (!a || !b) continue
+  const first = findBestWall(curX, curY)
+  if (first) {
+    curX = Math.round(curX + first.nx * first.delta)
+    curY = Math.round(curY + first.ny * first.delta)
+    snappedWallId = first.wallId
 
-    const dx = b.xMm - a.xMm
-    const dy = b.yMm - a.yMm
-    const len = Math.hypot(dx, dy)
-    if (len < 100) continue
-
-    const ux = dx / len
-    const uy = dy / len
-    const nx = -uy
-    const ny = ux
-
-    const relX = cxMm - a.xMm
-    const relY = cyMm - a.yMm
-    const along = relX * ux + relY * uy
-    // 家具投影需在墙体有效范围内（允许少量超出墙端）
-    if (along < -200 || along > len + 200) continue
-
-    const signedDist = relX * nx + relY * ny
-    const side = signedDist >= 0 ? 1 : -1
-
-    // 计算旋转后家具在墙法线方向上的半投影深度
-    const localNx = nx * Math.cos(-rad) - ny * Math.sin(-rad)
-    const localNy = nx * Math.sin(-rad) + ny * Math.cos(-rad)
-    const halfProj =
-      (Math.abs(localNx) * sizeMm[0] + Math.abs(localNy) * sizeMm[1]) / 2 ||
-      (cos * sizeMm[1] + sin * sizeMm[0]) / 2
-
-    const targetDist = wall.thicknessMm / 2 + halfProj
-    const gap = Math.abs(Math.abs(signedDist) - targetDist)
-
-    if (gap <= snapThresholdMm && gap < bestGap) {
-      bestGap = gap
-      const delta = side * targetDist - signedDist
-      bestX = Math.round(cxMm + nx * delta)
-      bestY = Math.round(cyMm + ny * delta)
-      snappedWallId = wall.wallId
+    // 第二轮约束：处理双墙拐角与相邻垂直墙穿墙
+    const second = findBestWall(curX, curY, first.wallId, [first.nx, first.ny])
+    if (second) {
+      curX = Math.round(curX + second.nx * second.delta)
+      curY = Math.round(curY + second.ny * second.delta)
     }
   }
 
   return {
-    xMm: bestX,
-    yMm: bestY,
+    xMm: curX,
+    yMm: curY,
     snapped: Boolean(snappedWallId),
     wallId: snappedWallId
   }

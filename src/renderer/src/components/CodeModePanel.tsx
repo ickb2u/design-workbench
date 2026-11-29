@@ -100,6 +100,19 @@ export const CodeModePanel: React.FC = () => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, isRunningAgent, liveProgressEvents])
 
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop()
+        } catch {
+          // ignore stop error on unmount
+        }
+        recognitionRef.current = null
+      }
+    }
+  }, [])
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!pendingCodePrompt.trim() || isRunningAgent) return
@@ -129,7 +142,8 @@ export const CodeModePanel: React.FC = () => {
     rec.onresult = (event) => {
       const text = event.results?.[0]?.[0]?.transcript ?? ''
       if (text) {
-        setPendingCodePrompt(pendingCodePrompt ? `${pendingCodePrompt} ${text}` : text)
+        const latestPrompt = useWorkbenchStore.getState().pendingCodePrompt
+        setPendingCodePrompt(latestPrompt ? `${latestPrompt} ${text}` : text)
       }
     }
     rec.onerror = () => setListening(false)
@@ -153,7 +167,7 @@ export const CodeModePanel: React.FC = () => {
           </span>
         </div>
         <span className="text-[11px] font-mono tabular-nums text-[#71717a]">
-          {skills.length || 5} Skills Ready
+          {skills.length} Skills Ready
         </span>
       </div>
 
@@ -332,6 +346,7 @@ export const CodeModePanel: React.FC = () => {
             value={pendingCodePrompt}
             onChange={(e) => setPendingCodePrompt(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 handleSubmit(e)

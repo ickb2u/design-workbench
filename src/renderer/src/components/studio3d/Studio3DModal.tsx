@@ -24,12 +24,14 @@ import {
   Sun,
   Moon,
   Footprints,
-  BookmarkPlus
+  BookmarkPlus,
+  Square
 } from 'lucide-react'
 import {
   applyScenePatch,
   type CameraSpec,
   type FloorplanSceneIR,
+  type SceneRef,
   type Vec3,
   type WallProposal
 } from '../../../../shared/sceneContract'
@@ -61,8 +63,17 @@ import {
   type FurnitureCategory
 } from './furnitureCatalog'
 
-type ToolMode = 'select' | 'drawWall' | 'eraser' | 'windowStamp' | 'calibrate'
+type ToolMode = 'select' | 'drawWall' | 'eraser' | 'windowStamp' | 'doorStamp' | 'calibrate'
 type View3DMode = 'locked' | 'orbit' | 'walk'
+
+const DXF_UNIT_TO_MM: Record<string, number> = {
+  mm: 1,
+  cm: 10,
+  m: 1000,
+  inch: 25.4,
+  foot: 304.8,
+  unitless: 1
+}
 
 export const Studio3DModal: React.FC = () => {
   const {
@@ -122,9 +133,21 @@ export const Studio3DModal: React.FC = () => {
   const [blenderProbe, setBlenderProbe] = useState<BlenderProbeResult | null>(null)
   const [draftSealProbe, setDraftSealProbe] = useState<DraftSealProbeResult | null>(null)
   const [cadPreviewUrl, setCadPreviewUrl] = useState<string>('')
+  const [cadQaResult, setCadQaResult] = useState<{ qaPassed: boolean; qaIssueCount: number } | null>(null)
   const [dxfInfo, setDxfInfo] = useState<DxfParseResult | null>(null)
   const [baselineScene, setBaselineScene] = useState<FloorplanSceneIR | null>(null)
   const [impactDiffs, setImpactDiffs] = useState<CameraImpactDiff[]>([])
+  const [walkTick, setWalkTick] = useState(0)
+  const [view2d, setView2d] = useState<{ zoom: number; panXMm: number; panYMm: number }>({
+    zoom: 1,
+    panXMm: 0,
+    panYMm: 0
+  })
+  const [dragFurnPreview, setDragFurnPreview] = useState<{
+    furnitureId: string
+    xMm: number
+    yMm: number
+  } | null>(null)
   const [lastExportPreviews, setLastExportPreviews] = useState<
     Array<{ cameraId: string; bundleId: string; rgbUrl: string; overlayUrl: string; labelCount: number }>
   >([])
@@ -137,41 +160,156 @@ export const Studio3DModal: React.FC = () => {
   const sunLightRef = useRef<THREE.DirectionalLight | null>(null)
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null)
   const nightLightsRef = useRef<THREE.PointLight[]>([])
+  const gridRef = useRef<THREE.GridHelper | null>(null)
+  const renderOnceRef = useRef<() => void>(() => {})
   const orbitRef = useRef({ yaw: 0.75, pitch: 0.45, dist: 9.5, dragging: false, lastX: 0, lastY: 0, movedPx: 0 })
   const walkRef = useRef<{ eyeMm: Vec3; yawRad: number; pitchRad: number }>({
     eyeMm: [1400, 1400, 1600],
     yawRad: 0.65,
     pitchRad: -0.05
   })
-  const dragFurn2dRef = useRef<{ furnitureId: string; offsetXMm: number; offsetYMm: number; moved: boolean } | null>(null)
+  const dragFurn2dRef = useRef<{
+    furnitureId: string
+    preDragScene: FloorplanSceneIR
+    offsetXMm: number
+    offsetYMm: number
+    lastXMm: number
+    lastYMm: number
+    moved: boolean
+  } | null>(null)
+  const pan2dRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
+    dragging: false,
+    lastX: 0,
+    lastY: 0
+  })
   const bgImageRef = useRef<HTMLImageElement | null>(null)
   const canvas2dRef = useRef<HTMLCanvasElement>(null)
 
-  // 加载已有场景或初始化新场景
+  // 动态场景包围盒（覆盖顶点、家具与候选墙，用于 2D 自适应 viewBox 与 3D 轨道/阴影适配）
+  const sceneBounds = useMemo(() => {
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+
+    const expand = (x: number, y: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+
+    for (const v of scene.vertices) {
+      expand(v.xMm, v.yMm)
+    }
+    for (const f of scene.furnitureBoxes) {
+      const hw = Math.max(f.sizeMm[0], f.sizeMm[1]) / 2
+      expand(f.positionMm[0] - hw, f.positionMm[1] - hw)
+      expand(f.positionMm[0] + hw, f.positionMm[1] + hw)
+    }
+    for (const p of proposals) {
+      if (p.status !== 'pending') continue
+      expand(p.sourceSegment[0][0], p.sourceSegment[0][1])
+      expand(p.sourceSegment[1][0], p.sourceSegment[1][1])
+    }
+
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+      minX = 0
+      maxX = 6400
+      minY = 0
+      maxY = 5200
+    }
+
+    const rawW = Math.max(2000, maxX - minX)
+    const rawH = Math.max(2000, maxY - minY)
+    const centerX = (minX + maxX) / 2
+    const centerY = (minY + maxY) / 2
+    return {
+      minX: centerX - rawW / 2,
+      maxX: centerX + rawW / 2,
+      minY: centerY - rawH / 2,
+      maxY: centerY + rawH / 2,
+      width: rawW,
+      height: rawH,
+      centerX,
+      centerY
+    }
+  }, [scene.vertices, scene.furnitureBoxes, proposals])
+
+  // 加载已有场景（优先回读已保存 sceneRef）或初始化新场景
   useEffect(() => {
     if (!activeStudioNodeId || !activeNode) return
+    let cancelled = false
     const wallHeight = Number(activeNode.data?.wallHeight) || 2800
     const sourceAssetId = upstreamPlan?.ref.assetId ?? 'plan_starter'
     const calRev = upstreamPlan?.ref.calibrationRevision ?? 1
-    setScene((prev) => ({
-      ...createStarterFloorplanScene(
-        (activeNode.data?.sceneRef as { sceneId?: string } | undefined)?.sceneId ?? `scene_${activeStudioNodeId}`,
+    const rawSceneRef = activeNode.data?.sceneRef as Partial<SceneRef> | undefined
+    const validSceneRef: SceneRef | null =
+      rawSceneRef &&
+      typeof rawSceneRef.projectId === 'string' &&
+      typeof rawSceneRef.sceneId === 'string' &&
+      typeof rawSceneRef.sceneRevision === 'number'
+        ? {
+            projectId: rawSceneRef.projectId,
+            sceneId: rawSceneRef.sceneId,
+            sceneRevision: rawSceneRef.sceneRevision
+          }
+        : null
+
+    const initStarter = () => {
+      const starter = createStarterFloorplanScene(
+        validSceneRef?.sceneId ?? `scene_${activeStudioNodeId}`,
         sourceAssetId,
         calRev,
         wallHeight
-      ),
-      revision: prev.revision
-    }))
+      )
+      setScene(starter)
+      setCameras(starter.cameras.length > 0 ? starter.cameras : createDefaultCameras())
+      setActiveCameraIdx(0)
+      setStatusMsg('单实例 3D 工作室已就绪（按需渲染，离线可用）')
+    }
+
     setUndoStack([])
     setProposals([])
     setDxfInfo(null)
     setBaselineScene(null)
     setImpactDiffs([])
+    setCadPreviewUrl('')
+    setCadQaResult(null)
+    setSelectedFurnitureId(null)
+    setDragFurnPreview(null)
+    setView2d({ zoom: 1, panXMm: 0, panYMm: 0 })
     setErrorMsg('')
-    setStatusMsg('单实例 3D 工作室已就绪（按需渲染，离线可用）')
+
+    if (validSceneRef && window.workbenchApi && projectSession) {
+      window.workbenchApi.workspace
+        .readScene(validSceneRef, projectSession)
+        .then((loaded) => {
+          if (cancelled) return
+          if (loaded) {
+            setScene(loaded)
+            setCameras(loaded.cameras.length > 0 ? loaded.cameras : createDefaultCameras())
+            setActiveCameraIdx(0)
+            setStatusMsg(`已恢复已保存场景 ${loaded.sceneId}@${loaded.revision}`)
+          } else {
+            initStarter()
+          }
+        })
+        .catch(() => {
+          if (!cancelled) initStarter()
+        })
+    } else {
+      initStarter()
+    }
+
     if (window.workbenchApi) {
-      window.workbenchApi.workspace.probeBlender().then(setBlenderProbe).catch(() => {})
-      window.workbenchApi.workspace.probeDraftSeal().then(setDraftSealProbe).catch(() => {})
+      window.workbenchApi.workspace.probeBlender().then((p) => !cancelled && setBlenderProbe(p)).catch(() => {})
+      window.workbenchApi.workspace.probeDraftSeal().then((p) => !cancelled && setDraftSealProbe(p)).catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
     }
   }, [activeStudioNodeId])
 
@@ -230,9 +368,9 @@ export const Studio3DModal: React.FC = () => {
       cam.updateProjectionMatrix()
     } else {
       const { yaw, pitch, dist } = orbitRef.current
-      const cx = 3.2
-      const cy = 1.2
-      const cz = -2.6
+      const cx = sceneBounds.centerX / 1000
+      const cy = Math.max(1.0, (scene.walls[0]?.heightMm ?? 2800) / 2200)
+      const cz = -sceneBounds.centerY / 1000
       cam.position.set(
         cx + Math.cos(yaw) * Math.cos(pitch) * dist,
         cy + Math.sin(pitch) * dist,
@@ -242,7 +380,9 @@ export const Studio3DModal: React.FC = () => {
       cam.updateProjectionMatrix()
     }
     renderer.render(threeScene, cam)
-  }, [activeCameraIdx, cameras, viewMode])
+  }, [activeCameraIdx, cameras, viewMode, sceneBounds, scene.walls])
+
+  renderOnceRef.current = renderOnce
 
   // 初始化单实例 Three.js 渲染器，并在卸载时彻底释放 GPU 资源
   useEffect(() => {
@@ -270,6 +410,7 @@ export const Studio3DModal: React.FC = () => {
     dirLight.shadow.camera.top = 8
     dirLight.shadow.camera.bottom = -8
     threeScene.add(dirLight)
+    threeScene.add(dirLight.target)
 
     // 室内暖光吸顶灯（夜景模式自动点亮）
     const pt1 = new THREE.PointLight(0xffcf87, 0.35, 11, 1.5)
@@ -278,11 +419,11 @@ export const Studio3DModal: React.FC = () => {
     pt2.position.set(4.8, 2.45, -2.8)
     threeScene.add(pt1, pt2)
 
-    const grid = new THREE.GridHelper(16, 32, 0x334155, 0x1e293b)
+    const grid = new THREE.GridHelper(24, 48, 0x334155, 0x1e293b)
     grid.position.set(3.2, -0.15, -2.6)
     threeScene.add(grid)
 
-    const cam = new THREE.PerspectiveCamera(52, (container.clientWidth || 540) / (container.clientHeight || 420), 0.1, 100)
+    const cam = new THREE.PerspectiveCamera(52, (container.clientWidth || 540) / (container.clientHeight || 420), 0.1, 160)
 
     rendererRef.current = renderer
     threeSceneRef.current = threeScene
@@ -290,6 +431,7 @@ export const Studio3DModal: React.FC = () => {
     sunLightRef.current = dirLight
     hemiLightRef.current = hemiLight
     nightLightsRef.current = [pt1, pt2]
+    gridRef.current = grid
 
     applyDaylightAndNight(dirLight, hemiLight, [pt1, pt2], renderer, threeScene, sunHour, isNight)
 
@@ -306,7 +448,7 @@ export const Studio3DModal: React.FC = () => {
       rendererRef.current.setSize(w, h)
       cameraRef.current.aspect = w / h
       cameraRef.current.updateProjectionMatrix()
-      renderOnce()
+      renderOnceRef.current()
     }
     window.addEventListener('resize', handleResize)
 
@@ -315,7 +457,7 @@ export const Studio3DModal: React.FC = () => {
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost)
       if (meshGroupRef.current) {
         meshGroupRef.current.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
+          if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
             obj.geometry.dispose()
             if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose())
             else obj.material.dispose()
@@ -330,8 +472,37 @@ export const Studio3DModal: React.FC = () => {
       sunLightRef.current = null
       hemiLightRef.current = null
       nightLightsRef.current = []
+      gridRef.current = null
     }
   }, [activeStudioNodeId])
+
+  // 3D 阴影盒 / 网格 / 夜景灯随场景包围盒动态适配
+  useEffect(() => {
+    const cxM = sceneBounds.centerX / 1000
+    const czM = -sceneBounds.centerY / 1000
+    const spanM = Math.max(sceneBounds.width, sceneBounds.height) / 1000
+    const halfShadow = Math.max(8, spanM * 0.85)
+
+    if (sunLightRef.current) {
+      sunLightRef.current.shadow.camera.left = -halfShadow
+      sunLightRef.current.shadow.camera.right = halfShadow
+      sunLightRef.current.shadow.camera.top = halfShadow
+      sunLightRef.current.shadow.camera.bottom = -halfShadow
+      sunLightRef.current.shadow.camera.updateProjectionMatrix()
+      sunLightRef.current.target.position.set(cxM, 0, czM)
+      sunLightRef.current.target.updateMatrixWorld()
+    }
+    if (gridRef.current) {
+      gridRef.current.position.set(cxM, -0.15, czM)
+      const gridScale = Math.max(1, spanM / 12)
+      gridRef.current.scale.set(gridScale, 1, gridScale)
+    }
+    if (nightLightsRef.current.length >= 2) {
+      const offset = Math.max(1.2, spanM * 0.22)
+      nightLightsRef.current[0].position.set(cxM - offset, 2.45, czM)
+      nightLightsRef.current[1].position.set(cxM + offset, 2.45, czM)
+    }
+  }, [sceneBounds])
 
   // 日照时段 & 夜景暖光实时联动
   useEffect(() => {
@@ -348,15 +519,48 @@ export const Studio3DModal: React.FC = () => {
     renderOnce()
   }, [sunHour, isNight, renderOnce])
 
-  // 第一人称漫游 WASD / 方向键移动 + Q/E 调高 + 选中家具 R 旋转 / Delete 删除
+  const shortcutHandlersRef = useRef<{
+    undo: () => void
+    rotate: (deltaDeg: number) => void
+    del: () => void
+  }>({ undo: () => {}, rotate: () => {}, del: () => {} })
+
+  // 第一人称漫游 WASD / 方向键移动 + Q/E 调高 + 选中家具 R 旋转 / Delete 删除 / Ctrl+Z 撤销 / Esc 取消
   useEffect(() => {
     if (!activeStudioNodeId) return
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
+
+      const key = e.key.toLowerCase()
+      if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
+        e.preventDefault()
+        shortcutHandlersRef.current.undo()
+        return
+      }
+
+      if (e.key === 'Escape') {
+        setDrawStartMm(null)
+        setCalibPts([])
+        setSelectedFurnitureId(null)
+        setTool('select')
+        return
+      }
+
+      if (selectedFurnitureId && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (key === 'r') {
+          e.preventDefault()
+          shortcutHandlersRef.current.rotate(e.shiftKey ? 15 : 90)
+          return
+        }
+        if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault()
+          shortcutHandlersRef.current.del()
+          return
+        }
+      }
 
       if (viewMode === 'walk') {
-        const key = e.key.toLowerCase()
         const step = e.shiftKey ? 350 : 180
         const { yawRad, eyeMm } = walkRef.current
         const fx = Math.cos(yawRad)
@@ -390,12 +594,13 @@ export const Studio3DModal: React.FC = () => {
         if (moved) {
           e.preventDefault()
           renderOnce()
+          setWalkTick((t) => t + 1)
         }
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [activeStudioNodeId, viewMode, renderOnce])
+  }, [activeStudioNodeId, viewMode, selectedFurnitureId, renderOnce])
 
   // 当 FloorplanSceneIR / 选中家具 / 门扇开关态变更时，重新编译确定性几何并刷新单帧
   useEffect(() => {
@@ -432,6 +637,30 @@ export const Studio3DModal: React.FC = () => {
     renderOnce()
   }, [activeCameraIdx, viewMode, renderOnce])
 
+  // 2D 画布自适应坐标映射（基于动态 sceneBounds + view2d 缩放平移）
+  const compute2DTransform = useCallback(
+    (W: number, H: number) => {
+      const pad = 42
+      const baseScale = Math.min(
+        (W - pad * 2) / Math.max(1000, sceneBounds.width),
+        (H - pad * 2) / Math.max(1000, sceneBounds.height)
+      )
+      const scale = Math.max(0.002, baseScale * view2d.zoom)
+      const cxPx = W / 2
+      const cyPx = H / 2
+      const toPx = (xMm: number, yMm: number): [number, number] => [
+        cxPx + (xMm - sceneBounds.centerX + view2d.panXMm) * scale,
+        cyPx - (yMm - sceneBounds.centerY + view2d.panYMm) * scale
+      ]
+      const fromPx = (px: number, py: number): [number, number] => [
+        (px - cxPx) / scale + sceneBounds.centerX - view2d.panXMm,
+        (cyPx - py) / scale + sceneBounds.centerY - view2d.panYMm
+      ]
+      return { pad, scale, toPx, fromPx }
+    },
+    [sceneBounds, view2d]
+  )
+
   // 绘制 2D 平面图编辑器
   useEffect(() => {
     const canvas = canvas2dRef.current
@@ -444,9 +673,7 @@ export const Studio3DModal: React.FC = () => {
     ctx.fillStyle = '#0b0e14'
     ctx.fillRect(0, 0, W, H)
 
-    const pad = 42
-    const scale = Math.min((W - pad * 2) / 7200, (H - pad * 2) / 6000)
-    const toPx = (xMm: number, yMm: number): [number, number] => [pad + xMm * scale, H - pad - yMm * scale]
+    const { pad, scale, toPx, fromPx } = compute2DTransform(W, H)
 
     if (bgImageRef.current) {
       ctx.globalAlpha = 0.28
@@ -454,21 +681,30 @@ export const Studio3DModal: React.FC = () => {
       ctx.globalAlpha = 1
     }
 
-    // 网格线
+    // 自适应网格线（根据当前可见世界范围动态生成）
+    const [visMinX, visMaxY] = fromPx(0, 0)
+    const [visMaxX, visMinY] = fromPx(W, H)
+    const visSpan = Math.max(visMaxX - visMinX, visMaxY - visMinY)
+    const gridStep = visSpan > 30000 ? 5000 : visSpan > 15000 ? 2000 : 1000
+    const startX = Math.floor(visMinX / gridStep) * gridStep
+    const endX = Math.ceil(visMaxX / gridStep) * gridStep
+    const startY = Math.floor(visMinY / gridStep) * gridStep
+    const endY = Math.ceil(visMaxY / gridStep) * gridStep
+
     ctx.strokeStyle = 'rgba(148,163,184,0.08)'
     ctx.lineWidth = 1
-    for (let x = 0; x <= 7000; x += 1000) {
+    for (let x = startX; x <= endX; x += gridStep) {
       const [px] = toPx(x, 0)
       ctx.beginPath()
-      ctx.moveTo(px, pad)
-      ctx.lineTo(px, H - pad)
+      ctx.moveTo(px, 0)
+      ctx.lineTo(px, H)
       ctx.stroke()
     }
-    for (let y = 0; y <= 6000; y += 1000) {
+    for (let y = startY; y <= endY; y += gridStep) {
       const [, py] = toPx(0, y)
       ctx.beginPath()
-      ctx.moveTo(pad, py)
-      ctx.lineTo(W - pad, py)
+      ctx.moveTo(0, py)
+      ctx.lineTo(W, py)
       ctx.stroke()
     }
 
@@ -525,9 +761,17 @@ export const Studio3DModal: React.FC = () => {
       ctx.stroke()
     }
 
-    // 家具 Box（支持旋转绘制与选中态暖金高亮）
+    // 家具 Box（支持轻量拖拽预览坐标、旋转绘制与选中态暖金高亮）
     for (const box of scene.furnitureBoxes) {
-      const [cx, cy] = toPx(box.positionMm[0], box.positionMm[1])
+      const drawX =
+        dragFurnPreview && dragFurnPreview.furnitureId === box.furnitureId
+          ? dragFurnPreview.xMm
+          : box.positionMm[0]
+      const drawY =
+        dragFurnPreview && dragFurnPreview.furnitureId === box.furnitureId
+          ? dragFurnPreview.yMm
+          : box.positionMm[1]
+      const [cx, cy] = toPx(drawX, drawY)
       const bw = box.sizeMm[0] * scale
       const bh = box.sizeMm[1] * scale
       const yawDeg = quaternionToYawDeg(box.orientationXyzw)
@@ -598,7 +842,19 @@ export const Studio3DModal: React.FC = () => {
       ctx.arc(sx, sy, 5, 0, Math.PI * 2)
       ctx.fill()
     }
-  }, [scene, proposals, cameras, activeCameraIdx, drawStartMm, calibPts, selectedFurnitureId, viewMode])
+  }, [
+    scene,
+    proposals,
+    cameras,
+    activeCameraIdx,
+    drawStartMm,
+    calibPts,
+    selectedFurnitureId,
+    viewMode,
+    compute2DTransform,
+    dragFurnPreview,
+    walkTick
+  ])
 
   if (!activeStudioNodeId || !activeNode) return null
 
@@ -673,6 +929,12 @@ export const Studio3DModal: React.FC = () => {
     setSelectedFurnitureId(null)
   }
 
+  shortcutHandlersRef.current = {
+    undo: handleUndo,
+    rotate: handleRotateSelectedFurniture,
+    del: handleDeleteSelectedFurniture
+  }
+
   // Phase 2: 一键将当前第一人称漫游视角保存为 AI 锁定机位
   const handleSaveWalkCamera = () => {
     const camId = `camera-walk-${cameras.length + 1}`
@@ -721,14 +983,28 @@ export const Studio3DModal: React.FC = () => {
     const rect = canvas.getBoundingClientRect()
     const px = ((e.clientX - rect.left) / rect.width) * canvas.width
     const py = ((e.clientY - rect.top) / rect.height) * canvas.height
-    const pad = 42
-    const scale = Math.min((canvas.width - pad * 2) / 7200, (canvas.height - pad * 2) / 6000)
-    const xMm = Math.round(((px - pad) / scale) / 50) * 50
-    const yMm = Math.round(((canvas.height - pad - py) / scale) / 50) * 50
+    const { fromPx } = compute2DTransform(canvas.width, canvas.height)
+    const [rawX, rawY] = fromPx(px, py)
+    const xMm = Math.round(rawX / 50) * 50
+    const yMm = Math.round(rawY / 50) * 50
     return [xMm, yMm]
   }
 
+  const handleCanvas2DWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.12 : 0.9
+    setView2d((prev) => ({
+      ...prev,
+      zoom: Math.max(0.25, Math.min(6, Number((prev.zoom * factor).toFixed(3))))
+    }))
+  }
+
   const handleCanvas2DMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.button === 1) {
+      e.preventDefault()
+      pan2dRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY }
+      return
+    }
     if (tool !== 'select') return
     const pt = get2DMmFromEvent(e)
     if (!pt) return
@@ -745,8 +1021,11 @@ export const Studio3DModal: React.FC = () => {
         setSelectedFurnitureId(box.furnitureId)
         dragFurn2dRef.current = {
           furnitureId: box.furnitureId,
+          preDragScene: scene,
           offsetXMm: box.positionMm[0] - xMm,
           offsetYMm: box.positionMm[1] - yMm,
+          lastXMm: box.positionMm[0],
+          lastYMm: box.positionMm[1],
           moved: false
         }
         return
@@ -756,55 +1035,94 @@ export const Studio3DModal: React.FC = () => {
   }
 
   const handleCanvas2DMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (pan2dRef.current.dragging) {
+      const canvas = canvas2dRef.current
+      if (!canvas) return
+      const rect = canvas.getBoundingClientRect()
+      const dxPx = ((e.clientX - pan2dRef.current.lastX) / rect.width) * canvas.width
+      const dyPx = ((e.clientY - pan2dRef.current.lastY) / rect.height) * canvas.height
+      pan2dRef.current.lastX = e.clientX
+      pan2dRef.current.lastY = e.clientY
+      const { scale } = compute2DTransform(canvas.width, canvas.height)
+      setView2d((prev) => ({
+        ...prev,
+        panXMm: prev.panXMm + dxPx / scale,
+        panYMm: prev.panYMm - dyPx / scale
+      }))
+      return
+    }
+
     const drag = dragFurn2dRef.current
     if (!drag || tool !== 'select') return
     const pt = get2DMmFromEvent(e)
     if (!pt) return
-    const box = scene.furnitureBoxes.find((f) => f.furnitureId === drag.furnitureId)
+    const box = drag.preDragScene.furnitureBoxes.find((f) => f.furnitureId === drag.furnitureId)
     if (!box) return
     const rawX = pt[0] + drag.offsetXMm
     const rawY = pt[1] + drag.offsetYMm
     const yawDeg = quaternionToYawDeg(box.orientationXyzw)
     const res = wallSnapEnabled
-      ? snapFurnitureToWalls(rawX, rawY, box.sizeMm, yawDeg, scene)
+      ? snapFurnitureToWalls(rawX, rawY, box.sizeMm, yawDeg, drag.preDragScene)
       : { xMm: rawX, yMm: rawY, snapped: false }
-    if (res.xMm === box.positionMm[0] && res.yMm === box.positionMm[1]) return
+    if (res.xMm === drag.lastXMm && res.yMm === drag.lastYMm) return
+    drag.lastXMm = res.xMm
+    drag.lastYMm = res.yMm
     drag.moved = true
-    setScene((prev) => ({
-      ...prev,
-      furnitureBoxes: prev.furnitureBoxes.map((f) =>
-        f.furnitureId === box.furnitureId
-          ? { ...f, positionMm: [res.xMm, res.yMm, f.positionMm[2]] }
-          : f
-      )
-    }))
+
+    // 轻量更新：仅刷新 2D 拖拽预览与 3D 对应 Group 平移，不触发全量几何重编译与 SHA-256
+    setDragFurnPreview({ furnitureId: box.furnitureId, xMm: res.xMm, yMm: res.yMm })
+    if (meshGroupRef.current) {
+      const targetGroup = meshGroupRef.current.getObjectByName(box.furnitureId)
+      if (targetGroup) {
+        targetGroup.position.set(res.xMm / 1000, box.positionMm[2] / 1000, -res.yMm / 1000)
+        renderOnce()
+      }
+    }
     if (res.snapped) {
       setStatusMsg(`「${box.name}」已贴墙自动吸附 (${res.xMm}, ${res.yMm})`)
     }
   }
 
   const handleCanvas2DMouseUp = () => {
+    if (pan2dRef.current.dragging) {
+      pan2dRef.current.dragging = false
+    }
     const drag = dragFurn2dRef.current
     if (!drag) return
     dragFurn2dRef.current = null
+    setDragFurnPreview(null)
     if (drag.moved) {
-      const box = scene.furnitureBoxes.find((f) => f.furnitureId === drag.furnitureId)
-      if (box) {
-        commitPatch({ type: 'putFurnitureBox', furnitureBox: box }, `已移动「${box.name}」`)
+      const origBox = drag.preDragScene.furnitureBoxes.find((f) => f.furnitureId === drag.furnitureId)
+      if (origBox) {
+        try {
+          const next = applyScenePatch(drag.preDragScene, {
+            schemaVersion: 1,
+            baseRevision: drag.preDragScene.revision,
+            operations: [
+              {
+                type: 'putFurnitureBox',
+                furnitureBox: {
+                  ...origBox,
+                  positionMm: [drag.lastXMm, drag.lastYMm, origBox.positionMm[2]]
+                }
+              }
+            ]
+          })
+          setUndoStack((s) => [...s.slice(-19), drag.preDragScene])
+          setScene(next)
+          setErrorMsg('')
+          setStatusMsg(`已移动「${origBox.name}」（scene@${next.revision}）`)
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : String(err))
+        }
       }
     }
   }
 
   const handleCanvas2DClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvas2dRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const px = ((e.clientX - rect.left) / rect.width) * canvas.width
-    const py = ((e.clientY - rect.top) / rect.height) * canvas.height
-    const pad = 42
-    const scale = Math.min((canvas.width - pad * 2) / 7200, (canvas.height - pad * 2) / 6000)
-    const xMm = Math.round(((px - pad) / scale) / 50) * 50
-    const yMm = Math.round(((canvas.height - pad - py) / scale) / 50) * 50
+    const pt = get2DMmFromEvent(e)
+    if (!pt) return
+    const [xMm, yMm] = pt
 
     if (tool === 'calibrate') {
       const nextPts: Array<[number, number]> = [...calibPts, [xMm, yMm]]
@@ -910,7 +1228,8 @@ export const Studio3DModal: React.FC = () => {
       return
     }
 
-    if (tool === 'windowStamp') {
+    if (tool === 'windowStamp' || tool === 'doorStamp') {
+      const isDoor = tool === 'doorStamp'
       const vMap = new Map(scene.vertices.map((v) => [v.vertexId, v]))
       const hitWall = scene.walls.find((w) => {
         const a = vMap.get(w.startVertexId)
@@ -918,7 +1237,7 @@ export const Studio3DModal: React.FC = () => {
         if (!a || !b) return false
         const len = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm) || 1
         const t = ((xMm - a.xMm) * (b.xMm - a.xMm) + (yMm - a.yMm) * (b.yMm - a.yMm)) / (len * len)
-        if (t < 0.1 || t > 0.9) return false
+        if (t < 0.05 || t > 0.95) return false
         const d = Math.hypot(xMm - (a.xMm + t * (b.xMm - a.xMm)), yMm - (a.yMm + t * (b.yMm - a.yMm)))
         return d < 320
       })
@@ -926,21 +1245,37 @@ export const Studio3DModal: React.FC = () => {
         const a = vMap.get(hitWall.startVertexId)!
         const b = vMap.get(hitWall.endVertexId)!
         const len = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm)
-        const along = Math.max(300, Math.min(len - 1300, Math.hypot(xMm - a.xMm, yMm - a.yMm) - 500))
+        const margin = Math.max(150, Math.round(hitWall.thicknessMm / 2) + 80)
+        const availableWidth = len - margin * 2
+        if (availableWidth < 400) {
+          setErrorMsg(
+            `墙体 ${hitWall.wallId} 净长不足（总长 ${Math.round(len)}mm），无法安全放入${isDoor ? '门' : '窗'}洞口`
+          )
+          return
+        }
+        const openingWidth = Math.min(isDoor ? 900 : 1000, Math.floor(availableWidth))
+        const proj = ((xMm - a.xMm) * (b.xMm - a.xMm) + (yMm - a.yMm) * (b.yMm - a.yMm)) / len
+        const startMm = Math.round(
+          Math.max(margin, Math.min(len - margin - openingWidth, proj - openingWidth / 2))
+        )
+        const endMm = startMm + openingWidth
+        const topMm = Math.min(isDoor ? 2150 : 2200, Math.max(1200, hitWall.heightMm - 100))
+        const bottomMm = isDoor ? 0 : Math.min(900, Math.max(200, topMm - 800))
+
         commitPatch(
           {
             type: 'putOpening',
             opening: {
-              openingId: `win_${Date.now()}`,
+              openingId: `${isDoor ? 'door' : 'win'}_${Date.now()}`,
               wallId: hitWall.wallId,
-              kind: 'window',
-              startMm: Math.round(along),
-              endMm: Math.round(along + 1000),
-              bottomMm: 900,
-              topMm: 2200
+              kind: isDoor ? 'door' : 'window',
+              startMm,
+              endMm,
+              bottomMm,
+              topMm
             }
           },
-          `已在 ${hitWall.wallId} 落位新窗户`
+          `已在 ${hitWall.wallId} 落位新${isDoor ? '门' : '窗'}（宽 ${openingWidth}mm）`
         )
       }
     }
@@ -988,7 +1323,7 @@ export const Studio3DModal: React.FC = () => {
     setStatusMsg(`离线检测完成：发现 ${found.length} 段候选墙（高置信 ${highCount} 段）`)
   }
 
-  // 导入受限 DXF 并展示图层与诊断
+  // 导入受限 DXF 并按 parsed.units 换算到 mm 且归零原点偏移
   const handleImportDxf = async () => {
     if (!window.workbenchApi || !projectSession) {
       setErrorMsg('DXF 导入需在 Electron 桌面端项目中运行')
@@ -998,11 +1333,32 @@ export const Studio3DModal: React.FC = () => {
       const imported = await window.workbenchApi.workspace.importDxf(projectSession)
       if (!imported) return
       setDxfInfo(imported.parsed)
-      const wallProposals = filterDxfWallProposals(imported.parsed, imported.parsed.layers)
+      const rawProposals = filterDxfWallProposals(imported.parsed, imported.parsed.layers)
+      const unitScale = DXF_UNIT_TO_MM[imported.parsed.units] ?? 1
+      let minX = Infinity
+      let minY = Infinity
+      for (const p of rawProposals) {
+        for (const pt of p.sourceSegment) {
+          const sx = pt[0] * unitScale
+          const sy = pt[1] * unitScale
+          if (Number.isFinite(sx) && sx < minX) minX = sx
+          if (Number.isFinite(sy) && sy < minY) minY = sy
+        }
+      }
+      const offsetX = Number.isFinite(minX) ? minX : 0
+      const offsetY = Number.isFinite(minY) ? minY : 0
+      const wallProposals: WallProposal[] = rawProposals.map((p) => ({
+        ...p,
+        sourceSegment: [
+          [Math.round(p.sourceSegment[0][0] * unitScale - offsetX), Math.round(p.sourceSegment[0][1] * unitScale - offsetY)],
+          [Math.round(p.sourceSegment[1][0] * unitScale - offsetX), Math.round(p.sourceSegment[1][1] * unitScale - offsetY)]
+        ]
+      }))
       setProposals(wallProposals)
+      setView2d({ zoom: 1, panXMm: 0, panYMm: 0 })
       await refreshProjectSnapshot()
       setStatusMsg(
-        `已导入 DXF (${imported.parsed.units})：${imported.parsed.layers.length} 图层、${wallProposals.length} 候选段、${imported.parsed.diagnostics.length} 项诊断`
+        `已导入 DXF (${imported.parsed.units}→mm×${unitScale})：${imported.parsed.layers.length} 图层、${wallProposals.length} 候选段、${imported.parsed.diagnostics.length} 项诊断`
       )
       setErrorMsg('')
     } catch (err) {
@@ -1025,6 +1381,7 @@ export const Studio3DModal: React.FC = () => {
         `${scene.sceneId} (rev ${scene.revision}) 室内平面施工图`
       )
       if (res.previewDataUrl) setCadPreviewUrl(res.previewDataUrl)
+      setCadQaResult({ qaPassed: res.qaPassed, qaIssueCount: res.qaIssueCount })
       setStatusMsg(
         `DraftSeal 国标 CAD 出图完成：${res.dxfPath}（几何 QA：${res.qaPassed ? '通过' : `${res.qaIssueCount} 项告警`}）`
       )
@@ -1285,12 +1642,20 @@ export const Studio3DModal: React.FC = () => {
               <Eraser className="w-3.5 h-3.5" /> 删墙
             </button>
             <button
+              onClick={() => setTool('doorStamp')}
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
+                tool === 'doorStamp' ? 'bg-amber-500 text-black font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <DoorOpen className="w-3.5 h-3.5" /> 放门
+            </button>
+            <button
               onClick={() => setTool('windowStamp')}
               className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
                 tool === 'windowStamp' ? 'bg-sky-500 text-black font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
               }`}
             >
-              <DoorOpen className="w-3.5 h-3.5" /> 门窗
+              <Square className="w-3.5 h-3.5" /> 放窗
             </button>
             <button
               onClick={handleShiftMainWindow}
@@ -1415,6 +1780,7 @@ export const Studio3DModal: React.FC = () => {
                 ref={canvas2dRef}
                 width={560}
                 height={440}
+                onWheel={handleCanvas2DWheel}
                 onMouseDown={handleCanvas2DMouseDown}
                 onMouseMove={handleCanvas2DMouseMove}
                 onMouseUp={handleCanvas2DMouseUp}
@@ -1478,7 +1844,8 @@ export const Studio3DModal: React.FC = () => {
                 orbitRef.current.lastY = e.clientY
                 if (viewMode === 'walk') {
                   walkRef.current.yawRad -= dx * 0.006
-                  walkRef.current.pitchRad = Math.max(-0.7, Math.min(0.7, walkRef.current.pitchRad - dy * 0.005))
+                  walkRef.current.pitchRad = Math.max(-1.4, Math.min(1.4, walkRef.current.pitchRad - dy * 0.005))
+                  setWalkTick((t) => t + 1)
                 } else {
                   orbitRef.current.yaw += dx * 0.008
                   orbitRef.current.pitch = Math.max(0.08, Math.min(1.4, orbitRef.current.pitch + dy * 0.008))
@@ -1498,10 +1865,12 @@ export const Studio3DModal: React.FC = () => {
                   walkRef.current.eyeMm[0] += Math.cos(walkRef.current.yawRad) * 200 * dir
                   walkRef.current.eyeMm[1] += Math.sin(walkRef.current.yawRad) * 200 * dir
                   renderOnce()
+                  setWalkTick((t) => t + 1)
                   return
                 }
                 if (viewMode === 'locked') setViewMode('orbit')
-                orbitRef.current.dist = Math.max(3, Math.min(22, orbitRef.current.dist + e.deltaY * 0.005))
+                const maxOrbitDist = Math.max(24, (Math.max(sceneBounds.width, sceneBounds.height) / 1000) * 3)
+                orbitRef.current.dist = Math.max(2.5, Math.min(maxOrbitDist, orbitRef.current.dist + e.deltaY * 0.005))
                 renderOnce()
               }}
               className="w-full flex-1 rounded-xl border border-white/10 overflow-hidden bg-[#0d1017] cursor-grab active:cursor-grabbing"
@@ -1551,7 +1920,13 @@ export const Studio3DModal: React.FC = () => {
                     <img src={cadPreviewUrl} alt="DraftSeal 国标施工图" className="w-16 h-9 object-cover rounded bg-white" />
                     <div className="text-[10px] leading-tight">
                       <div className="text-[#e4c99b] font-mono">plan.dxf</div>
-                      <div className="text-[#6ee7b7]">DraftSeal QA✓</div>
+                      <div className={cadQaResult?.qaPassed ? 'text-[#6ee7b7]' : 'text-amber-400'}>
+                        {cadQaResult
+                          ? cadQaResult.qaPassed
+                            ? 'DraftSeal QA✓'
+                            : `QA 告警 (${cadQaResult.qaIssueCount})`
+                          : 'DraftSeal 待检'}
+                      </div>
                     </div>
                   </div>
                 )}

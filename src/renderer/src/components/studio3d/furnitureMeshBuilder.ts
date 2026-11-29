@@ -404,12 +404,16 @@ export function buildProceduralFurnitureMesh(box: FurnitureBox, isSelected = fal
     root.add(wire)
   }
 
-  // 对齐到 FloorplanSceneIR 世界坐标与四元数
+  // 对齐到 FloorplanSceneIR 世界坐标与四元数（局部 +Y=高 对齐场景 +Z，局部 +Z=深 对齐场景 -Y，行列式 +1）
   const [px, py, pz] = toThreeGlTFPosition(box.positionMm)
   root.position.set(px, py, pz)
-  const [rightS, upS, backS] = quaternionAxes(box.orientationXyzw)
+  const [axisX, axisY, axisZ] = quaternionAxes(box.orientationXyzw)
   const toThreeDir = ([x, y, z]: Vec3) => new THREE.Vector3(x, z, -y)
-  const basis = new THREE.Matrix4().makeBasis(toThreeDir(rightS), toThreeDir(upS), toThreeDir(backS))
+  const basis = new THREE.Matrix4().makeBasis(
+    toThreeDir(axisX),
+    toThreeDir(axisZ),
+    toThreeDir([-axisY[0], -axisY[1], -axisY[2]])
+  )
   root.quaternion.setFromRotationMatrix(basis)
 
   return root

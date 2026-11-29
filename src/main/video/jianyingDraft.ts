@@ -9,18 +9,45 @@ function atomicWriteJson(filePath: string, data: unknown): void {
   renameSync(tmp, filePath)
 }
 
+const MIN_SHOT_DURATION_SEC = 0.5
+const DEFAULT_SHOT_DURATION_SEC = 3.5
+
+function truncateSafeName(rawName: string | undefined, maxBytes = 100, maxChars = 36): string {
+  const cleaned =
+    (rawName || '漫游成片草稿').replace(/[^\w\u4e00-\u9fa5-]+/g, '_').replace(/^_+|_+$/g, '') ||
+    '漫游成片草稿'
+  let out = ''
+  let bytes = 0
+  let chars = 0
+  for (const ch of cleaned) {
+    const chBytes = Buffer.byteLength(ch, 'utf8')
+    if (chars + 1 > maxChars || bytes + chBytes > maxBytes) break
+    out += ch
+    bytes += chBytes
+    chars += 1
+  }
+  return out || '漫游成片草稿'
+}
+
+function normalizeDurationSec(value: number | undefined, fallbackSec: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return Math.max(MIN_SHOT_DURATION_SEC, fallbackSec)
+  }
+  return Math.max(MIN_SHOT_DURATION_SEC, value)
+}
+
 export function exportJianyingDraft(
   request: JianyingDraftExportRequest,
   projectDir: string
 ): JianyingDraftExportResult {
-  const safeName = (request.draftName || '漫游成片草稿').replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
+  const safeName = truncateSafeName(request.draftName)
   const draftId = `draft_${Date.now()}_${randomUUID().slice(0, 6)}`
   const draftsRoot = join(projectDir, 'videos', 'jianying_drafts')
   const draftDir = join(draftsRoot, `${safeName}_${draftId}`)
   const materialsDir = join(draftDir, 'materials')
   mkdirSync(materialsDir, { recursive: true })
 
-  const shotDurationUs = Math.max(1_000_000, Math.round((request.shotDurationSec ?? 3.5) * 1_000_000))
+  const defaultShotDurationSec = normalizeDurationSec(request.shotDurationSec, DEFAULT_SHOT_DURATION_SEC)
   const shots = request.shots.length > 0
     ? request.shots
     : [
@@ -37,7 +64,8 @@ export function exportJianyingDraft(
   let cursorUs = 0
   for (let i = 0; i < shots.length; i++) {
     const shot = shots[i]
-    const durUs = shot.durationSec ? Math.round(shot.durationSec * 1_000_000) : shotDurationUs
+    const shotDurationSec = normalizeDurationSec(shot.durationSec, defaultShotDurationSec)
+    const durUs = Math.round(shotDurationSec * 1_000_000)
     const matId = randomUUID()
     const segId = randomUUID()
     const textMatId = randomUUID()
@@ -87,10 +115,16 @@ export function exportJianyingDraft(
       })
     })
 
+    const textLeadInUs = Math.min(200_000, Math.floor(durUs * 0.2))
+    const textLeadOutUs = Math.min(200_000, Math.floor(durUs * 0.2))
+    const textDurationUs = Math.min(
+      durUs - textLeadInUs,
+      Math.max(100_000, durUs - textLeadInUs - textLeadOutUs)
+    )
     textSegments.push({
       id: textSegId,
       material_id: textMatId,
-      target_timerange: { start: cursorUs + 200_000, duration: Math.max(800_000, durUs - 400_000) }
+      target_timerange: { start: cursorUs + textLeadInUs, duration: textDurationUs }
     })
 
     cursorUs += durUs

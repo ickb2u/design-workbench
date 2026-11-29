@@ -705,6 +705,39 @@ function junctionClearance(segment: WallSegment, joining: WallSegment[]): number
   return clearance
 }
 
+function miterSetbacksAtVertex(
+  segment: WallSegment,
+  vertex: SceneVertex,
+  joining: WallSegment[]
+): { left: number; right: number } {
+  const fromStart = segment.start === vertex
+  const dirSx = fromStart ? segment.ux : -segment.ux
+  const dirSy = fromStart ? segment.uy : -segment.uy
+  // Left normal relative to segment's canonical start->end direction.
+  const leftNx = -segment.uy
+  const leftNy = segment.ux
+  const hS = segment.wall.thicknessMm / 2
+  let left = 0
+  let right = 0
+  for (const other of joining) {
+    if (other === segment) continue
+    const otherFromStart = other.start === vertex
+    const dirOx = otherFromStart ? other.ux : -other.ux
+    const dirOy = otherFromStart ? other.uy : -other.uy
+    const sine = Math.abs(dirSx * dirOy - dirSy * dirOx)
+    if (sine <= 1e-9) continue
+    const cosine = dirSx * dirOx + dirSy * dirOy
+    const hO = other.wall.thicknessMm / 2
+    const distance = (hO + hS * cosine) / sine
+    if (cosine < 0 && Math.abs(distance) > 4 * Math.max(hS, hO)) continue
+    if (distance <= 0) continue
+    const sideDot = dirOx * leftNx + dirOy * leftNy
+    if (sideDot > 0) left = Math.max(left, distance)
+    else if (sideDot < 0) right = Math.max(right, distance)
+  }
+  return { left, right }
+}
+
 function validateTopology(scene: FloorplanSceneIR): void {
   const vertices = unique(scene.vertices, (value) => value.vertexId, 'FloorplanSceneIR.vertices')
   const walls = unique(scene.walls.map((entry) => segment(entry, vertices)),
@@ -721,6 +754,17 @@ function validateTopology(scene: FloorplanSceneIR): void {
     for (let other = index + 1; other < segments.length; other++) {
       validateJunction(current, segments[other])
     }
+  }
+
+  for (const current of segments) {
+    const startSetback = miterSetbacksAtVertex(current, current.start, attached.get(current.start.vertexId) ?? [])
+    const endSetback = miterSetbacksAtVertex(current, current.end, attached.get(current.end.vertexId) ?? [])
+    requireValue(
+      startSetback.left + endSetback.left <= current.length + EPSILON_MM &&
+        startSetback.right + endSetback.right <= current.length + EPSILON_MM,
+      `wall ${current.wall.wallId}`,
+      'wall length is too short for corner miter geometry'
+    )
   }
 
   const byWall = new Map<string, SceneOpening[]>()

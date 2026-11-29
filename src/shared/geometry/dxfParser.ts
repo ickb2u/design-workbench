@@ -50,6 +50,7 @@ export interface DxfParseResult {
   assetId: string
   units: DxfUnit
   layers: string[]
+  geometryLayers: string[]
   segments: DxfSegment[]
   diagnostics: DxfDiagnostic[]
   proposals: WallProposal[]
@@ -174,10 +175,23 @@ function readPolyline(groups: Group[], write: SegmentWriter, report: DiagnosticW
   }
 }
 
+const VALID_ASSET_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+
 function proposalAssetKey(assetId: string): string {
   let hash = 2166136261
   for (let index = 0; index < assetId.length; index++) hash = Math.imul(hash ^ assetId.charCodeAt(index), 16777619)
   return (hash >>> 0).toString(36)
+}
+
+function normalizeAssetId(raw: string): string {
+  const trimmed = typeof raw === 'string' ? raw.trim() : ''
+  if (VALID_ASSET_ID.test(trimmed)) return trimmed
+  const cleaned = trimmed
+    .replace(/[^A-Za-z0-9_-]+/g, '_')
+    .replace(/^[^A-Za-z0-9]+/, '')
+    .slice(0, 112)
+  const suffix = proposalAssetKey(trimmed || 'dxf')
+  return cleaned ? `${cleaned}_${suffix}`.slice(0, 128) : `dxf_${suffix}`
 }
 
 /** Select pending centerline candidates by DXF layer name. Omit layers to select all. */
@@ -186,14 +200,15 @@ export function filterDxfWallProposals(
   layers?: readonly string[],
   calibrationRevision = INITIAL_CALIBRATION_REVISION
 ): WallProposal[] {
+  const safeAssetId = normalizeAssetId(result.assetId)
   const selected = layers && new Set(layers.map(layer => layer.toUpperCase()))
-  const key = proposalAssetKey(result.assetId)
+  const key = proposalAssetKey(safeAssetId)
   return result.segments
     .filter(segment => !selected || selected.has(segment.layer.toUpperCase()))
     .map(segment => validateWallProposal({
       schemaVersion: SCENE_SCHEMA_VERSION,
       proposalId: `dxf-${key}-${calibrationRevision}-${segment.entityIndex}-${segment.segmentIndex}`,
-      sourceAssetId: result.assetId,
+      sourceAssetId: safeAssetId,
       calibrationRevision,
       detectorVersion: DETECTOR_VERSION,
       sourceSegment: [[...segment.start], [...segment.end]],
@@ -205,14 +220,20 @@ export function filterDxfWallProposals(
 
 /** Extract planar, straight model-space segments without expanding block references. */
 export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseResult {
+  const safeAssetId = normalizeAssetId(assetId)
   const diagnostics: DxfDiagnostic[] = []
   const segments: DxfSegment[] = []
   const layers = new Map<string, string>()
+  const geometryLayers = new Map<string, string>()
   const externalBlocks = new Set<string>()
   const blockInserts: Array<{ diagnostic: DxfDiagnostic; blockName: string }> = []
   const addLayer = (name: string) => {
     const key = name.toUpperCase()
     if (!layers.has(key)) layers.set(key, name)
+  }
+  const addGeometryLayer = (name: string) => {
+    const key = name.toUpperCase()
+    if (!geometryLayers.has(key)) geometryLayers.set(key, name)
   }
 
   let units: DxfUnit = 'unitless'
@@ -250,7 +271,6 @@ export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseRe
     }
     if (section === 'BLOCKS') {
       const layer = field(groups, 8)
-      if (layer) addLayer(layer)
       const name = field(groups, 2)
       if (type === 'BLOCK' && name && ((numericField(groups, 70, 0) & 12) !== 0 || field(groups, 1))) {
         externalBlocks.add(name.toUpperCase())
@@ -283,11 +303,19 @@ export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseRe
       diagnostics.push({ ...source, code, message, ...(segmentIndex !== undefined ? { segmentIndex } : {}) })
     }
     const write: SegmentWriter = (start, end, segmentIndex) => {
-      if (start[0] === end[0] && start[1] === end[1]) {
+      const dx = end[0] - start[0]
+      const dy = end[1] - start[1]
+      const length = Math.hypot(dx, dy)
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(length)) {
+        report('invalid-geometry', '已跳过坐标或长度溢出的极端线段。', segmentIndex)
+        return
+      }
+      if (length === 0) {
         report('invalid-geometry', '已跳过零长度线段。', segmentIndex)
         return
       }
       if (segments.length >= MAX_DXF_SEGMENTS) throw new Error('DXF segment count exceeds the limit')
+      addGeometryLayer(layer)
       segments.push({ ...source, entityType: type, entityIndex: index, segmentIndex, start, end })
     }
     if (type === 'LINE') readLine(groups, write, report)
@@ -300,6 +328,13 @@ export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseRe
     diagnostic.code = 'external-reference'
     diagnostic.message = `已跳过外部参照 ${blockName} 的 INSERT 实体。`
   }
-  const result = { assetId, units, layers: Array.from(layers.values()), segments, diagnostics }
+  const result = {
+    assetId: safeAssetId,
+    units,
+    layers: Array.from(layers.values()),
+    geometryLayers: Array.from(geometryLayers.values()),
+    segments,
+    diagnostics
+  }
   return { ...result, proposals: filterDxfWallProposals(result) }
 }

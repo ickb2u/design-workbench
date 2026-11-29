@@ -41,14 +41,19 @@ export function lookAtQuaternionScene(eyeMm: Vec3, targetMm: Vec3): QuaternionXy
     targetMm[0] - eyeMm[0],
     targetMm[1] - eyeMm[1],
     targetMm[2] - eyeMm[2]
-  ).normalize()
-  const worldUp = new THREE.Vector3(0, 0, 1)
+  )
+  if (forward.lengthSq() < 1e-12) {
+    forward.set(1, 0, 0)
+  } else {
+    forward.normalize()
+  }
+  const worldUp = Math.abs(forward.z) > 0.999 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(0, 0, 1)
   const right = new THREE.Vector3().crossVectors(forward, worldUp).normalize()
   const up = new THREE.Vector3().crossVectors(right, forward).normalize()
   // Camera local: +X right, +Y up, -Z forward => local +Z = -forward
   const back = forward.clone().negate()
   const rot = new THREE.Matrix4().makeBasis(right, up, back)
-  const q = new THREE.Quaternion().setFromRotationMatrix(rot)
+  const q = new THREE.Quaternion().setFromRotationMatrix(rot).normalize()
   return [q.x, q.y, q.z, q.w]
 }
 
@@ -220,10 +225,14 @@ export function cameraSpecFromWalkState(
   pitchRad: number,
   cameraId: string
 ): CameraSpec {
-  const cosP = Math.cos(pitchRad)
-  const dirX = Math.cos(yawRad) * cosP
-  const dirY = Math.sin(yawRad) * cosP
-  const dirZ = Math.sin(pitchRad)
+  const safeYaw = Number.isFinite(yawRad) ? yawRad : 0
+  const clampedPitch = Number.isFinite(pitchRad)
+    ? Math.max(-1.55, Math.min(1.55, pitchRad))
+    : 0
+  const cosP = Math.cos(clampedPitch)
+  const dirX = Math.cos(safeYaw) * cosP
+  const dirY = Math.sin(safeYaw) * cosP
+  const dirZ = Math.sin(clampedPitch)
   const targetMm: Vec3 = [
     eyeMm[0] + dirX * 2000,
     eyeMm[1] + dirY * 2000,

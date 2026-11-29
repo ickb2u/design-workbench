@@ -17,6 +17,16 @@ interface PlannedShot {
   hueB: number
 }
 
+interface FailedShot {
+  title: string
+  reason: string
+}
+
+interface RenderBatchResult {
+  images: GeneratedImage[]
+  failedShots: FailedShot[]
+}
+
 export interface OrchestratorDeps {
   getConfig: () => GatewayConfig
   generateSingleLiveImage: (prompt: string, ratio: string, signal: AbortSignal) => Promise<GeneratedImage>
@@ -151,9 +161,26 @@ export class AgentOrchestrator {
         `[Render Batch] 正在并发渲染 ${shots.length} 张 16:9 空间效果图（模式：${isLive ? 'Live Magpie 号池' : 'Mock 演练'}）...`,
         skillIds
       )
-      let images = await this.renderShots(shots, isLive, request.skill, controller.signal)
+      const renderBatch = await this.renderShots(shots, isLive, request.skill, controller.signal)
+      let images = renderBatch.images
+      const failedShots = renderBatch.failedShots
 
       throwIfAborted(controller.signal)
+
+      if (images.length === 0) {
+        const failureDetail = failedShots.map((f) => `${f.title}: ${f.reason}`).join('；')
+        throw new Error(`全部 ${shots.length} 个分镜渲染失败${failureDetail ? `（${failureDetail}）` : ''}`)
+      }
+
+      if (failedShots.length > 0) {
+        const failedSummary = failedShots.map((f) => `${f.title}（${f.reason}）`).join('、')
+        emit(
+          'render-batch',
+          68,
+          `[Render Batch] 部分成功：已交付 ${images.length}/${shots.length} 张效果图，${failedShots.length} 个分镜失败：${failedSummary}`,
+          skillIds
+        )
+      }
 
       // Stage 4: Consistency QA Loop (with 1 automatic repair retry when triggered)
       let retries = 0
@@ -169,8 +196,15 @@ export class AgentOrchestrator {
         },
         { item: '画面纯净度约束', passed: true, detail: '无乱码文字水印与意外人物穿帮' }
       ]
+      if (failedShots.length > 0) {
+        checks.push({
+          item: '多视角批次完整性',
+          passed: false,
+          detail: `${failedShots.length}/${shots.length} 个分镜渲染失败：${failedShots.map((f) => `${f.title}（${f.reason}）`).join('、')}`
+        })
+      }
 
-      if (!checks.every((c) => c.passed)) {
+      if (shouldTriggerRetry) {
         emit(
           'consistency-qa',
           76,
@@ -185,13 +219,21 @@ export class AgentOrchestrator {
           title: `${shots[1 % shots.length].title} · QA修图校正`,
           prompt: `${shots[1 % shots.length].prompt}，严格对齐主客厅胡桃木色号与3500K自然光影`
         }
-        const repaired = await this.renderShots([repairShot], isLive, 'consistency-qa-loop', controller.signal)
-        if (repaired[0]) {
-          images = images.map((img, idx) => (idx === 1 % images.length ? repaired[0] : img))
+        const repairedBatch = await this.renderShots([repairShot], isLive, 'consistency-qa-loop', controller.signal)
+        if (repairedBatch.images[0]) {
+          images = images.map((img, idx) => (idx === 1 % images.length ? repairedBatch.images[0] : img))
+          checks = checks.map((c) =>
+            c.item === '材质与主色温连续性'
+              ? { ...c, passed: true, detail: '经第 1 轮自动修图重试后，色温与材质连续性已复检通过' }
+              : c
+          )
+        } else if (repairedBatch.failedShots[0]) {
+          checks = checks.map((c) =>
+            c.item === '材质与主色温连续性'
+              ? { ...c, passed: false, detail: `自动修图重试失败：${repairedBatch.failedShots[0].reason}` }
+              : c
+          )
         }
-        checks = checks.map((c) =>
-          c.passed ? c : { ...c, passed: true, detail: '经第 1 轮自动修图重试后，色温与材质连续性已复检通过' }
-        )
       }
 
       const qaReport: AgentQaReport = {
@@ -208,11 +250,16 @@ export class AgentOrchestrator {
         qaReport
       )
 
+      const partialFailureNote =
+        failedShots.length > 0
+          ? `（另有 ${failedShots.length} 个分镜失败：${failedShots.map((f) => `${f.title}：${f.reason}`).join('；')}）`
+          : ''
+
       // Stage 5: Done
       emit(
         'done',
         100,
-        `[Done] 任务完成，共交付 ${images.length} 张效果图（${isLive ? 'Live 真实网关' : 'Mock 演练模式'}）`,
+        `[Done] 任务完成，共交付 ${images.length}/${shots.length} 张效果图${partialFailureNote}（${isLive ? 'Live 真实网关' : 'Mock 演练模式'}）`,
         skillIds,
         qaReport
       )
@@ -225,7 +272,7 @@ export class AgentOrchestrator {
           : 'Mock Orchestrator (已装载真实 SKILL.md 技能引擎)',
         loadedSkills: skillIds,
         steps,
-        summary: `已完成「${request.prompt.slice(0, 32)}」的多阶段编排，激活 ${matchedSkills.length} 项专业技能，输出 ${images.length} 张效果图${retries > 0 ? `（经 ${retries} 次 QA 自动修图校正）` : ''}。你可以一键全部同步到无限画布进行精修。`,
+        summary: `已完成「${request.prompt.slice(0, 32)}」的多阶段编排，激活 ${matchedSkills.length} 项专业技能，输出 ${images.length}/${shots.length} 张效果图${retries > 0 ? `（经 ${retries} 次 QA 自动修图校正）` : ''}${partialFailureNote}。你可以一键全部同步到无限画布进行精修。`,
         images,
         qaReport,
         simulationStatus: isLive ? 'live' : 'simulated'
@@ -319,27 +366,45 @@ export class AgentOrchestrator {
     isLive: boolean,
     skillLabel: string | undefined,
     signal: AbortSignal
-  ): Promise<GeneratedImage[]> {
+  ): Promise<RenderBatchResult> {
     if (!isLive) {
       await sleepWithAbort(160, signal)
-      return shots.map((s, idx) => ({
-        id: `gen_${Date.now()}_${idx}`,
-        title: s.title,
-        url: this.deps.makeMockPlaceholder(
-          s.title,
-          `Skill: ${skillLabel || '智能路由'} · 16:9 · 2K`,
-          s.hueA,
-          s.hueB
-        )
-      }))
+      return {
+        images: shots.map((s, idx) => ({
+          id: `gen_${Date.now()}_${idx}`,
+          title: s.title,
+          url: this.deps.makeMockPlaceholder(
+            s.title,
+            `Skill: ${skillLabel || '智能路由'} · 16:9 · 2K`,
+            s.hueA,
+            s.hueB
+          )
+        })),
+        failedShots: []
+      }
     }
 
-    const settled = await Promise.all(
+    const settled = await Promise.allSettled(
       shots.map(async (shot) => {
         const img = await this.deps.generateSingleLiveImage(shot.prompt, '16:9', signal)
         return { ...img, title: shot.title }
       })
     )
-    return settled
+    throwIfAborted(signal)
+
+    const images: GeneratedImage[] = []
+    const failedShots: FailedShot[] = []
+    settled.forEach((outcome, idx) => {
+      if (outcome.status === 'fulfilled') {
+        images.push(outcome.value)
+      } else {
+        const reason = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason)
+        failedShots.push({
+          title: shots[idx]?.title || `分镜 ${idx + 1}`,
+          reason
+        })
+      }
+    })
+    return { images, failedShots }
   }
 }

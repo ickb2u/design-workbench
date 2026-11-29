@@ -208,7 +208,9 @@ export function rasterizeDepthMm(
   visitTriangleDepth(geometry.triangles, model, profile, (offset, depth) => {
     if (depth < closest[offset]) closest[offset] = depth
   })
-  return Uint16Array.from(closest, depth => Number.isFinite(depth) ? Math.round(depth) : 0)
+  return Uint16Array.from(closest, depth =>
+    Number.isFinite(depth) ? Math.min(65535, Math.max(1, Math.round(depth))) : 0
+  )
 }
 
 function convexHull(points: Vec2[]): Vec2[] {
