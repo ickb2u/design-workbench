@@ -33,7 +33,9 @@ const api: WorkbenchBridgeApi = {
     commitScenePatch: (sceneId, patch, session) => ipcRenderer.invoke('workspace:commitScenePatch', sceneId, patch, session),
     saveRenderBundle: (bundle, payloads, session) => ipcRenderer.invoke('workspace:saveRenderBundle', bundle, payloads, session),
     readRenderBundle: (ref, session) => ipcRenderer.invoke('workspace:readRenderBundle', ref, session),
-    readRenderChannel: (ref, type, session) => ipcRenderer.invoke('workspace:readRenderChannel', ref, type, session)
+    readRenderChannel: (ref, type, session) => ipcRenderer.invoke('workspace:readRenderChannel', ref, type, session),
+    exportJianyingDraft: (request, session) => ipcRenderer.invoke('workspace:exportJianyingDraft', request, session),
+    exportPresentationHtml: (request, session) => ipcRenderer.invoke('workspace:exportPresentationHtml', request, session)
   },
   gateway: {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
@@ -47,6 +49,7 @@ const api: WorkbenchBridgeApi = {
       return () => ipcRenderer.removeListener('gateway:agentProgress', handler)
     },
     testMagpieImage: (prompt) => ipcRenderer.invoke('gateway:testMagpieImage', prompt),
+    probeComfyUI: () => ipcRenderer.invoke('gateway:probeComfyUI'),
     generateImages
   }
 }

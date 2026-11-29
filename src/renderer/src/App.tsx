@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react'
-import { Cpu, Workflow, Columns2, Settings, Sparkles } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Cpu, Workflow, Columns2, Settings, Sparkles, Presentation } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { Sidebar } from './components/Sidebar'
 import { CodeModePanel } from './components/CodeModePanel'
@@ -8,11 +8,38 @@ import { SettingsModal } from './components/SettingsModal'
 import { Studio3DModal } from './components/studio3d/Studio3DModal'
 
 export const App: React.FC = () => {
-  const { viewMode, setViewMode, setSettingsOpen, initWorkspace } = useWorkbenchStore()
+  const { viewMode, setViewMode, setSettingsOpen, initWorkspace, projectName, projectSession, assets } =
+    useWorkbenchStore()
+  const [exportingDeck, setExportingDeck] = useState(false)
 
   useEffect(() => {
     initWorkspace()
   }, [initWorkspace])
+
+  const handleExportDeck = async () => {
+    if (!window.workbenchApi || !projectSession) return
+    setExportingDeck(true)
+    try {
+      const floorplan = assets.find((a) => a.category === 'floorplans' && a.previewUrl)
+      const renders = assets
+        .filter((a) => a.category === 'renders' && a.previewUrl)
+        .slice(0, 8)
+        .map((a) => ({ title: a.name.replace(/\.png$/i, ''), url: a.previewUrl! }))
+
+      await window.workbenchApi.workspace.exportPresentationHtml(
+        {
+          title: `${projectName} · 空间设计提案`,
+          subtitle: 'QUIET IS NOT EMPTY · 全链路 AI 辅助空间表现与 3D 结构交付',
+          floorplanUrl: floorplan?.previewUrl,
+          renders,
+          openInBrowser: true
+        },
+        projectSession
+      )
+    } finally {
+      setExportingDeck(false)
+    }
+  }
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0a0b0f] text-slate-100 overflow-hidden">
@@ -55,6 +82,14 @@ export const App: React.FC = () => {
         </div>
 
         <div className="app-no-drag flex items-center gap-2">
+          <button
+            onClick={handleExportDeck}
+            disabled={exportingDeck}
+            className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-1.5"
+          >
+            <Presentation className="w-3.5 h-3.5" />
+            {exportingDeck ? '生成汇报中...' : '一键导出汇报 PPT'}
+          </button>
           <button
             onClick={() => setSettingsOpen(true)}
             className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 flex items-center gap-1.5"

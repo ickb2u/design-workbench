@@ -2,19 +2,27 @@ import React, { useState } from 'react'
 import { X, Server, Check, Sparkles, Loader2 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { GatewaySettings } from '../types/workbench'
-import type { MagpieImageTestResult } from '../../../shared/bridgeApi'
+import type { ComfyProbeResult, MagpieImageTestResult } from '../../../shared/bridgeApi'
 
 export const SettingsModal: React.FC = () => {
   const { settingsOpen, setSettingsOpen, gatewayConfig, updateGatewayConfig } = useWorkbenchStore()
   const [draft, setDraft] = useState<GatewaySettings>(gatewayConfig)
   const [testingMagpie, setTestingMagpie] = useState(false)
   const [magpieResult, setMagpieResult] = useState<MagpieImageTestResult | null>(null)
+  const [comfyResult, setComfyResult] = useState<ComfyProbeResult | null>(null)
 
   if (!settingsOpen) return null
 
   const handleSave = async () => {
     await updateGatewayConfig(draft)
     setSettingsOpen(false)
+  }
+
+  const handleProbeComfy = async () => {
+    if (!window.workbenchApi) return
+    await updateGatewayConfig(draft)
+    const res = await window.workbenchApi.gateway.probeComfyUI()
+    setComfyResult(res)
   }
 
   const handleTestMagpie = async () => {
@@ -137,6 +145,25 @@ export const SettingsModal: React.FC = () => {
             )}
             {magpieResult && magpieResult.status === 'failed' && (
               <div className="text-rose-400 text-[11px]">测试返回：{magpieResult.error}</div>
+            )}
+
+            <div className="pt-2 border-t border-white/10 flex items-center justify-between">
+              <span className="text-slate-300 font-medium">云端 / 本地 ComfyUI 算力探测</span>
+              <button
+                type="button"
+                onClick={handleProbeComfy}
+                className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 text-[11px]"
+              >
+                探测 ComfyUI
+              </button>
+            </div>
+            {comfyResult && comfyResult.available && (
+              <div className="text-emerald-300 text-[11px]">
+                在线 · v{comfyResult.version} · GPU: {comfyResult.deviceName}
+              </div>
+            )}
+            {comfyResult && !comfyResult.available && (
+              <div className="text-amber-300 text-[11px]">离线：{comfyResult.error}</div>
             )}
           </div>
         </div>

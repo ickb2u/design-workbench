@@ -2,12 +2,15 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } fro
 import { join } from 'path'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
-  ProjectSession, RenderChannelPayload, RenderChannelType
+  JianyingDraftExportRequest, PresentationExportRequest, ProjectSession, RenderChannelPayload, RenderChannelType
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
 import { ModelGateway } from './gateway'
 import { probeBlender } from './blender/headlessRunner'
+import { exportJianyingDraft } from './video/jianyingDraft'
+import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
+import { probeComfyUI } from './comfyui/comfyClient'
 
 const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject'), {
   scriptPath: app.isPackaged
@@ -152,11 +155,26 @@ function registerIpcHandlers(): void {
     workspace.readRenderBundle(ref, session))
   ipcMain.handle('workspace:readRenderChannel', (_event, ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession) =>
     workspace.readRenderChannel(ref, type, session))
+  ipcMain.handle('workspace:exportJianyingDraft', async (_event, request: JianyingDraftExportRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    return exportJianyingDraft(request, projectDir)
+  })
+  ipcMain.handle('workspace:exportPresentationHtml', async (_event, request: PresentationExportRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const res = exportPresentationHtml(request, projectDir)
+    if (request.openInBrowser !== false) {
+      await shell.openPath(res.filePath)
+    }
+    return res
+  })
 
   ipcMain.handle('gateway:getConfig', () => gateway.getConfig())
   ipcMain.handle('gateway:updateConfig', (_event, partial: Partial<GatewayConfig>) => {
     return gateway.updateConfig(partial)
   })
+  ipcMain.handle('gateway:probeComfyUI', () => probeComfyUI(gateway.getConfig().comfyuiEndpoint))
   ipcMain.handle('gateway:listSkills', () => gateway.listSkills())
   ipcMain.handle('gateway:cancelAgentTask', (_event, taskId: string) => gateway.cancelAgentTask(taskId))
   ipcMain.handle('gateway:runAgentTask', async (event, request: AgentTaskRequest) => {

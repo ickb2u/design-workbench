@@ -1,17 +1,79 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { Handle, Position, NodeProps } from '@xyflow/react'
-import { Film, Scissors } from 'lucide-react'
+import { Film, Scissors, CheckCircle2, Clapperboard, Loader2 } from 'lucide-react'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 
 export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
   const updateNodeData = useWorkbenchStore((s) => s.updateNodeData)
+  const assets = useWorkbenchStore((s) => s.assets)
+  const projectSession = useWorkbenchStore((s) => s.projectSession)
+
+  const [exporting, setExporting] = useState(false)
+  const [draftResult, setDraftResult] = useState<string>('')
+  const [mimicBreakdown, setMimicBreakdown] = useState<string[]>([])
+
   const gridMode = (data.gridMode as string) || '3x3'
   const includeHuman = Boolean(data.includeHuman)
   const videoModel = (data.videoModel as string) || 'Veo 3.1 / Seedance 2.0'
 
+  const renderAssets = assets.filter((a) => a.category === 'renders' && a.previewUrl).slice(0, 6)
+
+  const handleExportJianying = async () => {
+    if (!window.workbenchApi || !projectSession) {
+      setDraftResult('请在 Electron 项目会话中导出剪映草稿')
+      return
+    }
+    setExporting(true)
+    try {
+      const shots =
+        renderAssets.length > 0
+          ? renderAssets.map((a, idx) => ({
+              id: a.id,
+              title: a.name.replace(/\.png$/i, ''),
+              prompt: `Shot ${idx + 1}: smooth cinematic interior dolly`,
+              imageUrl: a.previewUrl,
+              durationSec: 3.5
+            }))
+          : [
+              { id: 's1', title: '客厅主视角慢推', prompt: 'slow dolly in living room', durationSec: 3.5 },
+              { id: 's2', title: '客餐厅联动横移', prompt: 'smooth pan across dining', durationSec: 3.5 },
+              { id: 's3', title: '主卧自然光特写', prompt: 'warm daylight detail shot', durationSec: 3.5 }
+            ]
+
+      const res = await window.workbenchApi.workspace.exportJianyingDraft(
+        {
+          draftName: '全屋漫游分镜成片',
+          shots,
+          includeHuman,
+          videoModel,
+          bgmTitle: '静谧东方轻音乐 AI BGM'
+        },
+        projectSession
+      )
+      setDraftResult(`已写入剪映草稿：${res.shotCount} 镜 / ${res.totalDurationSec}s (${res.draftId})`)
+    } catch (err) {
+      setDraftResult(`导出失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const handleMimicVideo = () => {
+    setMimicBreakdown([
+      '镜1 (0-3s) · 全景缓推 · 开门入户见庭院光影',
+      '镜2 (3-6s) · 侧面滑轨 · 客厅沙发与胡桃木背景墙',
+      '镜3 (6-9s) · 特写跟拍 · 人物手抚岛台与自然绿意'
+    ])
+  }
+
   return (
-    <div className="w-[290px] rounded-xl bg-[#151821] border border-fuchsia-500/30 shadow-2xl overflow-hidden text-slate-200">
-      <Handle type="target" position={Position.Left} className="!w-3 !h-3 !bg-fuchsia-400 !border-2 !border-[#151821]" />
+    <div className="w-[310px] rounded-xl bg-[#151821] border border-fuchsia-500/30 shadow-2xl overflow-hidden text-slate-200">
+      <Handle
+        id="in:renderBundle"
+        type="target"
+        position={Position.Left}
+        className="!w-3 !h-3 !bg-indigo-400 !border-2 !border-[#151821]"
+      />
 
       <div className="flex items-center justify-between px-3 py-2 bg-fuchsia-500/10 border-b border-white/10">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-fuchsia-300">
@@ -23,14 +85,21 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
 
       <div className="p-3 space-y-2.5 text-[11px]">
         <div className="grid grid-cols-3 gap-1">
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <div
-              key={idx}
-              className="h-10 rounded bg-[#0d0f15] border border-white/10 flex items-center justify-center text-[10px] text-slate-500"
-            >
-              镜 {idx + 1}
-            </div>
-          ))}
+          {Array.from({ length: 6 }).map((_, idx) => {
+            const asset = renderAssets[idx]
+            return (
+              <div
+                key={idx}
+                className="h-11 rounded bg-[#0d0f15] border border-white/10 flex items-center justify-center text-[10px] text-slate-500 overflow-hidden"
+              >
+                {asset?.previewUrl ? (
+                  <img src={asset.previewUrl} alt={asset.name} className="w-full h-full object-cover" />
+                ) : (
+                  `镜 ${idx + 1}`
+                )}
+              </div>
+            )
+          })}
         </div>
 
         <label className="nodrag flex items-center justify-between text-slate-300 cursor-pointer">
@@ -43,14 +112,47 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
           />
         </label>
 
-        <div className="text-[10px] text-slate-400">视频模型：{videoModel}</div>
+        <div className="flex items-center justify-between text-[10px] text-slate-400">
+          <span>模型：{videoModel}</span>
+          <button
+            onClick={handleMimicVideo}
+            className="nodrag px-1.5 py-0.5 rounded bg-white/5 hover:bg-white/10 text-fuchsia-300 flex items-center gap-1"
+          >
+            <Clapperboard className="w-3 h-3" /> 仿视频拆解
+          </button>
+        </div>
 
-        <button className="nodrag w-full py-1.5 rounded-lg bg-fuchsia-600/80 hover:bg-fuchsia-500 text-white text-xs font-medium flex items-center justify-center gap-1.5">
-          <Scissors className="w-3.5 h-3.5" /> 批量生视频 + 写入剪映草稿
+        {mimicBreakdown.length > 0 && (
+          <div className="rounded bg-[#0d0f15] border border-white/10 p-1.5 space-y-0.5 text-[9px] text-slate-300">
+            {mimicBreakdown.map((line, i) => (
+              <div key={i}>{line}</div>
+            ))}
+          </div>
+        )}
+
+        <button
+          onClick={handleExportJianying}
+          disabled={exporting}
+          className="nodrag w-full py-1.5 rounded-lg bg-fuchsia-600/80 hover:bg-fuchsia-500 disabled:opacity-50 text-white text-xs font-medium flex items-center justify-center gap-1.5"
+        >
+          {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
+          {exporting ? '正在生成剪映草稿...' : '批量生视频 + 写入剪映草稿'}
         </button>
+
+        {draftResult && (
+          <div className="text-[10px] text-emerald-300 flex items-start gap-1">
+            <CheckCircle2 className="w-3 h-3 shrink-0 mt-0.5" />
+            <span className="break-all">{draftResult}</span>
+          </div>
+        )}
       </div>
 
-      <Handle type="source" position={Position.Right} className="!w-3 !h-3 !bg-fuchsia-400 !border-2 !border-[#151821]" />
+      <Handle
+        id="out:renderBundle"
+        type="source"
+        position={Position.Right}
+        className="!w-3 !h-3 !bg-fuchsia-400 !border-2 !border-[#151821]"
+      />
     </div>
   )
 }

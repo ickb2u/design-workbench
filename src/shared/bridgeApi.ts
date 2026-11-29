@@ -197,6 +197,52 @@ export type MagpieImageTestResult =
   | { status: 'succeeded'; image: GeneratedImage }
   | { status: 'failed'; error: string }
 
+export interface StoryboardShotInput {
+  id: string
+  title: string
+  prompt: string
+  imageUrl?: string
+  durationSec?: number
+}
+
+export interface JianyingDraftExportRequest {
+  draftName: string
+  shots: StoryboardShotInput[]
+  shotDurationSec?: number
+  includeHuman?: boolean
+  videoModel?: string
+  bgmTitle?: string
+}
+
+export interface JianyingDraftExportResult {
+  draftId: string
+  draftDir: string
+  draftContentPath: string
+  draftMetaPath: string
+  shotCount: number
+  totalDurationSec: number
+}
+
+export interface PresentationExportRequest {
+  title?: string
+  subtitle?: string
+  narrative?: string
+  floorplanUrl?: string
+  palette?: Array<{ name: string; hex: string }>
+  renders?: Array<{ title: string; url: string }>
+  openInBrowser?: boolean
+}
+
+export interface PresentationExportResult {
+  filePath: string
+  slideCount: number
+  title: string
+}
+
+export type ComfyProbeResult =
+  | { available: true; endpoint: string; version: string; deviceName: string }
+  | { available: false; endpoint: string; error: string }
+
 export interface WorkbenchBridgeApi {
   workspace: {
     getInfo: () => Promise<ProjectInfo>
@@ -220,6 +266,8 @@ export interface WorkbenchBridgeApi {
     saveRenderBundle: (bundle: RenderBundle, payloads: RenderChannelPayload[], session: ProjectSession) => Promise<RenderBundleRef>
     readRenderBundle: (ref: RenderBundleRef, session: ProjectSession) => Promise<RenderBundle | null>
     readRenderChannel: (ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession) => Promise<AssetPreview | null>
+    exportJianyingDraft: (request: JianyingDraftExportRequest, session: ProjectSession) => Promise<JianyingDraftExportResult>
+    exportPresentationHtml: (request: PresentationExportRequest, session: ProjectSession) => Promise<PresentationExportResult>
   }
   gateway: {
     getConfig: () => Promise<GatewayConfig>
@@ -229,6 +277,7 @@ export interface WorkbenchBridgeApi {
     cancelAgentTask: (taskId: string) => Promise<boolean>
     onAgentProgress: (listener: (event: AgentProgressEvent) => void) => () => void
     testMagpieImage: (prompt: string) => Promise<MagpieImageTestResult>
+    probeComfyUI: () => Promise<ComfyProbeResult>
     generateImages: {
       (request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
       (request: GenerateImagesRequest & { session: ProjectSession }): Promise<GenerateImagesResult>
