@@ -297,7 +297,7 @@ export interface ArtifactManifest extends ExportSpec {
 const EPSILON_MM = 1e-6
 const PORT_TYPES = ['planAsset', 'scene', 'renderBundle'] as const
 const DXF_UNITS = ['unitless', 'mm', 'cm', 'm', 'inch', 'foot'] as const
-const DXF_MM_PER_UNIT = { mm: 1, cm: 10, m: 1000, inch: 25.4, foot: 304.8 }
+export const DXF_MM_PER_UNIT = { mm: 1, cm: 10, m: 1000, inch: 25.4, foot: 304.8 } as const
 const EXPORT_FORMATS = ['renderBundle', 'blend', 'glb'] as const
 
 function requireValue(condition: unknown, path: string, reason: string): asserts condition {

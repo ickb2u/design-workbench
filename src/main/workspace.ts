@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
   ASSET_CATEGORIES,
   type AssetCategory,
   type AssetPreview,
+  type BlenderExportResult,
+  type ImportedDxf,
   type LocalAsset,
   type ProjectInfo,
   type ProjectSession,
@@ -15,6 +17,7 @@ import {
   type RenderChannelType
 } from '../shared/bridgeApi'
 import {
+  DXF_MM_PER_UNIT,
   applyScenePatch,
   validateFloorplanSceneIR,
   validatePlanAsset,
@@ -22,6 +25,7 @@ import {
   validateRenderBundle,
   validateRenderBundleRef,
   validateSceneRef,
+  type ExportJob,
   type FloorplanSceneIR,
   type PlanAsset,
   type PlanAssetRef,
@@ -30,7 +34,9 @@ import {
   type ScenePatch,
   type SceneRef
 } from '../shared/sceneContract'
+import { parseDxfModelSpace, type DxfParseResult } from '../shared/geometry/dxfParser'
 import { readBitmapSource, readDxfSource, validateRenderChannelBytes } from './assetFiles'
+import { exportBlender, type BlenderExportOptions } from './blender/headlessRunner'
 
 export const ASSET_PREVIEW_SCHEME = 'workbench-asset'
 
@@ -41,6 +47,7 @@ const FORMATS: Readonly<Record<string, PlanAsset['format']>> = {
   '.png': 'png', '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp', '.dxf': 'dxf'
 }
 const BITMAP_MIME = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const
+const MAX_DXF_BYTES = 16 * 1024 * 1024
 
 interface IndexedAsset {
   id: string
@@ -74,7 +81,11 @@ interface ProjectIndex {
 interface ActiveProject {
   project: ProjectInfo
   index: ProjectIndex
+  blenderJobs: Map<string, { job: ExportJob; controller: AbortController }>
+  blenderControllers: Set<AbortController>
 }
+
+type WorkspaceBlenderOptions = Pick<BlenderExportOptions, 'scriptPath' | 'executableCandidates' | 'timeoutMs' | 'probeTimeoutMs'>
 
 function isNotFound(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === 'ENOENT'
@@ -90,10 +101,10 @@ async function readJson(path: string): Promise<unknown> {
   }
 }
 
-async function publishFile(path: string, stage: (temporary: string) => Promise<void>): Promise<void> {
+async function publishFile<T>(path: string, stage: (temporary: string) => Promise<T>): Promise<T> {
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
-    await stage(temporary)
+    const result = await stage(temporary)
     const handle = await open(temporary, 'r+')
     try {
       await handle.sync()
@@ -101,6 +112,7 @@ async function publishFile(path: string, stage: (temporary: string) => Promise<v
       await handle.close()
     }
     await rename(temporary, path)
+    return result
   } catch (error) {
     await rm(temporary, { force: true })
     throw error
@@ -143,6 +155,23 @@ function channelFilename(type: RenderChannelType): string {
   return type === 'annotations' ? 'annotations.json' : `${type}.png`
 }
 
+function decodeDxf(bytes: Buffer): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    const codePage = /^[\t ]*9[\t ]*\r?\n[\t ]*\$DWGCODEPAGE[\t ]*\r?\n[\t ]*3[\t ]*\r?\n[\t ]*ANSI_(\d+)[\t ]*\r?$/m
+      .exec(bytes.subarray(0, 65536).toString('latin1'))?.[1]
+    const encodings: Record<string, string> = { '932': 'shift_jis', '936': 'gbk', '949': 'euc-kr', '950': 'big5' }
+    const encoding = codePage && (encodings[codePage] ?? `windows-${codePage}`)
+    if (!encoding) throw new Error('DXF uses an unknown text encoding. Save it as a UTF-8 text DXF.')
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes)
+    } catch {
+      throw new Error(`Cannot decode the declared DXF text encoding: ${encoding}`)
+    }
+  }
+}
+
 function bundleRef(bundle: RenderBundleRef): RenderBundleRef {
   const { projectId, bundleId, sceneId, sceneRevision, cameraId, cameraRevision } = bundle
   return { projectId, bundleId, sceneId, sceneRevision, cameraId, cameraRevision }
@@ -167,7 +196,7 @@ export class WorkspaceManager {
   private active?: ActiveProject
   private queue: Promise<unknown> = Promise.resolve()
 
-  constructor(private readonly initialDir: string) {}
+  constructor(private readonly initialDir: string, private readonly blender?: WorkspaceBlenderOptions) {}
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.queue.then(operation)
@@ -191,7 +220,10 @@ export class WorkspaceManager {
       index = { schemaVersion: 1, projectId: randomUUID(), assets: [], plans: [], scenes: [], bundles: [] }
       await writeJson(path, index)
     }
-    return { project: { projectDir, projectName: basename(projectDir), projectId: index.projectId, sessionId }, index }
+    return {
+      project: { projectDir, projectName: basename(projectDir), projectId: index.projectId, sessionId },
+      index, blenderJobs: new Map(), blenderControllers: new Set()
+    }
   }
 
   private async context(session?: ProjectSession): Promise<ActiveProject> {
@@ -280,6 +312,7 @@ export class WorkspaceManager {
       const next = await this.openProject(dir, previous.project.sessionId + 1)
       const snapshot = await this.snapshot(next)
       this.active = next
+      for (const controller of previous.blenderControllers) controller.abort('Project session changed')
       return snapshot
     })
   }
@@ -326,6 +359,46 @@ export class WorkspaceManager {
         throw error
       }
       return imported
+    })
+  }
+
+  importDxf(filePath: string, session: ProjectSession): Promise<ImportedDxf> {
+    return this.withSession(session, async (active) => {
+      if (extname(filePath).toLowerCase() !== '.dxf') throw new Error('Expected a DXF file')
+      const sourceInfo = await stat(filePath)
+      if (!sourceInfo.isFile() || sourceInfo.size > MAX_DXF_BYTES) throw new Error('Expected a DXF file of at most 16 MiB')
+      const folder = await projectFolder(active.project.projectDir, 'floorplans')
+      const id = randomUUID()
+      const path = join(folder, id + '.dxf')
+      const imported = await publishFile(path, async (temporary): Promise<{ plan: PlanAsset; parsed: DxfParseResult }> => {
+        await copyFile(filePath, temporary, constants.COPYFILE_EXCL)
+        if ((await stat(temporary)).size > MAX_DXF_BYTES) throw new Error('DXF file exceeds 16 MiB')
+        const bytes = await readFile(temporary)
+        const parsed = parseDxfModelSpace(decodeDxf(bytes), id)
+        const { units } = parsed
+        const scale = units === 'unitless' ? undefined : DXF_MM_PER_UNIT[units]
+        const plan = validatePlanAsset({
+          schemaVersion: 1, assetId: id, format: 'dxf',
+          sourceSha256: createHash('sha256').update(bytes).digest('hex'),
+          source: { kind: 'dxf', space: 'model', units },
+          calibration: scale === undefined
+            ? { status: 'uncalibrated', revision: 0, reason: 'DXF units are missing or unsupported. Calibrate using two points.' }
+            : { status: 'confirmed', revision: 0, sourceToWorld: [scale, 0, 0, scale, 0, 0], basis: { type: 'dxf-units', units } }
+        })
+        return { plan, parsed }
+      })
+      const asset: IndexedAsset = {
+        id, name: basename(filePath), category: 'floorplans', extension: '.dxf', createdAt: new Date().toISOString()
+      }
+      try {
+        await this.writeIndex(active, {
+          ...active.index, assets: [...active.index.assets, asset], plans: [...active.index.plans, structuredClone(imported.plan)]
+        })
+      } catch (error) {
+        await rm(path, { force: true })
+        throw error
+      }
+      return { asset: this.localAsset(active, asset), ...imported }
     })
   }
 
@@ -449,6 +522,62 @@ export class WorkspaceManager {
       if (!record) throw new Error('Scene does not exist')
       const current = await this.readIndexedScene(active, record)
       return this.writeScene(active, applyScenePatch(current, patch))
+    })
+  }
+
+  async exportBlender(scene: FloorplanSceneIR, session: ProjectSession): Promise<BlenderExportResult> {
+    const blender = this.blender
+    if (!blender) throw new Error('Blender export script is unavailable')
+    const { active, lockedScene, outputDir, controller } = await this.withSession(session, async (active) => {
+      validateFloorplanSceneIR(scene)
+      const record = active.index.scenes.find(({ sceneId, revision }) =>
+        sceneId === scene.sceneId && revision === scene.revision)
+      if (!record) throw new Error('Save this scene revision before exporting to Blender')
+      const lockedScene = await this.readIndexedScene(active, record)
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(scene)), lockedScene)) {
+        throw new Error('Scene does not match its saved revision')
+      }
+      if (this.findPlan(active, lockedScene.source.assetId, lockedScene.source.calibrationRevision)?.calibration.status !== 'confirmed') {
+        throw new Error('Confirm plan calibration before exporting to Blender')
+      }
+      const outputDir = join(await projectFolder(active.project.projectDir, 'models3d'), 'blender')
+      const controller = new AbortController()
+      active.blenderControllers.add(controller)
+      return { active, lockedScene, outputDir, controller }
+    })
+    try {
+      // Wait for the subprocess outside the workspace queue so the project can switch or cancel.
+      const result = await exportBlender(lockedScene, {
+        ...blender, outputDir, signal: controller.signal,
+        projectId: active.project.projectId, sessionId: active.project.sessionId,
+        onJobStatus: (job) => active.blenderJobs.set(job.jobId, { job, controller }),
+        beforePublish: (commit) => this.withSession(session, async () => {
+          controller.signal.throwIfAborted()
+          await commit()
+          active.blenderControllers.delete(controller)
+        })
+      })
+      if (!('manifest' in result)) return result
+      return this.enqueue(async () => {
+        const current = active === this.active && this.latestScene(active, scene.sceneId)?.revision === scene.revision
+        return { ...result, disposition: current ? 'current' : 'historical' }
+      })
+    } finally {
+      active.blenderControllers.delete(controller)
+    }
+  }
+
+  listBlenderJobs(session: ProjectSession): Promise<ExportJob[]> {
+    return this.withSession(session, async (active) => Array.from(active.blenderJobs.values(), ({ job }) => structuredClone(job)))
+  }
+
+  cancelBlenderExport(jobId: string, session: ProjectSession): Promise<boolean> {
+    return this.withSession(session, async (active) => {
+      const record = active.blenderJobs.get(jobId)
+      if (!record || !active.blenderControllers.has(record.controller) || record.controller.signal.aborted ||
+          (record.job.status !== 'queued' && record.job.status !== 'running')) return false
+      record.controller.abort('Cancelled by user')
+      return true
     })
   }
 

@@ -10,7 +10,7 @@ import {
   type Vec2,
   type Vec3
 } from '../sceneContract'
-import { quaternionAxes, type CompiledSceneGeometry } from './compiler'
+import { quaternionAxes, type CompiledSceneGeometry, type SceneTriangle } from './compiler'
 
 export type Matrix4 = [
   number, number, number, number,
@@ -138,15 +138,36 @@ function pixelBounds(polygon: Vec2[], width: number, height: number) {
   }
 }
 
-/** Two-sided CPU reference rasterizer with perspective-correct axial depth. */
-export function rasterizeDepthMm(
-  geometry: CompiledSceneGeometry, camera: CameraSpec, profile: RenderProfile
-): Uint16Array {
-  const model = cameraModel(camera, profile)
+function intersectsRaster(polygon: Vec2[], { width, height }: RenderProfile): boolean {
+  // Clip the continuous polygon separately from pixel sampling so a subpixel
+  // projection inside the frame still counts as in-frame.
+  let clipped = polygon
+  for (const [axis, limit, sign] of [[0, 0, 1], [0, width, -1], [1, 0, 1], [1, height, -1]]) {
+    const input = clipped
+    clipped = []
+    for (let index = 0; index < input.length; index++) {
+      const a = input[index]
+      const b = input[(index + 1) % input.length]
+      const da = (a[axis] - limit) * sign
+      const db = (b[axis] - limit) * sign
+      if (da >= 0) clipped.push(a)
+      if ((da >= 0) !== (db >= 0)) {
+        const fraction = da / (da - db)
+        clipped.push([a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction])
+      }
+    }
+    if (clipped.length < 3) return false
+  }
+  return clipped.slice(2).some((point, index) => Math.abs(edge(clipped[0], clipped[index + 1], ...point)) > 1e-12)
+}
+
+function visitTriangleDepth(
+  triangles: readonly SceneTriangle[], model: CameraModel, profile: RenderProfile,
+  sample: (offset: number, depthMm: number) => void
+): boolean {
   const { width, height } = profile
-  const closest = new Float64Array(width * height)
-  closest.fill(Infinity)
-  for (const triangle of geometry.triangles) {
+  let inFrame = false
+  for (const triangle of triangles) {
     const points = triangle.verticesMm.map(p => cameraPoint(p, model))
     const polygon = clipAtDepth(clipAtDepth(points, model.near, true), model.far, false)
     const projected = polygon.map(p => projectCameraPoint(p, model))
@@ -167,12 +188,26 @@ export function rasterizeDepthMm(
           const w = edge(a, b, x, y) / area
           if (Math.min(u, v, w) < -1e-10) continue
           const depth = 1 / (u * inverseA + v * inverseB + w * inverseC)
-          const offset = j * width + i
-          if (depth < closest[offset]) closest[offset] = depth
+          sample(j * width + i, depth)
+          inFrame = true
         }
       }
     }
+    inFrame ||= intersectsRaster(projected, profile)
   }
+  return inFrame
+}
+
+/** Two-sided CPU reference rasterizer with perspective-correct axial depth. */
+export function rasterizeDepthMm(
+  geometry: CompiledSceneGeometry, camera: CameraSpec, profile: RenderProfile
+): Uint16Array {
+  const model = cameraModel(camera, profile)
+  const closest = new Float64Array(profile.width * profile.height)
+  closest.fill(Infinity)
+  visitTriangleDepth(geometry.triangles, model, profile, (offset, depth) => {
+    if (depth < closest[offset]) closest[offset] = depth
+  })
   return Uint16Array.from(closest, depth => Number.isFinite(depth) ? Math.round(depth) : 0)
 }
 
@@ -190,7 +225,9 @@ function convexHull(points: Vec2[]): Vec2[] {
   return [...chain(points), ...chain(points.reverse())]
 }
 
-function boxSilhouette(box: FurnitureBox, axes: [Vec3, Vec3, Vec3], half: Vec3, model: CameraModel): Vec2[] {
+type ProjectedBox = Pick<FurnitureBox, 'positionMm' | 'sizeMm' | 'orientationXyzw'>
+
+function boxSilhouette(box: ProjectedBox, axes: [Vec3, Vec3, Vec3], half: Vec3, model: CameraModel): Vec2[] {
   const center = cameraPoint(box.positionMm, model)
   const localAxes = axes.map(axis => inverseTransform(axis, model.axes)) as [Vec3, Vec3, Vec3]
   const corners = Array.from({ length: 8 }, (_, index): Vec3 => {
@@ -214,7 +251,7 @@ function boxSilhouette(box: FurnitureBox, axes: [Vec3, Vec3, Vec3], half: Vec3, 
   return convexHull(vertices.map(point => projectCameraPoint(point, model)))
 }
 
-function boxDepth(origin: Vec3, direction: Vec3, half: Vec3, near: number, far: number): number | undefined {
+function boxRayRange(origin: Vec3, direction: Vec3, half: Vec3): [number, number] | undefined {
   let entry = -Infinity
   let exit = Infinity
   for (let axis = 0; axis < 3; axis++) {
@@ -228,8 +265,37 @@ function boxDepth(origin: Vec3, direction: Vec3, half: Vec3, near: number, far: 
     exit = Math.min(exit, Math.max(a, b))
     if (entry > exit) return
   }
-  const depth = entry >= near ? entry : exit
-  if (depth >= near && depth <= far) return depth
+  return [entry, exit]
+}
+
+export function createDepthProjector(camera: CameraSpec, profile: RenderProfile) {
+  const model = cameraModel(camera, profile)
+  return {
+    /** Visit surface samples without allocating an image. Return continuous frustum overlap. */
+    visitTriangles: (triangles: readonly SceneTriangle[], sample: (offset: number, depthMm: number) => void) =>
+      visitTriangleDepth(triangles, model, profile, sample),
+    /** Visit the clipped axial depth interval through an oriented volume at each pixel center. */
+    visitBox: (box: ProjectedBox, sample: (offset: number, entryMm: number, exitMm: number) => void): boolean => {
+      const axes = quaternionAxes(box.orientationXyzw)
+      const half: Vec3 = [box.sizeMm[0] / 2, box.sizeMm[1] / 2, box.sizeMm[2] / 2]
+      const silhouette = boxSilhouette(box, axes, half, model)
+      if (!intersectsRaster(silhouette, profile)) return false
+      const origin = inverseTransform(minus(model.position, box.positionMm), axes)
+      const directions = model.axes.map(axis => inverseTransform(axis, axes)) as [Vec3, Vec3, Vec3]
+      const { minX, maxX, minY, maxY } = pixelBounds(silhouette, profile.width, profile.height)
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          const direction = transform([(x + 0.5 - model.cx) / model.focalPx, (model.cy - y - 0.5) / model.focalPx, -1], directions)
+          const range = boxRayRange(origin, direction, half)
+          if (!range) continue
+          const entry = Math.max(range[0], model.near)
+          const exit = Math.min(range[1], model.far)
+          if (entry <= exit) sample(y * profile.width + x, entry, exit)
+        }
+      }
+      return true
+    }
+  }
 }
 
 function findFurnitureAnchor(box: FurnitureBox, model: CameraModel, profile: RenderProfile, grid: Uint16Array): Vec2 | undefined {
@@ -259,8 +325,10 @@ function findFurnitureAnchor(box: FurnitureBox, model: CameraModel, profile: Ren
       if (clearance < 1.5 || clearance <= bestClearance) continue
       // Camera ray's local Z is -1, so its parameter is axial depth in mm.
       const direction = transform([(x - model.cx) / model.focalPx, (model.cy - y) / model.focalPx, -1], directions)
-      const depth = boxDepth(origin, direction, half, model.near, model.far)
-      if (depth === undefined || Math.abs(depth - measured) > 2) continue
+      const range = boxRayRange(origin, direction, half)
+      if (!range) continue
+      const depth = range[0] >= model.near ? range[0] : range[1]
+      if (!(depth >= model.near && depth <= model.far) || Math.abs(depth - measured) > 2) continue
       bestClearance = clearance
       anchor = [x, y]
     }

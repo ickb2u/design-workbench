@@ -14,7 +14,9 @@ import {
   MoveHorizontal,
   Tag,
   CheckCircle2,
-  AlertCircle
+  AlertCircle,
+  FileCode2,
+  Layers3
 } from 'lucide-react'
 import {
   applyScenePatch,
@@ -23,6 +25,9 @@ import {
 } from '../../../../shared/sceneContract'
 import { compileFloorplanScene } from '../../../../shared/geometry/compiler'
 import { detectWallProposalsFromLuma } from '../../../../shared/geometry/wallDetector'
+import { computeCameraImpactDiff, type CameraImpactDiff } from '../../../../shared/geometry/diffImpact'
+import { filterDxfWallProposals, type DxfParseResult } from '../../../../shared/geometry/dxfParser'
+import type { BlenderProbeResult } from '../../../../shared/bridgeApi'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import { resolveUpstreamRef } from '../../utils/portRegistry'
 import {
@@ -79,6 +84,11 @@ export const Studio3DModal: React.FC = () => {
   const [statusMsg, setStatusMsg] = useState<string>('')
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [exporting, setExporting] = useState(false)
+  const [exportingBlender, setExportingBlender] = useState(false)
+  const [blenderProbe, setBlenderProbe] = useState<BlenderProbeResult | null>(null)
+  const [dxfInfo, setDxfInfo] = useState<DxfParseResult | null>(null)
+  const [baselineScene, setBaselineScene] = useState<FloorplanSceneIR | null>(null)
+  const [impactDiffs, setImpactDiffs] = useState<CameraImpactDiff[]>([])
   const [lastExportPreviews, setLastExportPreviews] = useState<
     Array<{ cameraId: string; bundleId: string; rgbUrl: string; overlayUrl: string; labelCount: number }>
   >([])
@@ -109,9 +119,31 @@ export const Studio3DModal: React.FC = () => {
     }))
     setUndoStack([])
     setProposals([])
+    setDxfInfo(null)
+    setBaselineScene(null)
+    setImpactDiffs([])
     setErrorMsg('')
     setStatusMsg('单实例 3D 工作室已就绪（按需渲染，离线可用）')
+    if (window.workbenchApi) {
+      window.workbenchApi.workspace.probeBlender().then(setBlenderProbe).catch(() => {})
+    }
   }, [activeStudioNodeId])
+
+  // 当已存在基线场景且发生修订变更时，自动计算双锁定机位的变更对照
+  useEffect(() => {
+    if (!baselineScene || baselineScene.revision === scene.revision) {
+      setImpactDiffs([])
+      return
+    }
+    try {
+      const diffs = cameras.map((cam) =>
+        computeCameraImpactDiff(baselineScene, scene, cam, STUDIO_RENDER_PROFILE)
+      )
+      setImpactDiffs(diffs)
+    } catch {
+      setImpactDiffs([])
+    }
+  }, [baselineScene, scene, cameras])
 
   // 加载底图用于 2D 画布与离线识墙
   useEffect(() => {
@@ -566,10 +598,59 @@ export const Studio3DModal: React.FC = () => {
     setStatusMsg(`离线检测完成：发现 ${found.length} 段候选墙（高置信 ${highCount} 段）`)
   }
 
+  // 导入受限 DXF 并展示图层与诊断
+  const handleImportDxf = async () => {
+    if (!window.workbenchApi || !projectSession) {
+      setErrorMsg('DXF 导入需在 Electron 桌面端项目中运行')
+      return
+    }
+    try {
+      const imported = await window.workbenchApi.workspace.importDxf(projectSession)
+      if (!imported) return
+      setDxfInfo(imported.parsed)
+      const wallProposals = filterDxfWallProposals(imported.parsed, imported.parsed.layers)
+      setProposals(wallProposals)
+      await refreshProjectSnapshot()
+      setStatusMsg(
+        `已导入 DXF (${imported.parsed.units})：${imported.parsed.layers.length} 图层、${wallProposals.length} 候选段、${imported.parsed.diagnostics.length} 项诊断`
+      )
+      setErrorMsg('')
+    } catch (err) {
+      setErrorMsg(`DXF 导入失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // 无头 Blender 双集合 .blend + .glb 导出
+  const handleExportBlender = async () => {
+    if (!window.workbenchApi || !projectSession) {
+      setErrorMsg('Blender 无头导出需在 Electron 桌面端项目中运行')
+      return
+    }
+    setExportingBlender(true)
+    setErrorMsg('')
+    try {
+      await window.workbenchApi.workspace.saveScene(scene, projectSession)
+      const res = await window.workbenchApi.workspace.exportBlender(scene, projectSession)
+      await refreshProjectSnapshot()
+      if ('paths' in res && res.job.status === 'succeeded') {
+        setStatusMsg(`Blender 双集合导出成功：${res.paths.blend} / ${res.paths.glb}`)
+      } else if (res.job.status === 'failed') {
+        setErrorMsg(`Blender 作业降级 (${res.job.failure.code})：${res.job.failure.message}（轻轨与机位包仍可用）`)
+      } else {
+        setStatusMsg(`Blender 作业状态：${res.job.status}`)
+      }
+    } catch (err) {
+      setErrorMsg(`Blender 导出异常：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setExportingBlender(false)
+    }
+  }
+
   // 一键移动主窗 300mm（固定机位变更对照快捷操作）
   const handleShiftMainWindow = () => {
     const win = scene.openings.find((o) => o.kind === 'window')
     if (!win) return
+    if (!baselineScene) setBaselineScene(scene)
     commitPatch(
       {
         type: 'putOpening',
@@ -633,6 +714,7 @@ export const Studio3DModal: React.FC = () => {
       }
 
       setLastExportPreviews(previews)
+      setBaselineScene(scene)
       updateNodeData(activeStudioNodeId, {
         sceneRef: { projectId, sceneId: scene.sceneId, sceneRevision: scene.revision },
         renderBundleRef: latestBundleRef,
@@ -665,6 +747,23 @@ export const Studio3DModal: React.FC = () => {
             </span>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={handleImportDxf}
+              className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs flex items-center gap-1"
+            >
+              <FileCode2 className="w-3.5 h-3.5" /> 导入 DXF
+            </button>
+            <button
+              onClick={handleExportBlender}
+              disabled={exportingBlender}
+              title={blenderProbe?.available ? `本机 Blender ${blenderProbe.version}` : '未检测到可用 Blender'}
+              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white flex items-center gap-1"
+            >
+              <Layers3 className="w-3.5 h-3.5" />
+              {exportingBlender
+                ? 'Blender 导出中...'
+                : `导出 Blender${blenderProbe?.available ? ` (${blenderProbe.version})` : ''}`}
+            </button>
             <button
               onClick={handleExportDualBundles}
               disabled={exporting}
@@ -824,37 +923,76 @@ export const Studio3DModal: React.FC = () => {
           </div>
         </div>
 
-        {/* 底部状态与导出预览条 */}
-        <div className="px-4 py-2.5 border-t border-white/10 bg-[#151821] flex items-center justify-between gap-4">
-          <div className="text-xs flex items-center gap-2 truncate">
-            {errorMsg ? (
-              <span className="text-rose-400 flex items-center gap-1">
-                <AlertCircle className="w-4 h-4 shrink-0" /> {errorMsg}
-              </span>
-            ) : (
-              <span className="text-emerald-300 flex items-center gap-1">
-                <CheckCircle2 className="w-4 h-4 shrink-0" /> {statusMsg}
-              </span>
-            )}
-          </div>
-
-          {lastExportPreviews.length > 0 && (
-            <div className="flex items-center gap-2 shrink-0">
-              {lastExportPreviews.map((item) => (
-                <div key={item.bundleId} className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#0d0f15] border border-white/10">
-                  <img
-                    src={showRedOverlay ? item.overlayUrl : item.rgbUrl}
-                    alt={item.cameraId}
-                    className="w-16 h-9 object-cover rounded"
-                  />
-                  <div className="text-[10px] leading-tight">
-                    <div className="text-slate-200 font-mono">{item.cameraId}</div>
-                    <div className="text-rose-300">红字标注: {item.labelCount} 项</div>
-                  </div>
-                </div>
-              ))}
+        {/* 底部状态、固定机位变更对照与导出预览条 */}
+        <div className="px-4 py-2.5 border-t border-white/10 bg-[#151821] space-y-2">
+          {impactDiffs.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
+              <span className="font-semibold text-amber-300">固定机位变更对照：</span>
+              {impactDiffs.map((diff) => {
+                const topComp = diff.components[0]
+                return (
+                  <span key={diff.cameraId} className="px-2 py-0.5 rounded bg-[#0d0f15] text-slate-200 font-mono text-[10px]">
+                    {diff.cameraId}: {topComp ? `${topComp.status} (${topComp.changedPixelCount}px)` : diff.summary}
+                  </span>
+                )
+              })}
             </div>
           )}
+
+          {dxfInfo && dxfInfo.diagnostics.length > 0 && (
+            <div className="text-[10px] text-amber-300/90 bg-amber-500/5 border border-amber-500/20 rounded px-2 py-1 truncate">
+              DXF 诊断 ({dxfInfo.diagnostics.length} 项)：{dxfInfo.diagnostics.slice(0, 2).map((d) => d.message).join('；')}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-4">
+            <div className="text-xs flex items-center gap-2 truncate">
+              {errorMsg ? (
+                <span className="text-rose-400 flex items-center gap-1">
+                  <AlertCircle className="w-4 h-4 shrink-0" /> {errorMsg}
+                </span>
+              ) : (
+                <span className="text-emerald-300 flex items-center gap-1">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" /> {statusMsg}
+                </span>
+              )}
+            </div>
+
+            {lastExportPreviews.length > 0 && (
+              <div className="flex items-center gap-2 shrink-0">
+                {lastExportPreviews.map((item) => {
+                  const matchedDiff = impactDiffs.find((d) => d.cameraId === item.cameraId)
+                  const bbox = matchedDiff?.components.find((c) => c.changedBBoxPx)?.changedBBoxPx
+                  return (
+                    <div key={item.bundleId} className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#0d0f15] border border-white/10">
+                      <div className="relative w-16 h-9 rounded overflow-hidden">
+                        <img
+                          src={showRedOverlay ? item.overlayUrl : item.rgbUrl}
+                          alt={item.cameraId}
+                          className="w-full h-full object-cover"
+                        />
+                        {bbox && (
+                          <div
+                            className="absolute border border-amber-400 bg-amber-400/25 pointer-events-none"
+                            style={{
+                              left: `${(bbox.x / STUDIO_RENDER_PROFILE.width) * 100}%`,
+                              top: `${(bbox.y / STUDIO_RENDER_PROFILE.height) * 100}%`,
+                              width: `${(bbox.width / STUDIO_RENDER_PROFILE.width) * 100}%`,
+                              height: `${(bbox.height / STUDIO_RENDER_PROFILE.height) * 100}%`
+                            }}
+                          />
+                        )}
+                      </div>
+                      <div className="text-[10px] leading-tight">
+                        <div className="text-slate-200 font-mono">{item.cameraId}</div>
+                        <div className="text-rose-300">红字标注: {item.labelCount} 项</div>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

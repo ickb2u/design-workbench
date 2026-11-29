@@ -1,4 +1,6 @@
 import type {
+  ArtifactManifest,
+  ExportJob,
   FloorplanSceneIR,
   PlanAsset,
   PlanAssetRef,
@@ -7,6 +9,7 @@ import type {
   ScenePatch,
   SceneRef
 } from './sceneContract'
+import type { DxfParseResult } from './geometry/dxfParser'
 
 export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
 export type AssetCategory = typeof ASSET_CATEGORIES[number]
@@ -49,6 +52,32 @@ export interface RenderChannelPayload {
   assetId: string
   bytes: Uint8Array
 }
+
+export interface ImportedDxf {
+  asset: LocalAsset
+  plan: PlanAsset
+  parsed: DxfParseResult
+}
+
+export type BlenderProbeResult = { platform: string; arch: string } & (
+  | { available: true; executablePath: string; version: string }
+  | {
+      available: false
+      reason: 'blender-not-found' | 'blender-probe-failed' | 'blender-probe-timeout' | 'blender-cancelled'
+      message: string
+    }
+)
+
+export type BlenderExportResult =
+  | {
+      job: Extract<ExportJob, { status: 'succeeded' }>
+      manifest: ArtifactManifest
+      directory: string
+      paths: { blend: string; glb: string; manifest: string }
+      reused?: boolean
+      disposition?: 'current' | 'historical'
+    }
+  | { job: Extract<ExportJob, { status: 'failed' | 'cancelled' }> }
 
 export interface GatewayConfig {
   mode: 'mock' | 'live'
@@ -116,9 +145,13 @@ export type RenderBundleConsumption =
 
 export interface GenerateImagesResult {
   images: GeneratedImage[]
-  simulationStatus: 'simulated'
+  simulationStatus: 'simulated' | 'live'
   consumption: RenderBundleConsumption
 }
+
+export type MagpieImageTestResult =
+  | { status: 'succeeded'; image: GeneratedImage }
+  | { status: 'failed'; error: string }
 
 export interface WorkbenchBridgeApi {
   workspace: {
@@ -127,6 +160,11 @@ export interface WorkbenchBridgeApi {
     openFolder: () => Promise<boolean>
     selectProjectDir: () => Promise<ProjectSnapshot | null>
     importImage: (category: AssetCategory, session: ProjectSession) => Promise<LocalAsset[]>
+    importDxf: (session: ProjectSession) => Promise<ImportedDxf | null>
+    probeBlender: () => Promise<BlenderProbeResult>
+    exportBlender: (scene: FloorplanSceneIR, session: ProjectSession) => Promise<BlenderExportResult>
+    listBlenderJobs: (session: ProjectSession) => Promise<ExportJob[]>
+    cancelBlenderExport: (jobId: string, session: ProjectSession) => Promise<boolean>
     saveCanvas: (payload: unknown, session: ProjectSession) => Promise<boolean>
     loadCanvas: (session: ProjectSession) => Promise<unknown | null>
     readAssetPreview: (ref: PlanAssetRef, session: ProjectSession, kind?: AssetPreviewKind) => Promise<AssetPreview | null>
@@ -143,6 +181,7 @@ export interface WorkbenchBridgeApi {
     getConfig: () => Promise<GatewayConfig>
     updateConfig: (partial: Partial<GatewayConfig>) => Promise<GatewayConfig>
     runAgentTask: (request: AgentTaskRequest) => Promise<AgentTaskResult>
+    testMagpieImage: (prompt: string) => Promise<MagpieImageTestResult>
     generateImages: {
       (request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
       (request: GenerateImagesRequest & { session: ProjectSession }): Promise<GenerateImagesResult>

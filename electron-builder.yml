@@ -6,6 +6,9 @@ directories:
 files:
   - "out/**"
   - "package.json"
+extraResources:
+  - from: scripts/blender_build_scene.py
+    to: blender/blender_build_scene.py
 mac:
   category: public.app-category.graphics-design
   target:

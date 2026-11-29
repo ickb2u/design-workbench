@@ -7,8 +7,13 @@ import type {
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
 import { ModelGateway } from './gateway'
+import { probeBlender } from './blender/headlessRunner'
 
-const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject'))
+const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject'), {
+  scriptPath: app.isPackaged
+    ? join(process.resourcesPath, 'blender', 'blender_build_scene.py')
+    : join(__dirname, '../../scripts/blender_build_scene.py')
+})
 const gateway = new ModelGateway((ref, session) => {
   if (!session) throw new Error('A project session is required to consume a render bundle')
   return workspace.readRenderBundle(ref, session)
@@ -116,6 +121,21 @@ function registerIpcHandlers(): void {
     if (res.canceled || res.filePaths.length === 0) return []
     return workspace.importFiles(res.filePaths, category, session)
   })
+  ipcMain.handle('workspace:importDxf', async (_event, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const res = await dialog.showOpenDialog({
+      properties: ['openFile'],
+      filters: [{ name: 'DXF', extensions: ['dxf'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    return workspace.importDxf(res.filePaths[0], session)
+  })
+  ipcMain.handle('workspace:probeBlender', () => probeBlender())
+  ipcMain.handle('workspace:exportBlender', (_event, scene: FloorplanSceneIR, session: ProjectSession) =>
+    workspace.exportBlender(scene, session))
+  ipcMain.handle('workspace:listBlenderJobs', (_event, session: ProjectSession) => workspace.listBlenderJobs(session))
+  ipcMain.handle('workspace:cancelBlenderExport', (_event, jobId: string, session: ProjectSession) =>
+    workspace.cancelBlenderExport(jobId, session))
   ipcMain.handle('workspace:saveCanvas', (_event, payload: unknown, session: ProjectSession) => workspace.saveCanvasState(payload, session))
   ipcMain.handle('workspace:loadCanvas', (_event, session: ProjectSession) => workspace.loadCanvasState(session))
   ipcMain.handle('workspace:readAssetPreview', (_event, ref: PlanAssetRef, session: ProjectSession, kind?: AssetPreviewKind) =>
@@ -144,6 +164,7 @@ function registerIpcHandlers(): void {
     await workspace.assertSession(session)
     return result
   })
+  ipcMain.handle('gateway:testMagpieImage', (_event, prompt: string) => gateway.testMagpieImage(prompt))
   ipcMain.handle('gateway:generateImages', async (_event, request: GenerateImagesRequest) => {
     if (request.renderBundleRef !== undefined && !request.session) {
       throw new Error('A project session is required to consume a render bundle')

@@ -1,9 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import type {
   AgentTaskRequest,
   AgentTaskResult,
   GatewayConfig,
+  GeneratedImage,
   GenerateImagesRequest,
   GenerateImagesResult,
+  MagpieImageTestResult,
   ProjectSession,
   RenderBundleConsumption
 } from '../shared/bridgeApi'
@@ -19,6 +22,34 @@ type BundleResolver = (
   ref: RenderBundleRef,
   session?: ProjectSession
 ) => RenderBundle | null | Promise<RenderBundle | null>
+
+const DEFAULT_MAGPIE_IMAGE_MODEL = 'gptfree-pool/gpt-image-2'
+const MAGPIE_TIMEOUT_MS = 120_000
+
+function magpieImageModel(model: string): string {
+  const name = model.trim()
+  if (/^gptfree-pool\/gpt-image-[\w.-]+$/.test(name)) return name
+  if (/^gpt-image-[\w.-]+$/.test(name)) return `gptfree-pool/${name}`
+  return DEFAULT_MAGPIE_IMAGE_MODEL
+}
+
+function magpieImageSize(ratio: string): string {
+  return /^[1-9]\d{0,3}:[1-9]\d{0,3}$/.test(ratio) ? ratio : '1:1'
+}
+
+function magpieImageUrl(entry: { url?: unknown; b64_json?: unknown } | null): string {
+  if (typeof entry?.b64_json === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(entry.b64_json)) {
+    return `data:image/png;base64,${entry.b64_json}`
+  }
+  if (typeof entry?.url === 'string' && /^https?:\/\//i.test(entry.url)) {
+    try {
+      return new URL(entry.url).href
+    } catch {
+      // Fall through to the common malformed response error.
+    }
+  }
+  throw new Error('Magpie returned an invalid image URL or base64 payload')
+}
 
 function escapeXml(value: string): string {
   return value.replace(/[&<>]/g, (char) => {
@@ -67,7 +98,10 @@ export class ModelGateway {
     jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft'
   }
 
-  constructor(private readonly resolveBundle?: BundleResolver) {}
+  constructor(
+    private readonly resolveBundle?: BundleResolver,
+    private readonly imageTimeoutMs = MAGPIE_TIMEOUT_MS
+  ) {}
 
   getConfig(): GatewayConfig {
     return { ...this.config }
@@ -166,14 +200,95 @@ export class ModelGateway {
     }
   }
 
+  private async generateMagpieImages(
+    endpoint: string, prompt: string, model: string, count: number, ratio: string, title: string
+  ): Promise<GeneratedImage[]> {
+    if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Magpie image generation requires a prompt')
+    let url: URL
+    try {
+      url = new URL(endpoint)
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+        throw new Error('Invalid URL components')
+      }
+      url.pathname = `${url.pathname.replace(/\/+$/, '')}/images/generations`
+    } catch {
+      throw new Error('Invalid Magpie HTTP endpoint')
+    }
+    const signal = AbortSignal.timeout(this.imageTimeoutMs)
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          'Authorization': 'Bearer magpie',
+          'x-openai-actor-authorization': 'magpie',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ model: magpieImageModel(model), prompt: prompt.trim(), n: count, size: magpieImageSize(ratio) }),
+        signal
+      })
+      const raw = await response.text()
+      let payload: { error?: { message?: unknown }; data?: Array<{ b64_json?: unknown; url?: unknown } | null> } | null = null
+      try {
+        payload = JSON.parse(raw)
+      } catch {
+        if (response.ok) throw new Error('Magpie returned an invalid JSON response')
+      }
+      const detail = typeof payload?.error?.message === 'string'
+        ? payload.error.message.replace(/\s+/g, ' ').slice(0, 500)
+        : ''
+      if (!response.ok || payload?.error) {
+        throw new Error(`Magpie image generation failed (HTTP ${response.status})${detail ? `: ${detail}` : ''}`)
+      }
+      if (!Array.isArray(payload?.data) || payload.data.length === 0) throw new Error('Magpie returned no images')
+      return payload.data.slice(0, count).map((entry, index) => ({
+        id: randomUUID(),
+        title: `${title} #${index + 1}`,
+        url: magpieImageUrl(entry)
+      }))
+    } catch (error) {
+      if (signal.aborted) throw new Error(`Magpie image generation timed out after ${this.imageTimeoutMs} ms`)
+      if (error instanceof TypeError) throw new Error('Could not connect to the Magpie image endpoint')
+      throw error
+    }
+  }
+
+  async testMagpieImage(prompt: string): Promise<MagpieImageTestResult> {
+    try {
+      const [image] = await this.generateMagpieImages(
+        this.config.gptPoolEndpoint, prompt, DEFAULT_MAGPIE_IMAGE_MODEL, 1, '1:1', 'Magpie'
+      )
+      return { status: 'succeeded', image }
+    } catch (error) {
+      return { status: 'failed', error: error instanceof Error ? error.message : 'Magpie image generation failed' }
+    }
+  }
+
   async generateImages(request: GenerateImagesRequest): Promise<GenerateImagesResult> {
+    const { mode, gptPoolEndpoint } = this.config
+    const count = Number.isFinite(request.count) ? Math.min(Math.max(Math.trunc(request.count), 1), 9) : 1
+    if (mode === 'live') {
+      if (request.renderBundleRef !== undefined) {
+        const consumption = await this.validateConsumption(request)
+        return {
+          images: [], simulationStatus: 'live',
+          consumption: consumption.status === 'validated'
+            ? { status: 'rejected', bundleId: consumption.bundleId, reason: 'Magpie image generations accepts text prompts. RGB and Depth inputs require a separate adapter.' }
+            : consumption
+        }
+      }
+      const images = await this.generateMagpieImages(
+        gptPoolEndpoint, request.prompt, request.model, count, request.ratio, request.nodeType
+      )
+      return { images, simulationStatus: 'live', consumption: { status: 'not-requested' } }
+    }
+
     await new Promise((r) => setTimeout(r, 500))
     const consumption = await this.validateConsumption(request)
     if (consumption.status === 'rejected') {
       return { images: [], simulationStatus: 'simulated', consumption }
     }
 
-    const count = Number.isFinite(request.count) ? Math.min(Math.max(Math.trunc(request.count), 1), 9) : 1
     const images = Array.from({ length: count }, (_, i) => ({
       id: `node_img_${Date.now()}_${i}`,
       title: `${request.nodeType} #${i + 1}`,

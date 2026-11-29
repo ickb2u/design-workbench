@@ -1,0 +1,305 @@
+import {
+  SCENE_SCHEMA_VERSION,
+  validateWallProposal,
+  type DxfUnit,
+  type Vec2,
+  type WallProposal
+} from '../sceneContract'
+
+const DETECTOR_VERSION = 'dxf-model-space-1'
+const INITIAL_CALIBRATION_REVISION = 0
+const MAX_DXF_CHARACTERS = 16 * 1024 * 1024
+const MAX_DXF_GROUPS = 500_000
+const MAX_DXF_SEGMENTS = 100_000
+
+const DXF_UNITS: Partial<Record<number, DxfUnit>> = {
+  0: 'unitless', 1: 'inch', 2: 'foot', 4: 'mm', 5: 'cm', 6: 'm'
+}
+
+interface Group {
+  code: number
+  value: string
+}
+
+interface EntitySource {
+  entityId: string
+  entityType: string
+  layer: string
+}
+
+export interface DxfSegment extends EntitySource {
+  entityType: 'LINE' | 'LWPOLYLINE'
+  entityIndex: number
+  segmentIndex: number
+  /** XY endpoints in source drawing units. */
+  start: Vec2
+  end: Vec2
+}
+
+export interface DxfDiagnostic {
+  code: 'unsupported-entity' | 'external-reference' | 'curved-segment' |
+    'non-planar-entity' | 'invalid-geometry' | 'unsupported-units'
+  message: string
+  entityId?: string
+  entityType?: string
+  layer?: string
+  segmentIndex?: number
+}
+
+export interface DxfParseResult {
+  assetId: string
+  units: DxfUnit
+  layers: string[]
+  segments: DxfSegment[]
+  diagnostics: DxfDiagnostic[]
+  proposals: WallProposal[]
+}
+
+function field(groups: Group[], code: number): string | undefined {
+  return groups.find(group => group.code === code)?.value
+}
+
+function decimal(value: string | undefined): number {
+  return value !== undefined && /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value)
+    ? Number(value) : NaN
+}
+
+function numericField(groups: Group[], code: number, fallback = NaN): number {
+  const value = field(groups, code)
+  return value === undefined ? fallback : decimal(value)
+}
+
+function* readRecords(text: string): Generator<Group[]> {
+  if (text.length > MAX_DXF_CHARACTERS) throw new Error('DXF text exceeds the size limit')
+  if (text.includes('\0')) throw new Error('Only text DXF files are supported')
+  const lineLimit = MAX_DXF_GROUPS * 2 + 2
+  const lines = text.split(/\r\n?|\n/, lineLimit)
+  if (lines.length === lineLimit) throw new Error('DXF group count exceeds the limit')
+  let record: Group[] = []
+  let appDataDepth = 0
+  for (let offset = 0; offset < lines.length; offset += 2) {
+    const codeText = lines[offset].trim()
+    if (!codeText && lines.slice(offset).every(line => line.trim() === '')) break
+    if (!/^\d+$/.test(codeText) || offset + 1 >= lines.length || Number(codeText) > 1071) {
+      throw new Error(`Invalid DXF group at line ${offset + 1}`)
+    }
+    const code = Number(codeText)
+    const value = lines[offset + 1].trim()
+    if (code === 102 && value.startsWith('{')) {
+      appDataDepth++
+      continue
+    }
+    if (code === 102 && value === '}' && appDataDepth > 0) {
+      appDataDepth--
+      continue
+    }
+    if (appDataDepth > 0 || code === 999) continue
+    if (code === 0 && record.length) {
+      yield record
+      record = []
+    }
+    record.push({ code, value })
+  }
+  if (appDataDepth > 0) throw new Error('Unterminated DXF application data group')
+  if (record.length) yield record
+}
+
+function readDrawingUnits(groups: Group[], diagnostics: DxfDiagnostic[]): DxfUnit {
+  const start = groups.findIndex(group => group.code === 9 && group.value.toUpperCase() === '$INSUNITS')
+  if (start === -1) return 'unitless'
+  const end = groups.findIndex((group, index) => index > start && group.code === 9)
+  const value = field(groups.slice(start + 1, end === -1 ? undefined : end), 70)
+  const code = value !== undefined && /^\d+$/.test(value) ? Number(value) : NaN
+  const units = DXF_UNITS[code]
+  if (units) return units
+  diagnostics.push({ code: 'unsupported-units', message: `无法识别 $INSUNITS（${value ?? '缺值'}），请手工标定。` })
+  return 'unitless'
+}
+
+type SegmentWriter = (start: Vec2, end: Vec2, segmentIndex: number) => void
+type DiagnosticWriter = (code: DxfDiagnostic['code'], message: string, segmentIndex?: number) => void
+
+function readLine(groups: Group[], write: SegmentWriter, report: DiagnosticWriter): void {
+  const start: Vec2 = [numericField(groups, 10), numericField(groups, 20)]
+  const end: Vec2 = [numericField(groups, 11), numericField(groups, 21)]
+  const startZ = numericField(groups, 30, 0)
+  const endZ = numericField(groups, 31, 0)
+  if (![...start, ...end, startZ, endZ].every(Number.isFinite)) {
+    report('invalid-geometry', 'LINE 缺少有效的端点坐标。')
+  } else if (startZ !== endZ) {
+    report('non-planar-entity', 'LINE 的两个端点不在同一水平面。')
+  } else {
+    write(start, end, 0)
+  }
+}
+
+function readPolyline(groups: Group[], write: SegmentWriter, report: DiagnosticWriter): void {
+  const normal = [numericField(groups, 210, 0), numericField(groups, 220, 0), numericField(groups, 230, 1)]
+  const flags = numericField(groups, 70, 0)
+  const elevation = numericField(groups, 38, 0)
+  const vertices: Array<{ x: number; y?: number; bulge?: number }> = []
+  const invalid = () => report('invalid-geometry', 'LWPOLYLINE 的顶点或属性无效。')
+  if (!normal.every(Number.isFinite) || !Number.isFinite(elevation) || !Number.isSafeInteger(flags) || flags < 0) {
+    return invalid()
+  }
+  const [nx, ny, nz] = normal
+  if (nx !== 0 || ny !== 0 || nz === 0) {
+    return report('non-planar-entity', 'LWPOLYLINE 的绘图平面与 XY 平面不平行。')
+  }
+  // For an OCS normal of -Z, the arbitrary-axis convention reverses the X basis.
+  const xSign = nz < 0 ? -1 : 1
+  for (const { code, value } of groups) {
+    if (code === 10) {
+      vertices.push({ x: xSign * decimal(value) })
+    } else if (code === 20 || code === 42) {
+      const vertex = vertices.at(-1)
+      const property = code === 20 ? 'y' : 'bulge'
+      if (!vertex || vertex[property] !== undefined) return invalid()
+      vertex[property] = decimal(value)
+    }
+  }
+  const declaredCount = numericField(groups, 90, vertices.length)
+  if (declaredCount !== vertices.length || vertices.length < 2 ||
+      vertices.some(vertex => ![vertex.x, vertex.y, vertex.bulge ?? 0].every(Number.isFinite))) {
+    return invalid()
+  }
+  const points: Vec2[] = vertices.map(({ x, y }) => [x, y!])
+  const segmentCount = vertices.length - ((flags & 1) === 1 ? 0 : 1)
+  for (let index = 0; index < segmentCount; index++) {
+    if ((vertices[index].bulge ?? 0) !== 0) {
+      report('curved-segment', '已跳过 LWPOLYLINE 的圆弧段。', index)
+    } else {
+      write(points[index], points[(index + 1) % points.length], index)
+    }
+  }
+}
+
+function proposalAssetKey(assetId: string): string {
+  let hash = 2166136261
+  for (let index = 0; index < assetId.length; index++) hash = Math.imul(hash ^ assetId.charCodeAt(index), 16777619)
+  return (hash >>> 0).toString(36)
+}
+
+/** Select pending centerline candidates by DXF layer name. Omit layers to select all. */
+export function filterDxfWallProposals(
+  result: Pick<DxfParseResult, 'assetId' | 'segments'>,
+  layers?: readonly string[],
+  calibrationRevision = INITIAL_CALIBRATION_REVISION
+): WallProposal[] {
+  const selected = layers && new Set(layers.map(layer => layer.toUpperCase()))
+  const key = proposalAssetKey(result.assetId)
+  return result.segments
+    .filter(segment => !selected || selected.has(segment.layer.toUpperCase()))
+    .map(segment => validateWallProposal({
+      schemaVersion: SCENE_SCHEMA_VERSION,
+      proposalId: `dxf-${key}-${calibrationRevision}-${segment.entityIndex}-${segment.segmentIndex}`,
+      sourceAssetId: result.assetId,
+      calibrationRevision,
+      detectorVersion: DETECTOR_VERSION,
+      sourceSegment: [[...segment.start], [...segment.end]],
+      evidence: { kind: 'dxf', space: 'model', entityIds: [segment.entityId] },
+      confidence: 'low',
+      status: 'pending'
+    }))
+}
+
+/** Extract planar, straight model-space segments without expanding block references. */
+export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseResult {
+  const diagnostics: DxfDiagnostic[] = []
+  const segments: DxfSegment[] = []
+  const layers = new Map<string, string>()
+  const externalBlocks = new Set<string>()
+  const blockInserts: Array<{ diagnostic: DxfDiagnostic; blockName: string }> = []
+  const addLayer = (name: string) => {
+    const key = name.toUpperCase()
+    if (!layers.has(key)) layers.set(key, name)
+  }
+
+  let units: DxfUnit = 'unitless'
+  let section: string | undefined
+  let hasEntities = false
+  let ended = false
+  let entityIndex = 0
+  for (const groups of readRecords(dxfText)) {
+    const [record] = groups
+    const type = record.value.toUpperCase()
+    if (ended || record.code !== 0 || !type) throw new Error('Invalid DXF record')
+    if (type === 'SECTION') {
+      const name = field(groups, 2)?.toUpperCase()
+      if (section || !name) throw new Error('Invalid DXF section')
+      section = name
+      if (name === 'HEADER') units = readDrawingUnits(groups, diagnostics)
+      if (name === 'ENTITIES') hasEntities = true
+      continue
+    }
+    if (type === 'ENDSEC') {
+      if (!section) throw new Error('Unexpected DXF ENDSEC')
+      section = undefined
+      continue
+    }
+    if (type === 'EOF') {
+      if (section) throw new Error('DXF section is missing ENDSEC')
+      ended = true
+      continue
+    }
+    if (!section) throw new Error('DXF record is outside a section')
+
+    if (section === 'TABLES' && type === 'LAYER') {
+      const name = field(groups, 2)
+      if (name) addLayer(name)
+    }
+    if (section === 'BLOCKS') {
+      const layer = field(groups, 8)
+      if (layer) addLayer(layer)
+      const name = field(groups, 2)
+      if (type === 'BLOCK' && name && ((numericField(groups, 70, 0) & 12) !== 0 || field(groups, 1))) {
+        externalBlocks.add(name.toUpperCase())
+        diagnostics.push({
+          code: 'external-reference', message: `未加载外部参照 ${name}。`,
+          entityId: field(groups, 5) || name, entityType: 'XREF', layer
+        })
+      }
+    }
+    if (section !== 'ENTITIES') continue
+
+    const index = entityIndex++
+    const layer = field(groups, 8) || '0'
+    addLayer(layer)
+    const layout = field(groups, 410)?.toUpperCase()
+    if (numericField(groups, 67, 0) !== 0 || (layout && layout !== 'MODEL' && layout !== '*MODEL_SPACE')) continue
+
+    const source = { entityId: field(groups, 5) || `entity-${index + 1}`, entityType: type, layer }
+    if (type !== 'LINE' && type !== 'LWPOLYLINE') {
+      const diagnostic: DxfDiagnostic = type === 'XREF'
+        ? { ...source, code: 'external-reference', message: '未加载外部参照 XREF。' }
+        : { ...source, code: 'unsupported-entity', message: `已跳过不支持的 DXF 实体 ${type}。` }
+      diagnostics.push(diagnostic)
+      const blockName = field(groups, 2)
+      if (type === 'INSERT' && blockName) blockInserts.push({ diagnostic, blockName })
+      continue
+    }
+
+    const report: DiagnosticWriter = (code, message, segmentIndex) => {
+      diagnostics.push({ ...source, code, message, ...(segmentIndex !== undefined ? { segmentIndex } : {}) })
+    }
+    const write: SegmentWriter = (start, end, segmentIndex) => {
+      if (start[0] === end[0] && start[1] === end[1]) {
+        report('invalid-geometry', '已跳过零长度线段。', segmentIndex)
+        return
+      }
+      if (segments.length >= MAX_DXF_SEGMENTS) throw new Error('DXF segment count exceeds the limit')
+      segments.push({ ...source, entityType: type, entityIndex: index, segmentIndex, start, end })
+    }
+    if (type === 'LINE') readLine(groups, write, report)
+    else readPolyline(groups, write, report)
+  }
+
+  if (!ended || !hasEntities) throw new Error('DXF must contain an ENTITIES section and an EOF record')
+  for (const { diagnostic, blockName } of blockInserts) {
+    if (!externalBlocks.has(blockName.toUpperCase())) continue
+    diagnostic.code = 'external-reference'
+    diagnostic.message = `已跳过外部参照 ${blockName} 的 INSERT 实体。`
+  }
+  const result = { assetId, units, layers: Array.from(layers.values()), segments, diagnostics }
+  return { ...result, proposals: filterDxfWallProposals(result) }
+}

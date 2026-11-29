@@ -18,6 +18,11 @@ const api: WorkbenchBridgeApi = {
     openFolder: () => ipcRenderer.invoke('workspace:openFolder'),
     selectProjectDir: () => ipcRenderer.invoke('workspace:selectProjectDir'),
     importImage: (category, session) => ipcRenderer.invoke('workspace:importImage', category, session),
+    importDxf: (session) => ipcRenderer.invoke('workspace:importDxf', session),
+    probeBlender: () => ipcRenderer.invoke('workspace:probeBlender'),
+    exportBlender: (scene, session) => ipcRenderer.invoke('workspace:exportBlender', scene, session),
+    listBlenderJobs: (session) => ipcRenderer.invoke('workspace:listBlenderJobs', session),
+    cancelBlenderExport: (jobId, session) => ipcRenderer.invoke('workspace:cancelBlenderExport', jobId, session),
     saveCanvas: (payload, session) => ipcRenderer.invoke('workspace:saveCanvas', payload, session),
     loadCanvas: (session) => ipcRenderer.invoke('workspace:loadCanvas', session),
     readAssetPreview: (ref, session, kind) => ipcRenderer.invoke('workspace:readAssetPreview', ref, session, kind),
@@ -34,6 +39,7 @@ const api: WorkbenchBridgeApi = {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
     updateConfig: (partial) => ipcRenderer.invoke('gateway:updateConfig', partial),
     runAgentTask: (request) => ipcRenderer.invoke('gateway:runAgentTask', request),
+    testMagpieImage: (prompt) => ipcRenderer.invoke('gateway:testMagpieImage', prompt),
     generateImages
   }
 }

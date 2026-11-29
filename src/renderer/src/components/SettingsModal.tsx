@@ -1,17 +1,37 @@
 import React, { useState } from 'react'
-import { X, Server, Check } from 'lucide-react'
+import { X, Server, Check, Sparkles, Loader2 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { GatewaySettings } from '../types/workbench'
+import type { MagpieImageTestResult } from '../../../shared/bridgeApi'
 
 export const SettingsModal: React.FC = () => {
   const { settingsOpen, setSettingsOpen, gatewayConfig, updateGatewayConfig } = useWorkbenchStore()
   const [draft, setDraft] = useState<GatewaySettings>(gatewayConfig)
+  const [testingMagpie, setTestingMagpie] = useState(false)
+  const [magpieResult, setMagpieResult] = useState<MagpieImageTestResult | null>(null)
 
   if (!settingsOpen) return null
 
   const handleSave = async () => {
     await updateGatewayConfig(draft)
     setSettingsOpen(false)
+  }
+
+  const handleTestMagpie = async () => {
+    if (!window.workbenchApi) return
+    setTestingMagpie(true)
+    setMagpieResult(null)
+    try {
+      await updateGatewayConfig(draft)
+      const res = await window.workbenchApi.gateway.testMagpieImage(
+        'Minimalist warm walnut living room interior render, natural daylight, 16:9'
+      )
+      setMagpieResult(res)
+    } catch (err) {
+      setMagpieResult({ status: 'failed', error: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setTestingMagpie(false)
+    }
   }
 
   return (
@@ -95,6 +115,30 @@ export const SettingsModal: React.FC = () => {
               className="w-full rounded-lg bg-[#0d0f15] border border-white/10 px-2.5 py-2 font-mono text-slate-100"
             />
           </label>
+
+          <div className="rounded-xl bg-[#0d0f15] border border-white/10 p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-slate-300 font-medium">Magpie 本地 GPT 号池生图联调</span>
+              <button
+                type="button"
+                onClick={handleTestMagpie}
+                disabled={testingMagpie}
+                className="px-2.5 py-1 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] flex items-center gap-1"
+              >
+                {testingMagpie ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                {testingMagpie ? '调用中...' : '测试 Magpie 生图'}
+              </button>
+            </div>
+            {magpieResult && magpieResult.status === 'succeeded' && (
+              <div className="flex items-center gap-2 text-emerald-300">
+                <img src={magpieResult.image.url} alt="Magpie 测试图" className="w-20 h-12 object-cover rounded border border-white/10" />
+                <span>生图成功：{magpieResult.image.title}</span>
+              </div>
+            )}
+            {magpieResult && magpieResult.status === 'failed' && (
+              <div className="text-rose-400 text-[11px]">测试返回：{magpieResult.error}</div>
+            )}
+          </div>
         </div>
 
         <div className="px-5 py-3 border-t border-white/10 flex justify-end gap-2 bg-white/[0.02]">
