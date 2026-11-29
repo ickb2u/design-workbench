@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type {
+  AgentProgressEvent,
   AgentTaskRequest,
   AgentTaskResult,
   GatewayConfig,
@@ -8,8 +9,10 @@ import type {
   GenerateImagesResult,
   MagpieImageTestResult,
   ProjectSession,
-  RenderBundleConsumption
+  RenderBundleConsumption,
+  SkillSummary
 } from '../shared/bridgeApi'
+import { AgentOrchestrator } from './harness/agentOrchestrator'
 import { validateRenderBundle, validateRenderBundleRef } from '../shared/sceneContract'
 import type { RenderBundle, RenderBundleRef } from '../shared/sceneContract'
 
@@ -98,10 +101,30 @@ export class ModelGateway {
     jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft'
   }
 
+  private readonly orchestrator: AgentOrchestrator
+
   constructor(
     private readonly resolveBundle?: BundleResolver,
-    private readonly imageTimeoutMs = MAGPIE_TIMEOUT_MS
-  ) {}
+    private readonly imageTimeoutMs = MAGPIE_TIMEOUT_MS,
+    skillsDir?: string
+  ) {
+    this.orchestrator = new AgentOrchestrator({
+      getConfig: () => this.getConfig(),
+      makeMockPlaceholder: makeArchitecturalPlaceholderSvg,
+      generateSingleLiveImage: async (prompt, ratio) => {
+        const res = await this.generateMagpieImages(
+          this.config.gptPoolEndpoint,
+          prompt,
+          DEFAULT_MAGPIE_IMAGE_MODEL,
+          1,
+          ratio,
+          'CodeAgent'
+        )
+        return res[0]
+      },
+      skillsDir
+    })
+  }
 
   getConfig(): GatewayConfig {
     return { ...this.config }
@@ -112,49 +135,19 @@ export class ModelGateway {
     return this.getConfig()
   }
 
-  async runAgentTask(request: AgentTaskRequest): Promise<AgentTaskResult> {
-    // 后期接入真实 DeepSeek Harness + GPT 号池时，在此替换为真实流式编排调用
-    await new Promise((r) => setTimeout(r, 650))
+  listSkills(): SkillSummary[] {
+    return this.orchestrator.listSkills()
+  }
 
-    const loadedSkills = [
-      'interior-design-director',
-      'style-ref-extract-zh',
-      'design-image-prompting',
-      'consistency-qa-loop'
-    ]
+  cancelAgentTask(taskId: string): boolean {
+    return this.orchestrator.cancelTask(taskId)
+  }
 
-    const spaces = [
-      { title: '客厅主视角 · 自然采光', hueA: 32, hueB: 215 },
-      { title: '客餐厅联动 · 材质一致', hueA: 28, hueB: 200 },
-      { title: '开放式厨房 · 岛台细节', hueA: 38, hueB: 195 },
-      { title: '主卧套间 · 静谧木饰面', hueA: 24, hueB: 225 }
-    ]
-
-    const images = spaces.map((s, idx) => ({
-      id: `gen_${Date.now()}_${idx}`,
-      title: s.title,
-      url: makeArchitecturalPlaceholderSvg(
-        s.title,
-        `Skill: ${request.skill || '全链路出图'} · 16:9 · 2K`,
-        s.hueA,
-        s.hueB
-      )
-    }))
-
-    return {
-      status: 'completed',
-      provider: 'Mock Harness',
-      simulationStatus: 'simulated',
-      loadedSkills,
-      steps: [
-        `[Harness] 模拟技能调度 · ${loadedSkills.join(', ')}`,
-        '[Style Extract] 演示材质与色温 · 胡桃木、微水泥、3500K 暖光',
-        `[Render Batch] 生成 ${images.length} 张占位预览`,
-        '[Vision QA] 校验未执行'
-      ],
-      summary: `已为「${request.prompt.slice(0, 28)}」生成 ${images.length} 张模拟预览。点击「同步到画布」可继续编辑。`,
-      images
-    }
+  async runAgentTask(
+    request: AgentTaskRequest,
+    onEvent?: (event: AgentProgressEvent) => void
+  ): Promise<AgentTaskResult> {
+    return this.orchestrator.runTask(request, onEvent)
   }
 
   private async validateConsumption(request: GenerateImagesRequest): Promise<RenderBundleConsumption> {

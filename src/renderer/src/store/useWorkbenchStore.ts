@@ -18,7 +18,13 @@ import {
   ViewMode,
   WorkspaceAsset
 } from '../types/workbench'
-import type { LocalAsset, ProjectSession, ProjectSnapshot } from '../../../shared/bridgeApi'
+import type {
+  AgentProgressEvent,
+  LocalAsset,
+  ProjectSession,
+  ProjectSnapshot,
+  SkillSummary
+} from '../../../shared/bridgeApi'
 import type { RenderBundleRef, SceneRef } from '../../../shared/sceneContract'
 import { checkTypedConnection } from '../utils/portRegistry'
 
@@ -103,6 +109,10 @@ interface WorkbenchState {
   gatewayConfig: GatewaySettings
   assets: WorkspaceAsset[]
   messages: AgentMessage[]
+  skills: SkillSummary[]
+  selectedSkillId: string
+  activeTaskId: string | null
+  liveProgressEvents: AgentProgressEvent[]
   isRunningAgent: boolean
   pendingCodePrompt: string
   nodes: Node[]
@@ -114,6 +124,7 @@ interface WorkbenchState {
   closeStudio3D: () => void
   setViewMode: (mode: ViewMode) => void
   setSettingsOpen: (open: boolean) => void
+  setSelectedSkillId: (skillId: string) => void
   clearConnectionError: () => void
   selectProjectDir: () => Promise<void>
   openProjectFolder: () => Promise<void>
@@ -122,7 +133,9 @@ interface WorkbenchState {
 
   setPendingCodePrompt: (text: string) => void
   sendCodePrompt: (prompt: string, skill?: string) => Promise<void>
+  cancelActiveAgentTask: () => Promise<void>
   syncImageToCanvas: (image: { id: string; title: string; url: string }) => void
+  syncAllImagesToCanvas: (images: Array<{ id: string; title: string; url: string }>) => void
   bindPlanAssetToNode: (nodeId: string, assetId: string) => void
   sendNodeToCode: (label: string, previewUrl?: string) => void
 
@@ -214,6 +227,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
   ],
   messages: [],
+  skills: [],
+  selectedSkillId: '',
+  activeTaskId: null,
+  liveProgressEvents: [],
   isRunningAgent: false,
   pendingCodePrompt: '',
   nodes: INITIAL_NODES,
@@ -221,11 +238,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   initWorkspace: async () => {
     if (!window.workbenchApi) return
-    const [snapshot, cfg] = await Promise.all([
+    const [snapshot, cfg, skills] = await Promise.all([
       window.workbenchApi.workspace.getSnapshot(),
-      window.workbenchApi.gateway.getConfig()
+      window.workbenchApi.gateway.getConfig(),
+      window.workbenchApi.gateway.listSkills()
     ])
-    if (!get().projectSession) set({ ...restoreProject(snapshot, true), gatewayConfig: cfg })
+    window.workbenchApi.gateway.onAgentProgress((event) => {
+      const state = get()
+      if (state.projectSession && event.sessionId !== state.projectSession.sessionId) return
+      if (state.activeTaskId && event.taskId !== state.activeTaskId) return
+      set((s) => ({ liveProgressEvents: [...s.liveProgressEvents, event] }))
+    })
+    if (!get().projectSession) {
+      set({ ...restoreProject(snapshot, true), gatewayConfig: cfg, skills })
+    }
   },
 
   refreshProjectSnapshot: async () => {
@@ -247,6 +273,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   setViewMode: (viewMode) => set({ viewMode }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSelectedSkillId: (selectedSkillId) => set({ selectedSkillId }),
   clearConnectionError: () => set({ connectionError: null }),
 
   selectProjectDir: async () => {
@@ -290,30 +317,42 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   sendCodePrompt: async (prompt, skill) => {
     const trimmed = prompt.trim()
     if (!trimmed) return
-    const { projectSession } = get()
+    const { projectSession, selectedSkillId } = get()
     if (window.workbenchApi && !projectSession) return
+    const taskId = `task_${Date.now().toString(36)}`
+    const effectiveSkill = skill || selectedSkillId || undefined
     const userMsg: AgentMessage = {
       id: `msg_u_${Date.now()}`,
       role: 'user',
       content: trimmed,
-      skill,
+      skill: effectiveSkill,
       createdAt: new Date().toISOString()
     }
     set((s) => ({
       messages: [...s.messages, userMsg],
       isRunningAgent: true,
+      activeTaskId: taskId,
+      liveProgressEvents: [],
       pendingCodePrompt: ''
     }))
 
     try {
       const res = window.workbenchApi
-        ? await window.workbenchApi.gateway.runAgentTask({ prompt: trimmed, skill, session: projectSession ?? undefined })
+        ? await window.workbenchApi.gateway.runAgentTask({
+            taskId,
+            prompt: trimmed,
+            skill: effectiveSkill,
+            session: projectSession ?? undefined
+          })
         : {
+            taskId,
             status: 'completed',
             provider: 'Browser Fallback Mock',
             loadedSkills: ['interior-design-director', 'consistency-qa-loop'],
             steps: ['[Mock] 正在解析户型图并生成多角度一致效果图...'],
             summary: `已完成「${trimmed}」模拟出图。`,
+            qaReport: { passed: true, retries: 0, checks: [] },
+            simulationStatus: 'simulated' as const,
             images: []
           }
 
@@ -324,6 +363,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         content: res.summary,
         loadedSkills: res.loadedSkills,
         steps: res.steps,
+        qaReport: res.qaReport,
+        simulationStatus: res.simulationStatus,
         images: res.images,
         createdAt: new Date().toISOString()
       }
@@ -340,11 +381,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       set((s) => ({
         messages: [...s.messages, assistantMsg],
         assets: [...newAssets, ...s.assets],
-        isRunningAgent: false
+        isRunningAgent: false,
+        activeTaskId: null
       }))
-    } catch {
-      if (get().projectSession === projectSession) set({ isRunningAgent: false })
+    } catch (err) {
+      if (get().projectSession === projectSession) {
+        const errMsg = err instanceof Error ? err.message : String(err)
+        set((s) => ({
+          messages: [
+            ...s.messages,
+            {
+              id: `msg_err_${Date.now()}`,
+              role: 'assistant',
+              content: `任务已中止或执行失败：${errMsg}`,
+              createdAt: new Date().toISOString()
+            }
+          ],
+          isRunningAgent: false,
+          activeTaskId: null
+        }))
+      }
     }
+  },
+
+  cancelActiveAgentTask: async () => {
+    const { activeTaskId } = get()
+    if (!activeTaskId || !window.workbenchApi) return
+    await window.workbenchApi.gateway.cancelAgentTask(activeTaskId)
   },
 
   syncImageToCanvas: (image) => {
@@ -367,6 +430,26 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
     set({
       nodes: [...nodes, newNode],
+      viewMode: viewMode === 'code' ? 'split' : viewMode
+    })
+  },
+
+  syncAllImagesToCanvas: (images) => {
+    const { nodes, viewMode } = get()
+    const base = Date.now()
+    const created: Node[] = images.map((img, idx) => ({
+      id: `synced_${base}_${idx}`,
+      type: 'imageInput',
+      position: { x: 220 + (idx % 2) * 310, y: 340 + Math.floor(idx / 2) * 260 },
+      data: {
+        label: '来自 Code 批量出图',
+        title: img.title,
+        previewUrl: img.url,
+        annotations: ['已通过 QA 一致性复检']
+      }
+    }))
+    set({
+      nodes: [...nodes, ...created],
       viewMode: viewMode === 'code' ? 'split' : viewMode
     })
   },

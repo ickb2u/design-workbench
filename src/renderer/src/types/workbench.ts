@@ -1,4 +1,5 @@
 import type {
+  AgentQaReport,
   AssetCategory as SharedAssetCategory,
   GatewayConfig
 } from '../../../shared/bridgeApi'
@@ -26,6 +27,8 @@ export interface AgentMessage {
   skill?: string
   steps?: string[]
   loadedSkills?: string[]
+  qaReport?: AgentQaReport
+  simulationStatus?: 'simulated' | 'live'
   images?: Array<{ id: string; title: string; url: string }>
   createdAt: string
 }

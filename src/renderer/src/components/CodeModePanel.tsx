@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   Sparkles,
   Mic,
+  MicOff,
   Send,
   ArrowUpRight,
   Cpu,
@@ -11,7 +12,10 @@ import {
   Wand2,
   Presentation,
   Loader2,
-  CheckCircle2
+  CheckCircle2,
+  ShieldCheck,
+  Square,
+  Layers
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 
@@ -24,10 +28,10 @@ const QUICK_SCENES = [
     icon: <Sparkles className="w-4 h-4 text-indigo-400" />
   },
   {
-    title: 'AI 自动 3D 建模',
-    desc: '调用 Blender/SU/3dsMax MCP 自动建白模',
-    skill: 'blender-mcp-modeling',
-    prompt: '基于首层平面图调用 Blender MCP 自动生成带墙体、门窗与基础软装布局的3D白模，并导出多角度白模截图。',
+    title: '平面转立面 5步',
+    desc: '红箭头白模 → 软装优化 → 风格渲染 → PBR精修',
+    skill: 'floorplan-to-elevation',
+    prompt: '按平面转立面5步流水线处理当前户型图，生成客餐厅白模立面、软装优化、参考图风格渲染与PBR光影精修。',
     icon: <Box className="w-4 h-4 text-emerald-400" />
   },
   {
@@ -38,50 +42,105 @@ const QUICK_SCENES = [
     icon: <Palette className="w-4 h-4 text-amber-400" />
   },
   {
-    title: '软装替换精修',
-    desc: '保持硬装与光影不变，精准替换家具单品',
-    skill: 'furniture-swap-qa',
-    prompt: '保持当前客厅硬装吊顶与自然光影完全不变，将沙发替换为意式低矮模块化布艺沙发并做PBR材质精修。',
+    title: 'QA 一致性重试演练',
+    desc: '触发多视角材质偏差检测并自动执行修图重试',
+    skill: 'consistency-qa-loop',
+    prompt: '请对全屋客餐厅多角度效果图执行一致性 QA 审查，若存在材质或色温不一致则自动重试修图（qa-retry）。',
     icon: <Sofa className="w-4 h-4 text-cyan-400" />
   },
   {
-    title: '漫游动画成片',
-    desc: '统一植入人物 → 分镜视频 → 剪映自动剪辑',
-    skill: 'jianying-auto-edit',
-    prompt: '把当前选中的全屋效果图统一植入人物生成漫游分镜，合成动画视频并配乐写入本地剪映草稿。',
+    title: 'CAD 承重墙平面灵感',
+    desc: '锁定黑色承重墙批量生成平面方案与材料表',
+    skill: 'cad-layout-bomb',
+    prompt: '保留原始CAD中的黑色承重墙结构不可拆除，批量生成多套平面布置方案与彩平图，并整理主材清单。',
     icon: <Wand2 className="w-4 h-4 text-fuchsia-400" />
   },
   {
     title: '交互式汇报 PPT',
     desc: '平面图 + 效果图 + 色卡 + 视频一键排网页/PPT',
-    skill: 'presentation-builder',
-    prompt: '请将本项目的平面图、全屋效果图与漫游动画整合成高审美交互式 HTML 方案汇报 PPT，并自动提取配色色卡。',
+    skill: 'interior-design-director',
+    prompt: '请将本项目的平面图、全屋效果图与漫游动画整合成高审美交互式方案汇报结构，并提取主色调色卡。',
     icon: <Presentation className="w-4 h-4 text-violet-400" />
   }
 ]
 
+interface SpeechRecognitionLike {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null
+  onerror: (() => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
 export const CodeModePanel: React.FC = () => {
   const {
     messages,
+    skills,
+    selectedSkillId,
+    setSelectedSkillId,
+    liveProgressEvents,
     isRunningAgent,
     pendingCodePrompt,
     setPendingCodePrompt,
     sendCodePrompt,
+    cancelActiveAgentTask,
     syncImageToCanvas,
+    syncAllImagesToCanvas,
     gatewayConfig
   } = useWorkbenchStore()
 
   const endRef = useRef<HTMLDivElement>(null)
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const [listening, setListening] = useState(false)
+  const [voiceTip, setVoiceTip] = useState('')
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isRunningAgent])
+  }, [messages, isRunningAgent, liveProgressEvents])
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!pendingCodePrompt.trim() || isRunningAgent) return
     sendCodePrompt(pendingCodePrompt)
   }
+
+  const toggleVoiceInput = () => {
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop()
+      setListening(false)
+      return
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike
+    }
+    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition
+    if (!Ctor) {
+      setVoiceTip('当前环境不支持 Web Speech 语音识别，可直接键入指令')
+      setTimeout(() => setVoiceTip(''), 3000)
+      return
+    }
+    const rec = new Ctor()
+    rec.lang = 'zh-CN'
+    rec.continuous = false
+    rec.interimResults = false
+    rec.onresult = (event) => {
+      const text = event.results?.[0]?.[0]?.transcript ?? ''
+      if (text) {
+        setPendingCodePrompt(pendingCodePrompt ? `${pendingCodePrompt} ${text}` : text)
+      }
+    }
+    rec.onerror = () => setListening(false)
+    rec.onend = () => setListening(false)
+    recognitionRef.current = rec
+    setListening(true)
+    rec.start()
+  }
+
+  const latestProgress = liveProgressEvents[liveProgressEvents.length - 1]
 
   return (
     <div className="flex flex-col h-full bg-[#0e1017] border-r border-white/10">
@@ -91,10 +150,12 @@ export const CodeModePanel: React.FC = () => {
           <Cpu className="w-4 h-4 text-indigo-400" />
           <span className="text-xs font-semibold text-slate-200">Code 智能体工作台</span>
           <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/25">
-            {gatewayConfig.mode === 'mock' ? '演练模式 · 待接号池/Harness' : gatewayConfig.deepseekModel}
+            {gatewayConfig.mode === 'mock' ? 'Mock 技能编排模式' : `Live · ${gatewayConfig.deepseekModel}`}
           </span>
         </div>
-        <span className="text-[10px] text-slate-500">文件与画布全局共享</span>
+        <span className="text-[10px] text-slate-400">
+          已装载 {skills.length || 5} 个 SKILL.md
+        </span>
       </div>
 
       {/* 主对话区域 */}
@@ -106,7 +167,7 @@ export const CodeModePanel: React.FC = () => {
                 把灵感，变成可交付作品
               </div>
               <p className="text-xs text-slate-400">
-                一句话调度 DeepSeek Harness、3D MCP、并发渲染与剪映自动成片
+                一句话调度 DeepSeek Harness、领域 SKILL.md、多视角一致性 QA 与无限画布
               </p>
             </div>
 
@@ -137,7 +198,7 @@ export const CodeModePanel: React.FC = () => {
               ) : (
                 <div className="rounded-xl bg-[#151821] border border-white/10 p-3.5 space-y-3">
                   {msg.loadedSkills && (
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {msg.loadedSkills.map((sk) => (
                         <span
                           key={sk}
@@ -146,6 +207,11 @@ export const CodeModePanel: React.FC = () => {
                           skill: {sk}
                         </span>
                       ))}
+                      {msg.simulationStatus && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-400">
+                          {msg.simulationStatus === 'live' ? 'Live 真实网关' : 'Mock 演练'}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -160,25 +226,57 @@ export const CodeModePanel: React.FC = () => {
                     </div>
                   )}
 
+                  {msg.qaReport && (
+                    <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold text-emerald-300 flex items-center gap-1">
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          一致性 QA 复检：{msg.qaReport.passed ? '通过' : '存在告警'}
+                        </span>
+                        <span className="font-mono text-[10px] text-emerald-200/80">
+                          自动修图重试：{msg.qaReport.retries} 次
+                        </span>
+                      </div>
+                      <div className="space-y-0.5 text-[10px] text-slate-300">
+                        {msg.qaReport.checks.map((c, idx) => (
+                          <div key={idx}>
+                            • <span className="text-slate-100 font-medium">{c.item}</span>：{c.detail}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <p className="text-xs text-slate-200 leading-relaxed">{msg.content}</p>
 
                   {msg.images && msg.images.length > 0 && (
-                    <div className="grid grid-cols-2 gap-2">
-                      {msg.images.map((img) => (
-                        <div
-                          key={img.id}
-                          className="group relative rounded-lg overflow-hidden border border-white/10 bg-[#0b0d13]"
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[10px] text-slate-400">产出 {msg.images.length} 张空间效果图</span>
+                        <button
+                          onClick={() => syncAllImagesToCanvas(msg.images!)}
+                          className="text-[10px] px-2 py-1 rounded-md bg-indigo-600/80 hover:bg-indigo-500 text-white flex items-center gap-1"
                         >
-                          <img src={img.url} alt={img.title} className="w-full h-28 object-cover" />
-                          <div className="px-2 py-1 text-[10px] text-slate-300 truncate">{img.title}</div>
-                          <button
-                            onClick={() => syncImageToCanvas(img)}
-                            className="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-[10px] text-white font-medium shadow transition"
+                          <Layers className="w-3 h-3" /> 全部同步到画布
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        {msg.images.map((img) => (
+                          <div
+                            key={img.id}
+                            className="group relative rounded-lg overflow-hidden border border-white/10 bg-[#0b0d13]"
                           >
-                            同步到画布 →
-                          </button>
-                        </div>
-                      ))}
+                            <img src={img.url} alt={img.title} className="w-full h-28 object-cover" />
+                            <div className="px-2 py-1 text-[10px] text-slate-300 truncate">{img.title}</div>
+                            <button
+                              onClick={() => syncImageToCanvas(img)}
+                              className="opacity-0 group-hover:opacity-100 absolute top-1.5 right-1.5 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-[10px] text-white font-medium shadow transition"
+                            >
+                              同步到画布 →
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -187,10 +285,36 @@ export const CodeModePanel: React.FC = () => {
           ))
         )}
 
+        {/* 流式实时执行进度时间线 */}
         {isRunningAgent && (
-          <div className="flex items-center gap-2 text-xs text-indigo-300 px-2">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            <span>正在解析设计意图并并发调度渲染与一致性自检...</span>
+          <div className="rounded-xl bg-[#151821] border border-indigo-500/30 p-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs text-indigo-300 font-medium">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{latestProgress?.message || '正在启动技能路由与 DeepSeek Harness 编排...'}</span>
+              </div>
+              <button
+                onClick={cancelActiveAgentTask}
+                className="px-2 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[10px] flex items-center gap-1"
+              >
+                <Square className="w-2.5 h-2.5 fill-current" /> 停止
+              </button>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-300"
+                style={{ width: `${latestProgress?.progress ?? 12}%` }}
+              />
+            </div>
+            {liveProgressEvents.length > 0 && (
+              <div className="space-y-1 font-mono text-[10px] text-slate-400">
+                {liveProgressEvents.map((ev, i) => (
+                  <div key={i} className="truncate">
+                    [{ev.progress}%] {ev.message}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
         <div ref={endRef} />
@@ -198,6 +322,7 @@ export const CodeModePanel: React.FC = () => {
 
       {/* 底部指令输入框 */}
       <form onSubmit={handleSubmit} className="p-3 border-t border-white/10 bg-[#11131b]">
+        {voiceTip && <div className="text-[10px] text-amber-300 mb-1.5 px-1">{voiceTip}</div>}
         <div className="rounded-xl bg-[#171a24] border border-white/10 focus-within:border-indigo-400/60 p-2.5 space-y-2">
           <textarea
             value={pendingCodePrompt}
@@ -209,22 +334,35 @@ export const CodeModePanel: React.FC = () => {
               }
             }}
             rows={2}
-            placeholder="输入或语音描述你的设计需求（例：把四层别墅平面图做成现代东方风格10张效果图，再生成漫游视频和PPT）..."
+            placeholder="输入或语音描述你的设计需求（例：把四层别墅平面图做成现代东方风格效果图，执行一致性 QA 检查）..."
             className="w-full bg-transparent text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none"
           />
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-              <span className="px-1.5 py-0.5 rounded bg-white/5">Skills 自动路由</span>
-              <span className="px-1.5 py-0.5 rounded bg-white/5">Blender MCP</span>
-              <span className="px-1.5 py-0.5 rounded bg-white/5">剪映草稿</span>
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <select
+              value={selectedSkillId}
+              onChange={(e) => setSelectedSkillId(e.target.value)}
+              className="bg-[#0d0f15] border border-white/10 rounded-lg px-2 py-1 text-[10px] text-slate-300 max-w-[200px]"
+            >
+              <option value="">Skills：自动智能路由</option>
+              {skills.map((sk) => (
+                <option key={sk.id} value={sk.id}>
+                  {sk.name} ({sk.id})
+                </option>
+              ))}
+            </select>
+
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                title="语音指令（后期接入 Whisper/实时语音）"
-                className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300"
+                onClick={toggleVoiceInput}
+                title="中文语音指令"
+                className={`p-1.5 rounded-lg transition ${
+                  listening
+                    ? 'bg-rose-500 text-white animate-pulse'
+                    : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                }`}
               >
-                <Mic className="w-3.5 h-3.5" />
+                {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
               </button>
               <button
                 type="submit"

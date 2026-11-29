@@ -157,10 +157,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('gateway:updateConfig', (_event, partial: Partial<GatewayConfig>) => {
     return gateway.updateConfig(partial)
   })
-  ipcMain.handle('gateway:runAgentTask', async (_event, request: AgentTaskRequest) => {
+  ipcMain.handle('gateway:listSkills', () => gateway.listSkills())
+  ipcMain.handle('gateway:cancelAgentTask', (_event, taskId: string) => gateway.cancelAgentTask(taskId))
+  ipcMain.handle('gateway:runAgentTask', async (event, request: AgentTaskRequest) => {
     const session = request.session ?? await workspace.getInfo()
     await workspace.assertSession(session)
-    const result = await gateway.runAgentTask(request)
+    const result = await gateway.runAgentTask({ ...request, session }, (progressEvent) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('gateway:agentProgress', progressEvent)
+      }
+    })
     await workspace.assertSession(session)
     return result
   })

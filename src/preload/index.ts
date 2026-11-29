@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
-  GeneratedImage, GenerateImagesRequest, GenerateImagesResult, LegacyGenerateImagesRequest,
-  ProjectSession, WorkbenchBridgeApi
+  AgentProgressEvent, GeneratedImage, GenerateImagesRequest, GenerateImagesResult,
+  LegacyGenerateImagesRequest, ProjectSession, WorkbenchBridgeApi
 } from '../shared/bridgeApi'
 
 function generateImages(request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
@@ -38,7 +38,14 @@ const api: WorkbenchBridgeApi = {
   gateway: {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
     updateConfig: (partial) => ipcRenderer.invoke('gateway:updateConfig', partial),
+    listSkills: () => ipcRenderer.invoke('gateway:listSkills'),
     runAgentTask: (request) => ipcRenderer.invoke('gateway:runAgentTask', request),
+    cancelAgentTask: (taskId) => ipcRenderer.invoke('gateway:cancelAgentTask', taskId),
+    onAgentProgress: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: AgentProgressEvent) => listener(payload)
+      ipcRenderer.on('gateway:agentProgress', handler)
+      return () => ipcRenderer.removeListener('gateway:agentProgress', handler)
+    },
     testMagpieImage: (prompt) => ipcRenderer.invoke('gateway:testMagpieImage', prompt),
     generateImages
   }

@@ -98,21 +98,65 @@ export interface GeneratedImage {
   url: string
 }
 
+export interface SkillSummary {
+  id: string
+  name: string
+  description: string
+  triggers: string[]
+  stages: string[]
+}
+
+export interface AgentQaCheck {
+  item: string
+  passed: boolean
+  detail: string
+}
+
+export interface AgentQaReport {
+  passed: boolean
+  retries: number
+  checks: AgentQaCheck[]
+}
+
+export type AgentProgressStage =
+  | 'route-skills'
+  | 'plan'
+  | 'render-batch'
+  | 'consistency-qa'
+  | 'done'
+  | 'cancelled'
+  | 'failed'
+
+export interface AgentProgressEvent {
+  taskId: string
+  sessionId: number
+  stage: AgentProgressStage
+  progress: number
+  message: string
+  skillIds: string[]
+  qaReport?: AgentQaReport
+  timestamp: string
+}
+
 export interface AgentTaskRequest {
+  taskId?: string
   prompt: string
   skill?: string
   attachments?: string[]
   session?: ProjectSession
+  simulateQaRetry?: boolean
 }
 
 export interface AgentTaskResult {
+  taskId: string
   status: string
   provider: string
   loadedSkills: string[]
   steps: string[]
   summary: string
   images: GeneratedImage[]
-  simulationStatus: 'simulated'
+  qaReport: AgentQaReport
+  simulationStatus: 'simulated' | 'live'
 }
 
 export interface GenerateImagesRequest {
@@ -180,7 +224,10 @@ export interface WorkbenchBridgeApi {
   gateway: {
     getConfig: () => Promise<GatewayConfig>
     updateConfig: (partial: Partial<GatewayConfig>) => Promise<GatewayConfig>
+    listSkills: () => Promise<SkillSummary[]>
     runAgentTask: (request: AgentTaskRequest) => Promise<AgentTaskResult>
+    cancelAgentTask: (taskId: string) => Promise<boolean>
+    onAgentProgress: (listener: (event: AgentProgressEvent) => void) => () => void
     testMagpieImage: (prompt: string) => Promise<MagpieImageTestResult>
     generateImages: {
       (request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
