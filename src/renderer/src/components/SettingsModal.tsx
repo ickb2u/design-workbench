@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { X, Server, Check, Sparkles, Loader2 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { GatewaySettings } from '../types/workbench'
-import type { ComfyProbeResult, MagpieImageTestResult } from '../../../shared/bridgeApi'
+import type { ComfyProbeResult, DraftSealProbeResult, MagpieImageTestResult } from '../../../shared/bridgeApi'
 
 export const SettingsModal: React.FC = () => {
   const { settingsOpen, setSettingsOpen, gatewayConfig, updateGatewayConfig } = useWorkbenchStore()
@@ -10,6 +10,7 @@ export const SettingsModal: React.FC = () => {
   const [testingMagpie, setTestingMagpie] = useState(false)
   const [magpieResult, setMagpieResult] = useState<MagpieImageTestResult | null>(null)
   const [comfyResult, setComfyResult] = useState<ComfyProbeResult | null>(null)
+  const [draftSealResult, setDraftSealResult] = useState<DraftSealProbeResult | null>(null)
 
   if (!settingsOpen) return null
 
@@ -23,6 +24,12 @@ export const SettingsModal: React.FC = () => {
     await updateGatewayConfig(draft)
     const res = await window.workbenchApi.gateway.probeComfyUI()
     setComfyResult(res)
+  }
+
+  const handleProbeDraftSeal = async () => {
+    if (!window.workbenchApi) return
+    const res = await window.workbenchApi.workspace.probeDraftSeal()
+    setDraftSealResult(res)
   }
 
   const handleTestMagpie = async () => {
@@ -164,6 +171,25 @@ export const SettingsModal: React.FC = () => {
             )}
             {comfyResult && !comfyResult.available && (
               <div className="text-amber-300 text-[11px]">离线：{comfyResult.error}</div>
+            )}
+
+            <div className="pt-2.5 border-t border-white/[0.06] flex items-center justify-between">
+              <span className="text-[#e4e4e7] font-medium">DraftSeal 离线国标 CAD 制图内核</span>
+              <button
+                type="button"
+                onClick={handleProbeDraftSeal}
+                className="px-3 py-1 rounded-lg bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.08] text-[#d4b483] text-[11px] cursor-pointer"
+              >
+                探测 DraftSeal
+              </button>
+            </div>
+            {draftSealResult && draftSealResult.available && (
+              <div className="text-[#6ee7b7] text-[11px]">
+                就绪 · DraftSeal v{draftSealResult.version} · ezdxf {draftSealResult.ezdxfVersion} ({draftSealResult.transport})
+              </div>
+            )}
+            {draftSealResult && !draftSealResult.available && (
+              <div className="text-amber-300 text-[11px]">未就绪：{draftSealResult.error}</div>
             )}
           </div>
         </div>

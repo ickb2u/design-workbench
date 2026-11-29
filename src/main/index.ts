@@ -11,6 +11,7 @@ import { probeBlender } from './blender/headlessRunner'
 import { exportJianyingDraft } from './video/jianyingDraft'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
+import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
 
 const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject'), {
   scriptPath: app.isPackaged
@@ -176,6 +177,12 @@ function registerIpcHandlers(): void {
       await shell.openPath(res.filePath)
     }
     return res
+  })
+  ipcMain.handle('workspace:probeDraftSeal', () => probeDraftSeal())
+  ipcMain.handle('workspace:exportDraftSealCad', async (_event, scene: FloorplanSceneIR, session: ProjectSession, intent?: string) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    return exportDraftSealCad(scene, projectDir, intent)
   })
 
   ipcMain.handle('gateway:getConfig', () => gateway.getConfig())

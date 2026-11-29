@@ -243,6 +243,22 @@ export type ComfyProbeResult =
   | { available: true; endpoint: string; version: string; deviceName: string }
   | { available: false; endpoint: string; error: string }
 
+export type DraftSealProbeResult =
+  | { available: true; root: string; version: string; transport: string; ezdxfVersion: string }
+  | { available: false; error: string }
+
+export interface DraftSealExportResult {
+  jobId: string
+  outputDir: string
+  dxfPath: string
+  previewPath: string
+  qaPath: string
+  manifestPath: string
+  qaPassed: boolean
+  qaIssueCount: number
+  previewDataUrl?: string
+}
+
 export interface WorkbenchBridgeApi {
   workspace: {
     getInfo: () => Promise<ProjectInfo>
@@ -268,6 +284,8 @@ export interface WorkbenchBridgeApi {
     readRenderChannel: (ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession) => Promise<AssetPreview | null>
     exportJianyingDraft: (request: JianyingDraftExportRequest, session: ProjectSession) => Promise<JianyingDraftExportResult>
     exportPresentationHtml: (request: PresentationExportRequest, session: ProjectSession) => Promise<PresentationExportResult>
+    probeDraftSeal: () => Promise<DraftSealProbeResult>
+    exportDraftSealCad: (scene: FloorplanSceneIR, session: ProjectSession, intent?: string) => Promise<DraftSealExportResult>
   }
   gateway: {
     getConfig: () => Promise<GatewayConfig>

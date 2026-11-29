@@ -27,7 +27,7 @@ import { compileFloorplanScene } from '../../../../shared/geometry/compiler'
 import { detectWallProposalsFromLuma } from '../../../../shared/geometry/wallDetector'
 import { computeCameraImpactDiff, type CameraImpactDiff } from '../../../../shared/geometry/diffImpact'
 import { filterDxfWallProposals, type DxfParseResult } from '../../../../shared/geometry/dxfParser'
-import type { BlenderProbeResult } from '../../../../shared/bridgeApi'
+import type { BlenderProbeResult, DraftSealProbeResult } from '../../../../shared/bridgeApi'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import { resolveUpstreamRef } from '../../utils/portRegistry'
 import {
@@ -85,7 +85,10 @@ export const Studio3DModal: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [exporting, setExporting] = useState(false)
   const [exportingBlender, setExportingBlender] = useState(false)
+  const [exportingCad, setExportingCad] = useState(false)
   const [blenderProbe, setBlenderProbe] = useState<BlenderProbeResult | null>(null)
+  const [draftSealProbe, setDraftSealProbe] = useState<DraftSealProbeResult | null>(null)
+  const [cadPreviewUrl, setCadPreviewUrl] = useState<string>('')
   const [dxfInfo, setDxfInfo] = useState<DxfParseResult | null>(null)
   const [baselineScene, setBaselineScene] = useState<FloorplanSceneIR | null>(null)
   const [impactDiffs, setImpactDiffs] = useState<CameraImpactDiff[]>([])
@@ -126,6 +129,7 @@ export const Studio3DModal: React.FC = () => {
     setStatusMsg('单实例 3D 工作室已就绪（按需渲染，离线可用）')
     if (window.workbenchApi) {
       window.workbenchApi.workspace.probeBlender().then(setBlenderProbe).catch(() => {})
+      window.workbenchApi.workspace.probeDraftSeal().then(setDraftSealProbe).catch(() => {})
     }
   }, [activeStudioNodeId])
 
@@ -656,6 +660,31 @@ export const Studio3DModal: React.FC = () => {
     }
   }
 
+  // 调用 DraftSeal 导出国标多图层 CAD 施工图（plan.dxf + preview.png + qa.json）
+  const handleExportDraftSealCad = async () => {
+    if (!window.workbenchApi || !projectSession) {
+      setErrorMsg('DraftSeal 国标 CAD 出图需在 Electron 桌面端项目中运行')
+      return
+    }
+    setExportingCad(true)
+    setErrorMsg('')
+    try {
+      const res = await window.workbenchApi.workspace.exportDraftSealCad(
+        scene,
+        projectSession,
+        `${scene.sceneId} (rev ${scene.revision}) 室内平面施工图`
+      )
+      if (res.previewDataUrl) setCadPreviewUrl(res.previewDataUrl)
+      setStatusMsg(
+        `DraftSeal 国标 CAD 出图完成：${res.dxfPath}（几何 QA：${res.qaPassed ? '通过' : `${res.qaIssueCount} 项告警`}）`
+      )
+    } catch (err) {
+      setErrorMsg(`DraftSeal 出图失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setExportingCad(false)
+    }
+  }
+
   // 无头 Blender 双集合 .blend + .glb 导出
   const handleExportBlender = async () => {
     if (!window.workbenchApi || !projectSession) {
@@ -788,6 +817,17 @@ export const Studio3DModal: React.FC = () => {
               className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs flex items-center gap-1"
             >
               <FileCode2 className="w-3.5 h-3.5" /> 导入 DXF
+            </button>
+            <button
+              onClick={handleExportDraftSealCad}
+              disabled={exportingCad}
+              title={draftSealProbe?.available ? `DraftSeal v${draftSealProbe.version} (ezdxf ${draftSealProbe.ezdxfVersion})` : '未检测到 DraftSeal'}
+              className="px-2.5 py-1.5 rounded-lg bg-[#d4b483]/15 hover:bg-[#d4b483]/25 text-[#e4c99b] border border-[#d4b483]/40 text-xs font-medium flex items-center gap-1 disabled:opacity-50"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              {exportingCad
+                ? '国标出图中...'
+                : `导出国标 CAD${draftSealProbe?.available ? ` (v${draftSealProbe.version})` : ''}`}
             </button>
             <button
               onClick={handleExportBlender}
@@ -994,8 +1034,17 @@ export const Studio3DModal: React.FC = () => {
               )}
             </div>
 
-            {lastExportPreviews.length > 0 && (
+            {(lastExportPreviews.length > 0 || cadPreviewUrl) && (
               <div className="flex items-center gap-2 shrink-0">
+                {cadPreviewUrl && (
+                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#0d0f15] border border-[#d4b483]/35">
+                    <img src={cadPreviewUrl} alt="DraftSeal 国标施工图" className="w-16 h-9 object-cover rounded bg-white" />
+                    <div className="text-[10px] leading-tight">
+                      <div className="text-[#e4c99b] font-mono">plan.dxf</div>
+                      <div className="text-[#6ee7b7]">DraftSeal QA✓</div>
+                    </div>
+                  </div>
+                )}
                 {lastExportPreviews.map((item) => {
                   const matchedDiff = impactDiffs.find((d) => d.cameraId === item.cameraId)
                   const bbox = matchedDiff?.components.find((c) => c.changedBBoxPx)?.changedBBoxPx

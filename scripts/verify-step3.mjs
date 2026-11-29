@@ -25,20 +25,21 @@ async function run() {
   const { ModelGateway } = await loadModules()
   const gateway = new ModelGateway(undefined, 10_000, join(ROOT, 'skills'))
 
-  // 1. 验证 5 个 SKILL.md 正确加载
+  // 1. 验证 6 个 SKILL.md 正确加载（含新增 DraftSeal CAD 制图技能）
   const skills = gateway.listSkills()
-  assert.equal(skills.length, 5, `Expected 5 skills, got ${skills.length}`)
+  assert.ok(skills.length >= 6, `Expected at least 6 skills, got ${skills.length}`)
   const ids = new Set(skills.map((s) => s.id))
   for (const expected of [
     'interior-design-director',
     'style-ref-extract-zh',
     'floorplan-to-elevation',
     'consistency-qa-loop',
-    'cad-layout-bomb'
+    'cad-layout-bomb',
+    'draftseal-cad-engineering'
   ]) {
     assert.ok(ids.has(expected), `Missing skill: ${expected}`)
   }
-  console.log(`✓ 5 个行业 SKILL.md 加载与 Frontmatter 解析通过：${Array.from(ids).join(', ')}`)
+  console.log(`✓ ${skills.length} 个行业 SKILL.md 加载与 Frontmatter 解析通过：${Array.from(ids).join(', ')}`)
 
   // 2. 验证流式事件顺序与 QA 一次通过路径
   const events1 = []

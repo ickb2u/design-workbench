@@ -28,3 +28,19 @@ npm run build
 npm run pack:mac
 npm run pack:win
 ```
+
+## 离线国标 CAD 施工图引擎（DraftSeal）
+
+本工作台集成了开源 MIT 协议的 [**DraftSeal**](https://github.com/luomufanye-cloud/draftseal) 离线 Python CAD 施工图与质检引擎，支持将 `FloorplanSceneIR` 3D 场景一键编译并导出为国标多图层施工图 `plan.dxf`、高清预览 `preview.png`、图面质检报告 `qa.json` 与 `manifest.json`。
+
+首次使用本地 CAD 导出前，请将 DraftSeal 克隆至 `vendor/draftseal`（已列入 `.gitignore`）并同步 Python 环境：
+
+```bash
+git clone https://github.com/luomufanye-cloud/draftseal.git vendor/draftseal
+uv --directory vendor/draftseal sync
+
+# 验证本地 DraftSeal 引擎探测与星河湾 185㎡ 施工图实机导出
+node scripts/verify-draftseal.mjs
+```
+
+> **开源致谢**：离线 CAD/DXF 绘图与 QA 质检能力基于 [luomufanye-cloud/draftseal](https://github.com/luomufanye-cloud/draftseal)（MIT License）。

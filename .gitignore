@@ -3,6 +3,7 @@ out/
 dist/
 .omx/
 demo-output/
+vendor/
 .DS_Store
 *.log
 .env

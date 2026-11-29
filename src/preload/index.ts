@@ -35,7 +35,9 @@ const api: WorkbenchBridgeApi = {
     readRenderBundle: (ref, session) => ipcRenderer.invoke('workspace:readRenderBundle', ref, session),
     readRenderChannel: (ref, type, session) => ipcRenderer.invoke('workspace:readRenderChannel', ref, type, session),
     exportJianyingDraft: (request, session) => ipcRenderer.invoke('workspace:exportJianyingDraft', request, session),
-    exportPresentationHtml: (request, session) => ipcRenderer.invoke('workspace:exportPresentationHtml', request, session)
+    exportPresentationHtml: (request, session) => ipcRenderer.invoke('workspace:exportPresentationHtml', request, session),
+    probeDraftSeal: () => ipcRenderer.invoke('workspace:probeDraftSeal'),
+    exportDraftSealCad: (scene, session, intent) => ipcRenderer.invoke('workspace:exportDraftSealCad', scene, session, intent)
   },
   gateway: {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
