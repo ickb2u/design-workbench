@@ -25,9 +25,9 @@ async function run() {
   const { ModelGateway } = await loadModules()
   const gateway = new ModelGateway(undefined, 10_000, join(ROOT, 'skills'))
 
-  // 1. 验证 6 个 SKILL.md 正确加载（含新增 DraftSeal CAD 制图技能）
+  // 1. 验证 12 个 SKILL.md 正确加载（含 Ark.art + Luw.ai 融合技能包与 DraftSeal CAD 制图技能）
   const skills = gateway.listSkills()
-  assert.ok(skills.length >= 6, `Expected at least 6 skills, got ${skills.length}`)
+  assert.ok(skills.length >= 12, `Expected at least 12 skills, got ${skills.length}`)
   const ids = new Set(skills.map((s) => s.id))
   for (const expected of [
     'interior-design-director',
@@ -35,7 +35,13 @@ async function run() {
     'floorplan-to-elevation',
     'consistency-qa-loop',
     'cad-layout-bomb',
-    'draftseal-cad-engineering'
+    'draftseal-cad-engineering',
+    'colored-floorplan',
+    'rough-room-staging',
+    'remove-furniture-empty',
+    'multi-material-swap',
+    'cmf-material-board',
+    'exterior-courtyard-redesign'
   ]) {
     assert.ok(ids.has(expected), `Missing skill: ${expected}`)
   }

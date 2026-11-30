@@ -17,10 +17,24 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
 
   const bindablePlans = assets.filter((a) => a.category === 'floorplans' && a.planAssetRef)
 
-  const handleAddAnnotation = () => {
+  const MATERIAL_PRESETS = [
+    { label: '罗马洞石', tag: '墙面换罗马洞石' },
+    { label: '鱼骨胡桃木', tag: '地面换鱼骨拼胡桃木' },
+    { label: '微水泥', tag: '墙地换哑光微水泥' },
+    { label: '拉丝黄铜', tag: '金属线条换拉丝香槟金' },
+    { label: '羊羔绒', tag: '沙发换米白羊羔绒' },
+    { label: '长虹玻璃', tag: '隔断换超白长虹玻璃' }
+  ]
+
+  const handleAddAnnotation = (customTag?: string) => {
     const samples = ['极简吊顶', '双人沙发', '落地窗采光', '胡桃木背景墙', '岛台餐桌']
-    const next = samples[annotations.length % samples.length]
-    updateNodeData(id, { annotations: [...annotations, next] })
+    const base = customTag ?? samples[annotations.length % samples.length]
+    const numbered = `#${annotations.length + 1} ${base}`
+    updateNodeData(id, { annotations: [...annotations, numbered] })
+  }
+
+  const handleClearAnnotations = () => {
+    updateNodeData(id, { annotations: [] })
   }
 
   return (
@@ -93,14 +107,44 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
           )}
         </div>
 
-        <div className="flex items-center justify-between">
-          <button
-            onClick={handleAddAnnotation}
-            className="nodrag text-[11px] px-2.5 py-1 rounded-lg bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.07] text-[#d4d4d8] flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <Tag className="w-3 h-3 text-rose-400" /> 红字标注
-          </button>
-          <span className="text-[10px] text-[#5eead4] font-mono">planAsset →</span>
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1">
+            {MATERIAL_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                onClick={() => handleAddAnnotation(preset.tag)}
+                className="nodrag text-[10px] px-1.5 py-0.5 rounded bg-[#141418] hover:bg-[#d4b483]/20 border border-white/[0.08] hover:border-[#d4b483]/40 text-[#d4d4d8] hover:text-[#f4e4c7] transition cursor-pointer"
+              >
+                + {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => handleAddAnnotation()}
+                className="nodrag text-[10px] px-2 py-1 rounded-lg bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.07] text-[#d4d4d8] flex items-center gap-1 transition cursor-pointer"
+              >
+                <Tag className="w-3 h-3 text-rose-400" /> 红字
+              </button>
+              <button
+                onClick={() => handleAddAnnotation('一键清空旧家具还原空房')}
+                className="nodrag text-[10px] px-2 py-1 rounded-lg bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.07] text-[#e4c99b] transition cursor-pointer"
+              >
+                清空旧家具
+              </button>
+              {annotations.length > 0 && (
+                <button
+                  onClick={handleClearAnnotations}
+                  className="nodrag text-[10px] px-1.5 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-[#a1a1aa] hover:text-rose-300 transition cursor-pointer"
+                >
+                  清空
+                </button>
+              )}
+            </div>
+            <span className="text-[10px] text-[#5eead4] font-mono">planAsset →</span>
+          </div>
         </div>
       </div>
 

@@ -14,35 +14,120 @@ import {
   CheckCircle2,
   ShieldCheck,
   Square,
-  Layers
+  Layers,
+  Eraser,
+  Paintbrush,
+  Grid,
+  Home,
+  UserCheck,
+  Columns2
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 
-const QUICK_SCENES = [
+type SkillHubCategory = '全部' | '毛坯与净空' | '彩平与施工' | '换材与物料' | '全案与建筑'
+
+const SKILL_HUB_CATEGORIES: SkillHubCategory[] = ['全部', '毛坯与净空', '彩平与施工', '换材与物料', '全案与建筑']
+
+const DESIGNER_PERSONAS = [
+  { id: '', label: '人设：默认均衡', prefix: '' },
+  {
+    id: 'italian-minimal',
+    label: '意式极简豪宅主案',
+    prefix: '【设计师人设：意式极简豪宅主案 · 强调大尺幅洞石、烟熏橡木、2700K 无主灯线性洗墙、克制留白】'
+  },
+  {
+    id: 'french-vintage',
+    label: '法式中古美学总监',
+    prefix: '【设计师人设：法式中古美学总监 · 强调鱼骨拼胡桃木、精致石膏线、拉丝香槟黄铜、暖奶油与焦糖皮质】'
+  },
+  {
+    id: 'song-wabi',
+    label: '宋氏原木侘寂学者',
+    prefix: '【设计师人设：宋氏原木侘寂学者 · 强调天然微水泥、原木格栅、亚麻织物、禅意自然漫射光】'
+  },
+  {
+    id: 'commercial-arch',
+    label: '商业空间与庭院顾问',
+    prefix: '【设计师人设：商业空间与庭院顾问 · 强调建筑体块韵律、干挂石材、戏剧性光影与蓝调时刻夜景】'
+  }
+]
+
+const QUICK_SCENES: Array<{
+  title: string
+  desc: string
+  category: Exclude<SkillHubCategory, '全部'>
+  skill: string
+  prompt: string
+  icon: React.ReactNode
+}> = [
+  {
+    title: '毛坯房翻新直出',
+    desc: '锁定实拍窗洞与梁柱，1 分钟出多风格实景',
+    category: '毛坯与净空',
+    skill: 'rough-room-staging',
+    prompt: '保留上传毛坯房照片的原始窗洞、梁柱结构与相机透视，生成 3 套高定现代极简与法式中古硬装+软装实拍方案。',
+    icon: <Home className="w-4 h-4 text-[#d4b483]" />
+  },
+  {
+    title: '二手房一键清空旧家具',
+    desc: '无痕擦除杂物旧家具，还原干净空房底图',
+    category: '毛坯与净空',
+    skill: 'remove-furniture-empty',
+    prompt: '请一键清空这张二手房现状照片中的所有旧家具与生活杂物，保留原墙面、窗洞、地板与采光，输出干净空房底图。',
+    icon: <Eraser className="w-4 h-4 text-[#d4b483]" />
+  },
+  {
+    title: '一键汇报级彩平图',
+    desc: '黑白 CAD 平面秒变木纹投影彩色平面图',
+    category: '彩平与施工',
+    skill: 'colored-floorplan',
+    prompt: '严格锁定黑白 CAD 平面图的墙体与家具布局，生成正顶视汇报级彩平图（鱼骨拼木地板、暖灰石材、柔和投影与功能分区）。',
+    icon: <Grid className="w-4 h-4 text-[#d4b483]" />
+  },
+  {
+    title: '局部标记 · 多材质替换',
+    desc: '锁定原图 90% 构图，仅替换指定区域材质',
+    category: '换材与物料',
+    skill: 'multi-material-swap',
+    prompt: '保持原效果图构图与视角不变，仅执行局部多材质替换：#1 地面换鱼骨拼胡桃木，#2 背景墙换罗马洞石，#3 沙发换米白羊羔绒。',
+    icon: <Paintbrush className="w-4 h-4 text-[#d4b483]" />
+  },
+  {
+    title: '空间 CMF 材质物料板',
+    desc: '自动提炼石材/木饰面/布艺/五金杂志级情绪板',
+    category: '换材与物料',
+    skill: 'cmf-material-board',
+    prompt: '请根据当前方案效果图，提炼色彩、石材、木饰面、布艺与拉丝黄铜五金工艺，生成一张 90° 俯拍平铺的杂志级 CMF 材质物料情绪板。',
+    icon: <Palette className="w-4 h-4 text-[#d4b483]" />
+  },
   {
     title: '全屋一致性效果图',
     desc: '平面图 + 风格图直出多视角统一表现',
+    category: '全案与建筑',
     skill: 'interior-design-director',
     prompt: '请根据我上传的四层别墅平面图与风格参考图，生成16:9多角度一致的客餐厅及主卧效果图，不要出现文字和人物。',
     icon: <Sparkles className="w-4 h-4 text-[#d4b483]" />
   },
   {
+    title: '建筑外立面与庭院改造',
+    desc: '别墅外墙、私家庭院与蓝调时刻泛光重塑',
+    category: '全案与建筑',
+    skill: 'exterior-courtyard-redesign',
+    prompt: '保留原有建筑体量与开窗韵律，将建筑外立面与私家庭院改造为现代干挂石材极简风格，并呈现蓝调时刻暖光夜景。',
+    icon: <Presentation className="w-4 h-4 text-[#d4b483]" />
+  },
+  {
     title: '平面转立面 5步',
     desc: '红箭头白模 → 软装优化 → PBR 精修',
+    category: '彩平与施工',
     skill: 'floorplan-to-elevation',
     prompt: '按平面转立面5步流水线处理当前户型图，生成客餐厅白模立面、软装优化、参考图风格渲染与PBR光影精修。',
     icon: <Box className="w-4 h-4 text-[#d4b483]" />
   },
   {
-    title: '风格与色卡提取',
-    desc: '结构化拆解材质、色温与软装基调',
-    skill: 'style-ref-extract-zh',
-    prompt: '请提取这张参考图的材质体系、灯光色温和软装风格参数，作为当前项目的全局渲染风格锚点。',
-    icon: <Palette className="w-4 h-4 text-[#d4b483]" />
-  },
-  {
     title: 'QA 一致性复检',
     desc: '视觉质检材质色温偏差并自动修图',
+    category: '全案与建筑',
     skill: 'consistency-qa-loop',
     prompt: '请对全屋客餐厅多角度效果图执行一致性 QA 审查，若存在材质或色温不一致则自动重试修图（qa-retry）。',
     icon: <Sofa className="w-4 h-4 text-[#d4b483]" />
@@ -50,16 +135,10 @@ const QUICK_SCENES = [
   {
     title: 'CAD 承重墙平面灵感',
     desc: '锁定承重结构批量推演布局与材料表',
+    category: '彩平与施工',
     skill: 'cad-layout-bomb',
     prompt: '保留原始CAD中的黑色承重墙结构不可拆除，批量生成多套平面布置方案与彩平图，并整理主材清单。',
     icon: <Wand2 className="w-4 h-4 text-[#d4b483]" />
-  },
-  {
-    title: '方案提案策划',
-    desc: '串联平面、实图、色卡与漫游脚本',
-    skill: 'interior-design-director',
-    prompt: '请将本项目的平面图、全屋效果图与漫游动画整合成高审美交互式方案汇报结构，并提取主色调色卡。',
-    icon: <Presentation className="w-4 h-4 text-[#d4b483]" />
   }
 ]
 
@@ -95,6 +174,21 @@ export const CodeModePanel: React.FC = () => {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
   const [listening, setListening] = useState(false)
   const [voiceTip, setVoiceTip] = useState('')
+  const [activeHubCategory, setActiveHubCategory] = useState<SkillHubCategory>('全部')
+  const [selectedPersonaId, setSelectedPersonaId] = useState<string>('')
+  const [compareMsgId, setCompareMsgId] = useState<string | null>(null)
+  const [comparePos, setComparePos] = useState<number>(50)
+
+  const activePersona = DESIGNER_PERSONAS.find((p) => p.id === selectedPersonaId) ?? DESIGNER_PERSONAS[0]
+  const visibleScenes =
+    activeHubCategory === '全部'
+      ? QUICK_SCENES
+      : QUICK_SCENES.filter((s) => s.category === activeHubCategory)
+
+  const dispatchWithPersona = (prompt: string, skill?: string) => {
+    const finalPrompt = activePersona.prefix ? `${activePersona.prefix}\n${prompt}` : prompt
+    sendCodePrompt(finalPrompt, skill)
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -116,7 +210,7 @@ export const CodeModePanel: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!pendingCodePrompt.trim() || isRunningAgent) return
-    sendCodePrompt(pendingCodePrompt)
+    dispatchWithPersona(pendingCodePrompt)
   }
 
   const toggleVoiceInput = () => {
@@ -187,23 +281,41 @@ export const CodeModePanel: React.FC = () => {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              {QUICK_SCENES.map((scene) => (
-                <button
-                  key={scene.title}
-                  onClick={() => sendCodePrompt(scene.prompt, scene.skill)}
-                  className="text-left p-3.5 rounded-xl bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.07] hover:border-[#d4b483]/35 transition-all group cursor-pointer"
-                >
-                  <div className="flex items-center justify-between mb-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-[#1b1b21] border border-white/[0.06] flex items-center justify-center group-hover:border-[#d4b483]/30 transition">
-                      {scene.icon}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SKILL_HUB_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setActiveHubCategory(cat)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] transition cursor-pointer ${
+                      activeHubCategory === cat
+                        ? 'bg-[#d4b483] text-[#09090b] font-semibold'
+                        : 'bg-[#141418] text-[#a1a1aa] border border-white/[0.07] hover:text-[#f4f4f5]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                {visibleScenes.map((scene) => (
+                  <button
+                    key={scene.title}
+                    onClick={() => dispatchWithPersona(scene.prompt, scene.skill)}
+                    className="text-left p-3.5 rounded-xl bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.07] hover:border-[#d4b483]/35 transition-all group cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="w-8 h-8 rounded-lg bg-[#1b1b21] border border-white/[0.06] flex items-center justify-center group-hover:border-[#d4b483]/30 transition">
+                        {scene.icon}
+                      </div>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-[#52525b] group-hover:text-[#d4b483] transition" />
                     </div>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#52525b] group-hover:text-[#d4b483] transition" />
-                  </div>
-                  <div className="text-[13px] font-medium text-[#f4f4f5]">{scene.title}</div>
-                  <div className="text-[11px] text-[#a1a1aa] mt-1 leading-relaxed">{scene.desc}</div>
-                </button>
-              ))}
+                    <div className="text-[13px] font-medium text-[#f4f4f5]">{scene.title}</div>
+                    <div className="text-[11px] text-[#a1a1aa] mt-1 leading-relaxed">{scene.desc}</div>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
         ) : (
@@ -269,15 +381,70 @@ export const CodeModePanel: React.FC = () => {
 
                   {msg.images && msg.images.length > 0 && (
                     <div className="space-y-2.5 pt-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-[#a1a1aa]">产出 {msg.images.length} 张空间效果图</span>
-                        <button
-                          onClick={() => syncAllImagesToCanvas(msg.images!)}
-                          className="text-[11px] px-2.5 py-1 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] text-[#09090b] font-medium flex items-center gap-1 transition cursor-pointer"
-                        >
-                          <Layers className="w-3 h-3" /> 全部同步至画布
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          {msg.images.length >= 2 && (
+                            <button
+                              onClick={() => setCompareMsgId((prev) => (prev === msg.id ? null : msg.id))}
+                              className={`text-[11px] px-2 py-1 rounded-lg border flex items-center gap-1 transition cursor-pointer ${
+                                compareMsgId === msg.id
+                                  ? 'bg-[#d4b483]/20 text-[#e4c99b] border-[#d4b483]/45'
+                                  : 'bg-[#1b1b21] text-[#d4d4d8] border-white/[0.08] hover:text-white'
+                              }`}
+                            >
+                              <Columns2 className="w-3 h-3" /> {compareMsgId === msg.id ? '退出对比' : '左右拉帘对比'}
+                            </button>
+                          )}
+                          <button
+                            onClick={() => syncAllImagesToCanvas(msg.images!)}
+                            className="text-[11px] px-2.5 py-1 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] text-[#09090b] font-medium flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Layers className="w-3 h-3" /> 全部同步至画布
+                          </button>
+                        </div>
                       </div>
+
+                      {compareMsgId === msg.id && msg.images.length >= 2 && (
+                        <div className="space-y-1.5 rounded-xl bg-[#09090b] border border-[#d4b483]/35 p-2">
+                          <div className="relative h-48 rounded-lg overflow-hidden select-none">
+                            <img
+                              src={msg.images[1].url}
+                              alt={msg.images[1].title}
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            <div
+                              className="absolute inset-0 overflow-hidden"
+                              style={{ clipPath: `inset(0 ${100 - comparePos}% 0 0)` }}
+                            >
+                              <img
+                                src={msg.images[0].url}
+                                alt={msg.images[0].title}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div
+                              className="absolute top-0 bottom-0 w-0.5 bg-[#d4b483] shadow-[0_0_8px_rgba(212,180,131,0.9)] pointer-events-none"
+                              style={{ left: `${comparePos}%` }}
+                            />
+                            <span className="absolute left-2 top-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-[#e4c99b]">
+                              A · {msg.images[0].title}
+                            </span>
+                            <span className="absolute right-2 top-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-[#e4c99b]">
+                              B · {msg.images[1].title}
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={95}
+                            value={comparePos}
+                            onChange={(e) => setComparePos(Number(e.target.value))}
+                            className="w-full accent-[#d4b483] cursor-ew-resize"
+                          />
+                        </div>
+                      )}
+
                       <div className="grid grid-cols-2 gap-2.5">
                         {msg.images.map((img) => (
                           <div
@@ -356,19 +523,36 @@ export const CodeModePanel: React.FC = () => {
             placeholder="描述空间设计意图，或点击麦克风语音下达指令..."
             className="w-full bg-transparent text-[13px] text-[#f4f4f5] placeholder:text-[#71717a] focus:outline-none resize-none leading-relaxed"
           />
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
-            <select
-              value={selectedSkillId}
-              onChange={(e) => setSelectedSkillId(e.target.value)}
-              className="bg-[#1b1b21] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-[#d4d4d8] max-w-[210px] focus:outline-none"
-            >
-              <option value="">Skills：自动智能路由</option>
-              {skills.map((sk) => (
-                <option key={sk.id} value={sk.id}>
-                  {sk.name}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <select
+                value={selectedSkillId}
+                onChange={(e) => setSelectedSkillId(e.target.value)}
+                className="bg-[#1b1b21] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-[#d4d4d8] max-w-[165px] focus:outline-none"
+              >
+                <option value="">Skills：自动智能路由</option>
+                {skills.map((sk) => (
+                  <option key={sk.id} value={sk.id}>
+                    {sk.name}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1 bg-[#1b1b21] border border-white/[0.08] rounded-lg px-2 py-1">
+                <UserCheck className="w-3 h-3 text-[#d4b483] shrink-0" />
+                <select
+                  value={selectedPersonaId}
+                  onChange={(e) => setSelectedPersonaId(e.target.value)}
+                  className="bg-transparent text-[11px] text-[#e4c99b] max-w-[130px] focus:outline-none"
+                >
+                  {DESIGNER_PERSONAS.map((p) => (
+                    <option key={p.id || 'default'} value={p.id} className="bg-[#141418] text-[#f4f4f5]">
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
             <div className="flex items-center gap-2">
               <button
