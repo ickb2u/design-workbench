@@ -226,6 +226,19 @@ export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseRe
   const layers = new Map<string, string>()
   const geometryLayers = new Map<string, string>()
   const externalBlocks = new Set<string>()
+  const localBlocks = new Map<string, Array<{ start: Vec2; end: Vec2; layer: string }>>()
+  let currentBlockName: string | undefined
+  let currentBlockIsExternal = false
+  let pendingPolyline:
+    | {
+        inBlock: boolean
+        closed: boolean
+        layer: string
+        entityId: string
+        index: number
+        points: Vec2[]
+      }
+    | undefined
   const blockInserts: Array<{ diagnostic: DxfDiagnostic; blockName: string }> = []
   const addLayer = (name: string) => {
     const key = name.toUpperCase()
@@ -270,17 +283,96 @@ export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseRe
       if (name) addLayer(name)
     }
     if (section === 'BLOCKS') {
-      const layer = field(groups, 8)
+      const layer = field(groups, 8) || '0'
       const name = field(groups, 2)
-      if (type === 'BLOCK' && name && ((numericField(groups, 70, 0) & 12) !== 0 || field(groups, 1))) {
-        externalBlocks.add(name.toUpperCase())
-        diagnostics.push({
-          code: 'external-reference', message: `未加载外部参照 ${name}。`,
-          entityId: field(groups, 5) || name, entityType: 'XREF', layer
-        })
+      if (type === 'BLOCK') {
+        currentBlockName = name?.toUpperCase()
+        currentBlockIsExternal = Boolean(name && ((numericField(groups, 70, 0) & 12) !== 0 || field(groups, 1)))
+        if (currentBlockName && currentBlockIsExternal) {
+          externalBlocks.add(currentBlockName)
+          diagnostics.push({
+            code: 'external-reference', message: `未加载外部参照 ${name}。`,
+            entityId: field(groups, 5) || name, entityType: 'XREF', layer
+          })
+        } else if (currentBlockName) {
+          localBlocks.set(currentBlockName, [])
+        }
+        continue
       }
+      if (type === 'ENDBLK') {
+        currentBlockName = undefined
+        currentBlockIsExternal = false
+        pendingPolyline = undefined
+        continue
+      }
+      if (currentBlockName && !currentBlockIsExternal) {
+        const bucket = localBlocks.get(currentBlockName)
+        if (bucket) {
+          const noopReport: DiagnosticWriter = () => {}
+          const writeBlockSeg: SegmentWriter = (start, end) => {
+            if (Number.isFinite(start[0]) && Number.isFinite(start[1]) && Number.isFinite(end[0]) && Number.isFinite(end[1])) {
+              bucket.push({ start, end, layer })
+            }
+          }
+          if (type === 'LINE') readLine(groups, writeBlockSeg, noopReport)
+          else if (type === 'LWPOLYLINE') readPolyline(groups, writeBlockSeg, noopReport)
+        }
+      }
+      continue
     }
     if (section !== 'ENTITIES') continue
+
+    // 处理旧版 POLYLINE -> VERTEX* -> SEQEND
+    if (type === 'POLYLINE') {
+      const pLayer = field(groups, 8) || '0'
+      const pLayout = field(groups, 410)?.toUpperCase()
+      if (numericField(groups, 67, 0) === 0 && (!pLayout || pLayout === 'MODEL' || pLayout === '*MODEL_SPACE')) {
+        addLayer(pLayer)
+        pendingPolyline = {
+          inBlock: false,
+          closed: (numericField(groups, 70, 0) & 1) !== 0,
+          layer: pLayer,
+          entityId: field(groups, 5) || `entity-${entityIndex + 1}`,
+          index: entityIndex++,
+          points: []
+        }
+      }
+      continue
+    }
+    if (type === 'VERTEX' && pendingPolyline) {
+      const vx = numericField(groups, 10, NaN)
+      const vy = numericField(groups, 20, NaN)
+      if (Number.isFinite(vx) && Number.isFinite(vy)) {
+        pendingPolyline.points.push([vx, vy])
+      }
+      continue
+    }
+    if (type === 'SEQEND' && pendingPolyline) {
+      const poly = pendingPolyline
+      pendingPolyline = undefined
+      const pts = poly.points
+      const segTotal = poly.closed ? pts.length : pts.length - 1
+      for (let i = 0; i < segTotal; i++) {
+        const start = pts[i]
+        const end = pts[(i + 1) % pts.length]
+        if (!start || !end) continue
+        const dx = end[0] - start[0]
+        const dy = end[1] - start[1]
+        const length = Math.hypot(dx, dy)
+        if (!Number.isFinite(length) || length < 1e-6) continue
+        segments.push({
+          entityId: poly.entityId,
+          entityType: 'LWPOLYLINE',
+          layer: poly.layer,
+          entityIndex: poly.index,
+          segmentIndex: i,
+          start,
+          end
+        })
+        addGeometryLayer(poly.layer)
+      }
+      continue
+    }
 
     const index = entityIndex++
     const layer = field(groups, 8) || '0'
@@ -289,13 +381,59 @@ export function parseDxfModelSpace(dxfText: string, assetId: string): DxfParseRe
     if (numericField(groups, 67, 0) !== 0 || (layout && layout !== 'MODEL' && layout !== '*MODEL_SPACE')) continue
 
     const source = { entityId: field(groups, 5) || `entity-${index + 1}`, entityType: type, layer }
+    // 本地 BLOCK 的 INSERT 仿射展开（天正/AutoCAD 墙体与门窗图块支持）
+    if (type === 'INSERT') {
+      const blockName = field(groups, 2)
+      const key = blockName?.toUpperCase()
+      const localSegs = key && !externalBlocks.has(key) ? localBlocks.get(key) : undefined
+      if (localSegs && localSegs.length > 0) {
+        const tx = numericField(groups, 10, 0)
+        const ty = numericField(groups, 20, 0)
+        const sx = numericField(groups, 41, 1)
+        const sy = numericField(groups, 42, 1)
+        const rotRad = (numericField(groups, 50, 0) * Math.PI) / 180
+        const cos = Math.cos(rotRad)
+        const sin = Math.sin(rotRad)
+        const xform = (p: Vec2): Vec2 => {
+          const px = p[0] * sx
+          const py = p[1] * sy
+          return [tx + px * cos - py * sin, ty + px * sin + py * cos]
+        }
+        localSegs.forEach((seg, segIdx) => {
+          const start = xform(seg.start)
+          const end = xform(seg.end)
+          const length = Math.hypot(end[0] - start[0], end[1] - start[1])
+          if (!Number.isFinite(length) || length < 1e-6) return
+          const effectiveLayer = seg.layer === '0' ? layer : seg.layer
+          addLayer(effectiveLayer)
+          addGeometryLayer(effectiveLayer)
+          segments.push({
+            entityId: source.entityId,
+            entityType: 'LINE',
+            layer: effectiveLayer,
+            entityIndex: index,
+            segmentIndex: segIdx,
+            start,
+            end
+          })
+        })
+        continue
+      }
+      const diagnostic: DxfDiagnostic = {
+        ...source,
+        code: 'unsupported-entity',
+        message: `已跳过不支持的 DXF 实体 INSERT。`
+      }
+      diagnostics.push(diagnostic)
+      if (blockName) blockInserts.push({ diagnostic, blockName })
+      continue
+    }
+
     if (type !== 'LINE' && type !== 'LWPOLYLINE') {
       const diagnostic: DxfDiagnostic = type === 'XREF'
         ? { ...source, code: 'external-reference', message: '未加载外部参照 XREF。' }
         : { ...source, code: 'unsupported-entity', message: `已跳过不支持的 DXF 实体 ${type}。` }
       diagnostics.push(diagnostic)
-      const blockName = field(groups, 2)
-      if (type === 'INSERT' && blockName) blockInserts.push({ diagnostic, blockName })
       continue
     }
 

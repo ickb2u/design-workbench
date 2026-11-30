@@ -25,7 +25,9 @@ import {
   Moon,
   Footprints,
   BookmarkPlus,
-  Square
+  Square,
+  Sparkles,
+  CheckCheck
 } from 'lucide-react'
 import {
   applyScenePatch,
@@ -39,6 +41,7 @@ import { compileFloorplanScene } from '../../../../shared/geometry/compiler'
 import { detectWallProposalsFromLuma } from '../../../../shared/geometry/wallDetector'
 import { computeCameraImpactDiff, type CameraImpactDiff } from '../../../../shared/geometry/diffImpact'
 import { filterDxfWallProposals, type DxfParseResult } from '../../../../shared/geometry/dxfParser'
+import { buildSceneFromSegments } from '../../../../shared/geometry/dxfToSceneBuilder'
 import type { BlenderProbeResult, DraftSealProbeResult } from '../../../../shared/bridgeApi'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import { resolveUpstreamRef } from '../../utils/portRegistry'
@@ -130,6 +133,15 @@ export const Studio3DModal: React.FC = () => {
   const [exporting, setExporting] = useState(false)
   const [exportingBlender, setExportingBlender] = useState(false)
   const [exportingCad, setExportingCad] = useState(false)
+  // Core Feature 1 攻坚：全局层高实时调节 + 一键当前视角截图出实拍效果图
+  const [globalWallHeightMm, setGlobalWallHeightMm] = useState(2800)
+  const [quickRenderStyle, setQuickRenderStyle] = useState('意式极简豪宅 · 洞石与烟熏橡木')
+  const [renderingSnapshot, setRenderingSnapshot] = useState(false)
+  const [snapshotCompare, setSnapshotCompare] = useState<{
+    whiteboxUrl: string
+    renderUrl: string
+    splitPct: number
+  } | null>(null)
   const [blenderProbe, setBlenderProbe] = useState<BlenderProbeResult | null>(null)
   const [draftSealProbe, setDraftSealProbe] = useState<DraftSealProbeResult | null>(null)
   const [cadPreviewUrl, setCadPreviewUrl] = useState<string>('')
@@ -1367,6 +1379,100 @@ export const Studio3DModal: React.FC = () => {
   }
 
   // 调用 DraftSeal 导出国标多图层 CAD 施工图（plan.dxf + preview.png + qa.json）
+  // 核心功能 1：全局层高实时修改（2000–6500mm，含复式挑空），联动所有墙体与门窗
+  const handleApplyGlobalWallHeight = (rawMm: number) => {
+    const nextH = Math.max(2000, Math.min(6500, Math.round(rawMm)))
+    setGlobalWallHeightMm(nextH)
+    if (scene.walls.length === 0) return
+    const ops: Parameters<typeof applyScenePatch>[1]['operations'] = [
+      ...scene.walls.map((w) => ({
+        type: 'putWall' as const,
+        wall: { ...w, heightMm: nextH }
+      })),
+      ...scene.openings
+        .filter((o) => o.topMm > nextH - 100)
+        .map((o) => ({
+          type: 'putOpening' as const,
+          opening: { ...o, topMm: Math.max(o.bottomMm + 400, nextH - 100) }
+        }))
+    ]
+    try {
+      const next = applyScenePatch(scene, {
+        schemaVersion: 1,
+        baseRevision: scene.revision,
+        operations: ops
+      })
+      setUndoStack((s) => [...s.slice(-19), scene])
+      setScene(next)
+      setStatusMsg(`全屋层高已实时调整为 ${nextH} mm（scene@${next.revision}）`)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  // 核心功能 1：将 DXF / 图片识墙候选线段一键自动双线合墙并闭合为完整 3D 体块
+  const handleConvertProposalsTo3D = () => {
+    const pending = proposals.filter((p) => p.status === 'pending')
+    if (pending.length === 0) return
+    try {
+      const built = buildSceneFromSegments(
+        pending.map((p) => ({ start: p.sourceSegment[0], end: p.sourceSegment[1] })),
+        {
+          sceneId: scene.sceneId,
+          sourceAssetId: scene.source.assetId,
+          calibrationRevision: scene.source.calibrationRevision,
+          wallHeightMm: globalWallHeightMm,
+          normalizeOrigin: true
+        }
+      )
+      setUndoStack((s) => [...s.slice(-19), scene])
+      setScene({ ...built.scene, revision: scene.revision + 1 })
+      setCameras(built.scene.cameras)
+      setActiveCameraIdx(0)
+      setProposals([])
+      setViewMode('orbit')
+      setStatusMsg(
+        `一键转 3D 成功：双线合墙 ${built.pairedDoubleWalls} 道 + 单线 ${built.singleWalls} 道 → 共 ${built.wallCount} 面闭合墙体（实测墙厚 ${built.detectedThicknessesMm.join('/')}mm，层高 ${globalWallHeightMm}mm）`
+      )
+      setErrorMsg('')
+    } catch (err) {
+      setErrorMsg(`一键转 3D 失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  // 核心功能 1：当前 3D 视角一键截图 → 结构锁定直出实拍效果图 + 左右拉帘对比
+  const handleQuickRenderCurrentView = async () => {
+    const renderer = rendererRef.current
+    const threeScene = threeSceneRef.current
+    const cam = cameraRef.current
+    if (!renderer || !threeScene || !cam) return
+    setRenderingSnapshot(true)
+    setErrorMsg('')
+    try {
+      renderer.render(threeScene, cam)
+      const whiteboxUrl = renderer.domElement.toDataURL('image/png')
+      const prompt = `严格锁定输入 3D 空间白模图的墙体结构、门窗位置、家具摆场与相机透视（层高 ${globalWallHeightMm}mm，${isNight ? '2700K 夜景暖光氛围' : `${Math.floor(sunHour)}:00 自然采光`}），渲染为实拍级室内设计效果图，风格：${quickRenderStyle}，真实 PBR 材质与光影，无文字水印。`
+      let renderUrl = whiteboxUrl
+      if (window.workbenchApi?.gateway) {
+        const res = await window.workbenchApi.gateway.generateImages({
+          prompt,
+          count: 1,
+          ratio: '16:9',
+          model: 'gptfree-pool/gpt-image-2',
+          nodeType: 'studio3d-snapshot',
+          structureImageDataUrl: whiteboxUrl
+        })
+        if (res?.[0]?.url) renderUrl = res[0].url
+      }
+      setSnapshotCompare({ whiteboxUrl, renderUrl, splitPct: 50 })
+      setStatusMsg(`当前 3D 视角一键渲染完成（${quickRenderStyle}），可拖动拉帘对比白模与实拍图`)
+    } catch (err) {
+      setErrorMsg(`当前视角一键渲染失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setRenderingSnapshot(false)
+    }
+  }
+
   const handleExportDraftSealCad = async () => {
     if (!window.workbenchApi || !projectSession) {
       setErrorMsg('DraftSeal 国标 CAD 出图需在 Electron 桌面端项目中运行')
@@ -1526,8 +1632,34 @@ export const Studio3DModal: React.FC = () => {
               {scene.sceneId}@{scene.revision}
             </span>
             <span className="text-[11px] text-slate-400">
-              {scene.walls.length} 墙 · {scene.openings.length} 洞口 · {scene.furnitureBoxes.length} 家具 Box
+              {scene.walls.length} 墙 · {scene.openings.length} 洞口 · {scene.furnitureBoxes.length} 家具
             </span>
+            <div className="flex items-center gap-1 bg-white/5 border border-white/10 rounded-lg px-2 py-0.5 text-[11px]">
+              <span className="text-slate-400">层高</span>
+              <input
+                type="number"
+                min={2000}
+                max={6500}
+                step={100}
+                value={globalWallHeightMm}
+                onChange={(e) => handleApplyGlobalWallHeight(Number(e.target.value) || 2800)}
+                className="w-14 bg-transparent text-[#e4c99b] font-mono text-right focus:outline-none"
+              />
+              <span className="text-slate-500 font-mono">mm</span>
+              {[2800, 3200, 5400].map((hPreset) => (
+                <button
+                  key={hPreset}
+                  onClick={() => handleApplyGlobalWallHeight(hPreset)}
+                  className={`px-1 rounded text-[10px] font-mono ${
+                    globalWallHeightMm === hPreset
+                      ? 'bg-[#d4b483] text-[#09090b] font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {(hPreset / 1000).toFixed(1)}m
+                </button>
+              ))}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -1633,6 +1765,14 @@ export const Studio3DModal: React.FC = () => {
             >
               <Wand2 className="w-3.5 h-3.5" /> 识墙
             </button>
+            {proposals.some((p) => p.status === 'pending') && (
+              <button
+                onClick={handleConvertProposalsTo3D}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#09090b] font-semibold flex items-center gap-1 shadow-lg shadow-emerald-500/20"
+              >
+                <CheckCheck className="w-3.5 h-3.5" /> 一键转闭合 3D 体块 ({proposals.filter((p) => p.status === 'pending').length})
+              </button>
+            )}
             <button
               onClick={() => {
                 setTool('drawWall')
@@ -1809,7 +1949,24 @@ export const Studio3DModal: React.FC = () => {
                   ? '第一人称漫游（WASD 走动 · 拖拽转头 · 点击门扇开关门）'
                   : '3D 实景沙盘（左键拖拽旋转 · 点击门扇可推开/关闭）'}
               </span>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <select
+                  value={quickRenderStyle}
+                  onChange={(e) => setQuickRenderStyle(e.target.value)}
+                  className="bg-white/5 border border-white/10 rounded-lg px-1.5 py-0.5 text-[10px] text-slate-200 max-w-[115px] focus:outline-none"
+                >
+                  <option value="意式极简豪宅 · 洞石与烟熏橡木" className="bg-[#141418]">意式极简</option>
+                  <option value="法式中古美学 · 鱼骨胡桃木与黄铜" className="bg-[#141418]">法式中古</option>
+                  <option value="宋氏原木侘寂 · 微水泥与亚麻" className="bg-[#141418]">原木侘寂</option>
+                  <option value="现代高端商业空间 · 哑光金属与洗墙光" className="bg-[#141418]">商业公装</option>
+                </select>
+                <button
+                  onClick={handleQuickRenderCurrentView}
+                  disabled={renderingSnapshot}
+                  className="px-2 py-0.5 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] disabled:opacity-50 text-[#09090b] font-semibold text-[10px] flex items-center gap-1"
+                >
+                  <Sparkles className="w-3 h-3" /> {renderingSnapshot ? '渲染中...' : '当前视角出效果图'}
+                </button>
                 <label className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-lg px-2 py-0.5 text-[10px] text-slate-300">
                   <Sun className="w-3 h-3 text-amber-300" />
                   <input
@@ -1819,7 +1976,7 @@ export const Studio3DModal: React.FC = () => {
                     step={0.5}
                     value={sunHour}
                     onChange={(e) => setSunHour(Number(e.target.value))}
-                    className="w-16 accent-[#d4b483]"
+                    className="w-14 accent-[#d4b483]"
                   />
                   <span className="font-mono text-[#e4c99b]">
                     {`${String(Math.floor(sunHour)).padStart(2, '0')}:${sunHour % 1 ? '30' : '00'}`}
@@ -1833,12 +1990,63 @@ export const Studio3DModal: React.FC = () => {
                       : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
                   }`}
                 >
-                  <Moon className="w-3 h-3" /> {isNight ? '夜景暖光' : '日间'}
+                  <Moon className="w-3 h-3" /> {isNight ? '夜景' : '日间'}
                 </button>
               </div>
             </div>
-            <div
-              ref={mountRef}
+            <div className="relative flex-1 min-h-0 flex flex-col">
+              {snapshotCompare && (
+                <div className="absolute inset-0 z-20 rounded-xl bg-[#09090b]/95 border border-[#d4b483]/50 p-2.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#e4c99b] font-medium">3D 体块白模 vs 实拍效果图（左右拖动对比结构对齐）</span>
+                    <button
+                      onClick={() => setSnapshotCompare(null)}
+                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-slate-200 text-[10px]"
+                    >
+                      返回 3D 视口
+                    </button>
+                  </div>
+                  <div className="relative flex-1 rounded-lg overflow-hidden bg-black">
+                    <img
+                      src={snapshotCompare.renderUrl}
+                      alt="实拍效果图"
+                      className="absolute inset-0 w-full h-full object-contain"
+                    />
+                    <div
+                      className="absolute inset-0 overflow-hidden"
+                      style={{ clipPath: `inset(0 ${100 - snapshotCompare.splitPct}% 0 0)` }}
+                    >
+                      <img
+                        src={snapshotCompare.whiteboxUrl}
+                        alt="3D 白模"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                    <div
+                      className="absolute top-0 bottom-0 w-0.5 bg-[#d4b483] pointer-events-none"
+                      style={{ left: `${snapshotCompare.splitPct}%` }}
+                    />
+                    <span className="absolute left-2 bottom-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-slate-200">
+                      3D 毫米体块
+                    </span>
+                    <span className="absolute right-2 bottom-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-[#e4c99b]">
+                      AI 实拍效果图
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    value={snapshotCompare.splitPct}
+                    onChange={(e) =>
+                      setSnapshotCompare((prev) => (prev ? { ...prev, splitPct: Number(e.target.value) } : null))
+                    }
+                    className="w-full accent-[#d4b483] cursor-ew-resize"
+                  />
+                </div>
+              )}
+              <div
+                ref={mountRef}
               onMouseDown={(e) => {
                 orbitRef.current.dragging = true
                 orbitRef.current.movedPx = 0
@@ -1885,7 +2093,8 @@ export const Studio3DModal: React.FC = () => {
                 renderOnce()
               }}
               className="w-full flex-1 rounded-xl border border-white/10 overflow-hidden bg-[#0d1017] cursor-grab active:cursor-grabbing"
-            />
+              />
+            </div>
           </div>
         </div>
 

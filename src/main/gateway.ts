@@ -369,6 +369,21 @@ export class ModelGateway {
         )
         return { images, simulationStatus: 'live', consumption }
       }
+      // 支持 3D 工作室「当前视角一键截图出实拍效果图」直连 /images/edits 锁定结构
+      if (request.structureImageDataUrl && /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(request.structureImageDataUrl)) {
+        const b64 = request.structureImageDataUrl.split(',')[1]
+        if (b64) {
+          try {
+            const bytes = new Uint8Array(Buffer.from(b64, 'base64'))
+            const images = await this.editMagpieWithStructureImage(
+              gptPoolEndpoint, request.prompt, request.model, count, request.ratio, request.nodeType, bytes
+            )
+            return { images, simulationStatus: 'live', consumption: { status: 'not-requested' } }
+          } catch {
+            // 若上游暂不支持 edits，平滑回退到标准文生图
+          }
+        }
+      }
       const images = await this.generateMagpieImages(
         gptPoolEndpoint, request.prompt, request.model, count, request.ratio, request.nodeType
       )

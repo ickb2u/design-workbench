@@ -203,7 +203,7 @@ async function main() {
     box-shadow:0 20px 50px rgba(0,0,0,0.5);
   }
   .img-frame img { width:100%; height:100%; object-fit:cover; display:block; }
-  .img-white { background:#ffffff; padding:8px; }
+  .img-white { background:#ffffff; padding:8px 8px 40px 8px; }
   .img-white img { object-fit:contain; }
   .img-badge {
     position:absolute; left:12px; bottom:12px;
@@ -270,7 +270,7 @@ async function main() {
       <div class="card-gold">
         <div class="mono sky" style="font-size:12px;">CASE 02 · 商业餐饮</div>
         <div style="font-size:21px; font-weight:700; margin:6px 0;">32 席开放厨房餐厅 · 134.40㎡</div>
-        <div style="font-size:13px; color:#a1a1aa;">恰好 32 席 · 明档出餐/洗消分离 · 4 张 CAD+PDF · 10 页 PPT · 60s 剪映</div>
+        <div style="font-size:12.5px; color:#a1a1aa; white-space:nowrap;">恰好 32 席 · 明档/洗消分离 · 4 张 CAD+PDF · 10 页 PPT · 60s 剪映</div>
       </div>
       <div class="card-gold">
         <div class="mono emerald" style="font-size:12px;">CASE 03 · 科技公装</div>
@@ -467,7 +467,7 @@ async function main() {
 
   <div style="margin-top:4px;">
     <h2>从 96㎡ 家装到 259㎡ 公装，<span class="gold">每一张施工图都经保存后重读核验</span></h2>
-    <p class="subtitle">以下为软件直接由 3D 场景一键生成的商业餐厅平面图与 259㎡ 办公吊顶图（自动布设 450×450 检修口并校验与筒灯/风口 0 重叠）。</p>
+    <p class="subtitle">以下为软件直接由 3D 场景一键生成的 259.20㎡ 研发办公+路演中心平面施工图与天花吊顶图（自动布设 450×450 检修口并校验与筒灯/风口 0 重叠）。</p>
   </div>
 
   <div class="grid-2" style="flex:1; margin:16px 0; min-height:0;">

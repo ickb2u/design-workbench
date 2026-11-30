@@ -173,6 +173,8 @@ export interface GenerateImagesRequest {
   ratio: string
   model: string
   nodeType: string
+  /** 可选：3D 工作室当前视角实时截图（data:image/png;base64,...），直连 /images/edits 锁定结构出图 */
+  structureImageDataUrl?: string
   renderBundleRef?: RenderBundleRef
   session?: ProjectSession
 }
