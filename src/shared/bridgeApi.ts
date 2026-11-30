@@ -302,6 +302,22 @@ export interface DraftSealExportResult {
   postSaveDxfAudit?: PostSaveDxfAuditItem[]
 }
 
+export interface NlSceneGenerateResult {
+  sceneRef: SceneRef
+  scene: FloorplanSceneIR
+  summary: string
+  specs: {
+    widthMm: number
+    depthMm: number
+    heightMm: number
+    areaM2: number
+    roomLayout: string
+    wallCount: number
+    openingCount: number
+    furnitureNames: string[]
+  }
+}
+
 export interface WorkbenchBridgeApi {
   workspace: {
     getInfo: () => Promise<ProjectInfo>
@@ -334,6 +350,7 @@ export interface WorkbenchBridgeApi {
       intent?: string,
       sheets?: CadSheetKind[]
     ) => Promise<DraftSealExportResult>
+    generateSceneFromPrompt: (prompt: string, session: ProjectSession) => Promise<NlSceneGenerateResult>
   }
   gateway: {
     getConfig: () => Promise<GatewayConfig>

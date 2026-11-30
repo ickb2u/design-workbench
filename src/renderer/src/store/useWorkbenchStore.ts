@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { generateFloorplanFromPrompt } from '../../../shared/geometry/nlSceneGenerator'
 import {
   Node,
   Edge,
@@ -122,6 +123,7 @@ interface WorkbenchState {
   refreshProjectSnapshot: () => Promise<void>
   openStudio3D: (nodeId: string) => void
   closeStudio3D: () => void
+  buildSceneFromNaturalLanguage: (prompt: string) => Promise<void>
   setViewMode: (mode: ViewMode) => void
   setSettingsOpen: (open: boolean) => void
   setSelectedSkillId: (skillId: string) => void
@@ -270,6 +272,98 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
   openStudio3D: (nodeId) => set({ activeStudioNodeId: nodeId }),
   closeStudio3D: () => set({ activeStudioNodeId: null }),
+
+  buildSceneFromNaturalLanguage: async (prompt) => {
+    const trimmed = prompt.trim()
+    if (!trimmed) return
+    const { projectSession, nodes } = get()
+    const userMsg: AgentMessage = {
+      id: `m_nl_u_${Date.now()}`,
+      role: 'user',
+      content: `【一句话建 3D 户型】${trimmed}`,
+      createdAt: new Date().toLocaleTimeString()
+    }
+    set((s) => ({
+      messages: [...s.messages, userMsg],
+      pendingCodePrompt: ''
+    }))
+
+    try {
+      let sceneRef: SceneRef | undefined
+      let summary = ''
+      let wallHeight = 2800
+      let boxes: string[] = []
+
+      if (window.workbenchApi?.workspace && projectSession) {
+        const res = await window.workbenchApi.workspace.generateSceneFromPrompt(trimmed, projectSession)
+        sceneRef = res.sceneRef
+        summary = res.summary
+        wallHeight = res.specs.heightMm
+        boxes = res.specs.furnitureNames
+        await get().refreshProjectSnapshot()
+      } else {
+        const built = generateFloorplanFromPrompt(trimmed)
+        sceneRef = {
+          projectId: projectSession?.projectId ?? 'local_demo',
+          sceneId: built.scene.sceneId,
+          sceneRevision: built.scene.revision
+        }
+        summary = built.summary
+        wallHeight = built.specs.heightMm
+        boxes = built.specs.furnitureNames
+      }
+
+      // 复用已有 3D 预览节点或新建一个，自动绑定 sceneRef 并直接打开 3D 工作室
+      const existing3d = nodes.find((n) => n.type === 'preview3d')
+      let targetNodeId = existing3d?.id
+      if (existing3d) {
+        get().updateNodeData(existing3d.id, {
+          sceneRef,
+          wallHeight,
+          boxes
+        })
+      } else {
+        targetNodeId = `node_3d_${Date.now()}`
+        const newNode: Node = {
+          id: targetNodeId,
+          type: 'preview3d',
+          position: { x: 420, y: 180 },
+          data: {
+            label: '3D 轻建模工作室',
+            sceneRef,
+            wallHeight,
+            boxes
+          }
+        }
+        set((s) => ({ nodes: [...s.nodes, newNode] }))
+      }
+
+      const aiMsg: AgentMessage = {
+        id: `m_nl_a_${Date.now()}`,
+        role: 'assistant',
+        content: `${summary} 已同步写入画布 3D 节点并自动打开单实例 3D 轻建模工作室（支持 WASD 漫游、一键截图出效果图、4 张国标 CAD 与 SU/D5/Blender 导出）。`,
+        loadedSkills: ['nl-to-3d-mcp'],
+        steps: [
+          '解析自然语言尺寸、层高、功能分区与家具清单',
+          '生成共享 L/T 接头顶点的闭合毫米 FloorplanSceneIR',
+          `原子保存场景 ${sceneRef.sceneId}@r${sceneRef.sceneRevision} 并绑定至画布 3D 节点`
+        ],
+        createdAt: new Date().toLocaleTimeString()
+      }
+      set((s) => ({
+        messages: [...s.messages, aiMsg],
+        activeStudioNodeId: targetNodeId ?? null
+      }))
+    } catch (err) {
+      const errMsg: AgentMessage = {
+        id: `m_nl_e_${Date.now()}`,
+        role: 'assistant',
+        content: `一句话建 3D 户型失败：${err instanceof Error ? err.message : String(err)}`,
+        createdAt: new Date().toLocaleTimeString()
+      }
+      set((s) => ({ messages: [...s.messages, errMsg] }))
+    }
+  },
 
   setViewMode: (viewMode) => set({ viewMode }),
   setSettingsOpen: (settingsOpen) => set({ settingsOpen }),

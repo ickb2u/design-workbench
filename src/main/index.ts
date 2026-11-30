@@ -12,6 +12,7 @@ import { exportJianyingDraft } from './video/jianyingDraft'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
+import { generateFloorplanFromPrompt } from '../shared/geometry/nlSceneGenerator'
 
 const workspace = new WorkspaceManager(join(app.getPath('documents'), 'DesignWorkbench', 'DefaultProject'), {
   scriptPath: app.isPackaged
@@ -183,6 +184,17 @@ function registerIpcHandlers(): void {
     await workspace.assertSession(session)
     const { projectDir } = await workspace.getInfo()
     return exportDraftSealCad(scene, projectDir, intent, undefined, sheets)
+  })
+  ipcMain.handle('workspace:generateSceneFromPrompt', async (_event, prompt: string, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const built = generateFloorplanFromPrompt(prompt)
+    const sceneRef = await workspace.saveScene(built.scene, session)
+    return {
+      sceneRef,
+      scene: built.scene,
+      summary: built.summary,
+      specs: built.specs
+    }
   })
 
   ipcMain.handle('gateway:getConfig', () => gateway.getConfig())

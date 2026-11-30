@@ -164,6 +164,7 @@ export const CodeModePanel: React.FC = () => {
     pendingCodePrompt,
     setPendingCodePrompt,
     sendCodePrompt,
+    buildSceneFromNaturalLanguage,
     cancelActiveAgentTask,
     syncImageToCanvas,
     syncAllImagesToCanvas,
@@ -566,6 +567,15 @@ export const CodeModePanel: React.FC = () => {
                 }`}
               >
                 {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                disabled={isRunningAgent || !pendingCodePrompt.trim()}
+                onClick={() => buildSceneFromNaturalLanguage(pendingCodePrompt)}
+                title="根据当前描述直接生成毫米级闭合 3D 户型并打开 3D 工作室"
+                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1 transition cursor-pointer"
+              >
+                <Box className="w-3.5 h-3.5" /> 建 3D
               </button>
               <button
                 type="submit"
