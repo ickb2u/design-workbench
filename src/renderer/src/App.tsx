@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Cpu, Workflow, Columns2, Settings, Presentation, Compass, Layers, FolderOpen } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Compass, Layers, FolderOpen, Package } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { Sidebar } from './components/Sidebar'
 import { CodeModePanel } from './components/CodeModePanel'
@@ -8,6 +8,7 @@ import { SettingsModal } from './components/SettingsModal'
 import { Studio3DModal } from './components/studio3d/Studio3DModal'
 import { IntegratedWorkflowModal } from './components/IntegratedWorkflowModal'
 import { OutputsDrawer } from './components/OutputsDrawer'
+import { AssetPackAndBomModal } from './components/AssetPackAndBomModal'
 
 export const App: React.FC = () => {
   const { viewMode, setViewMode, setSettingsOpen, initWorkspace, projectName, projectSession, assets } =
@@ -15,6 +16,7 @@ export const App: React.FC = () => {
   const [exportingDeck, setExportingDeck] = useState(false)
   const [integratedOpen, setIntegratedOpen] = useState(false)
   const [outputsOpen, setOutputsOpen] = useState(false)
+  const [assetPackOpen, setAssetPackOpen] = useState(false)
 
   useEffect(() => {
     initWorkspace()
@@ -93,6 +95,13 @@ export const App: React.FC = () => {
             <span>4 阶段集成流</span>
           </button>
           <button
+            onClick={() => setAssetPackOpen(true)}
+            className="px-2.5 py-1.5 rounded-lg bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.08] text-xs text-[#d4d4d8] flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Package className="w-3.5 h-3.5 text-[#d4b483]" />
+            <span>资产包 &amp; BOM</span>
+          </button>
+          <button
             onClick={() => setOutputsOpen((v) => !v)}
             className="px-2.5 py-1.5 rounded-lg bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.08] text-xs text-[#d4d4d8] flex items-center gap-1.5 transition cursor-pointer"
           >
@@ -140,6 +149,7 @@ export const App: React.FC = () => {
       <Studio3DModal />
       <IntegratedWorkflowModal open={integratedOpen} onClose={() => setIntegratedOpen(false)} />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
+      <AssetPackAndBomModal open={assetPackOpen} onClose={() => setAssetPackOpen(false)} />
     </div>
   )
 }
