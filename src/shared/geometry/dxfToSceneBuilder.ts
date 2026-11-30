@@ -374,11 +374,11 @@ export function buildSceneFromSegments(
     }
   }
 
-  // 焊接顶点并生成最终无重复墙体列表
+  // 焊接顶点并生成最终无重复墙体列表（正交墙体按 5mm 网格对齐，杜绝 1mm 舍入误差导致 179.97° 伪拐角）
   const vertices: SceneVertex[] = []
   const getOrAddVertex = (x: number, y: number): string => {
-    const rx = Math.round(x)
-    const ry = Math.round(y)
+    const rx = Math.round(x / 5) * 5
+    const ry = Math.round(y / 5) * 5
     for (const v of vertices) {
       if (Math.hypot(v.xMm - rx, v.yMm - ry) <= 35) return v.vertexId
     }
