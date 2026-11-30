@@ -233,13 +233,29 @@ export interface JianyingDraftExportResult {
   totalDurationSec: number
 }
 
+export interface PresentationMinimapScene {
+  walls: Array<{ x1: number; y1: number; x2: number; y2: number }>
+  rooms?: Array<{ name: string; cx: number; cy: number }>
+}
+
+export interface PresentationRenderItem {
+  title: string
+  url: string
+  subtitleEn?: string
+  badge?: string
+  /** 可选：自动在暗黑画廊页左下角绘制 SVG 平面小地图 + 红色扇形 FOV 机位视锥 */
+  camera?: { x: number; y: number; targetX: number; targetY: number; fovDeg?: number }
+}
+
 export interface PresentationExportRequest {
   title?: string
   subtitle?: string
   narrative?: string
+  theme?: 'editorial' | 'gallery-dark'
   floorplanUrl?: string
+  sceneMinimap?: PresentationMinimapScene
   palette?: Array<{ name: string; hex: string }>
-  renders?: Array<{ title: string; url: string }>
+  renders?: PresentationRenderItem[]
   /** 动态扩展页：全套 CAD 施工图（平面/拆改/水电/吊顶） */
   cadSheets?: Array<{ title: string; url: string; summary?: string }>
   /** 动态扩展页：同机位日景/夜景对比页 */

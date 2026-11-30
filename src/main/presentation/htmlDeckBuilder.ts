@@ -1,7 +1,77 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { PresentationExportRequest, PresentationExportResult } from '../../shared/bridgeApi'
+import type {
+  PresentationExportRequest,
+  PresentationExportResult,
+  PresentationMinimapScene,
+  PresentationRenderItem
+} from '../../shared/bridgeApi'
+
+/**
+ * 根据 FloorplanSceneIR 墙体坐标与 CameraSpec 自动生成左下角 SVG 平面小地图 + 红色扇形 FOV 机位视锥
+ * 彻底杜绝人工 PPT 中常见的“小地图方向画反 90°-180°”错误
+ */
+export function buildFloorplanMinimapSvg(
+  scene: PresentationMinimapScene,
+  camera: NonNullable<PresentationRenderItem['camera']>
+): string {
+  const xs = scene.walls.flatMap((w) => [w.x1, w.x2]).concat([camera.x, camera.targetX])
+  const ys = scene.walls.flatMap((w) => [w.y1, w.y2]).concat([camera.y, camera.targetY])
+  if (xs.length < 2 || ys.length < 2) return ''
+
+  const minX = Math.min(...xs)
+  const maxX = Math.max(...xs)
+  const minY = Math.min(...ys)
+  const maxY = Math.max(...ys)
+  const spanX = Math.max(1, maxX - minX)
+  const spanY = Math.max(1, maxY - minY)
+
+  const pad = 14
+  const boxW = 112
+  const boxH = 142
+  const scale = Math.min((boxW - pad * 2) / spanX, (boxH - pad * 2) / spanY)
+  const offX = (boxW - spanX * scale) / 2
+  const offY = (boxH - spanY * scale) / 2
+
+  const sx = (x: number) => (offX + (x - minX) * scale).toFixed(1)
+  const sy = (y: number) => (boxH - offY - (y - minY) * scale).toFixed(1)
+
+  const wallLines = scene.walls
+    .map(
+      (w) =>
+        `<line x1="${sx(w.x1)}" y1="${sy(w.y1)}" x2="${sx(w.x2)}" y2="${sy(w.y2)}" stroke="rgba(255,255,255,0.72)" stroke-width="1.3" stroke-linecap="round"/>`
+    )
+    .join('')
+
+  const roomLabels = (scene.rooms ?? [])
+    .map(
+      (r) =>
+        `<text x="${sx(r.cx)}" y="${sy(r.cy)}" fill="rgba(255,255,255,0.48)" font-size="6.2" text-anchor="middle">${escapeHtml(r.name)}</text>`
+    )
+    .join('')
+
+  const cx = Number(sx(camera.x))
+  const cy = Number(sy(camera.y))
+  const tx = Number(sx(camera.targetX))
+  const ty = Number(sy(camera.targetY))
+  const ang = Math.atan2(ty - cy, tx - cx)
+  const halfFov = (((camera.fovDeg ?? 58) / 2) * Math.PI) / 180
+  const r = 30
+  const x1 = (cx + Math.cos(ang - halfFov) * r).toFixed(1)
+  const y1 = (cy + Math.sin(ang - halfFov) * r).toFixed(1)
+  const x2 = (cx + Math.cos(ang + halfFov) * r).toFixed(1)
+  const y2 = (cy + Math.sin(ang + halfFov) * r).toFixed(1)
+
+  return `<svg viewBox="0 0 ${boxW} ${boxH + 14}" width="${boxW}" height="${boxH + 14}" xmlns="http://www.w3.org/2000/svg">
+    <rect x="0.8" y="0.8" width="${boxW - 1.6}" height="${boxH + 12.4}" rx="4" fill="rgba(12,12,14,0.84)" stroke="rgba(255,255,255,0.18)" stroke-width="0.9"/>
+    ${wallLines}
+    ${roomLabels}
+    <path d="M ${cx} ${cy} L ${x1} ${y1} A ${r} ${r} 0 0 1 ${x2} ${y2} Z" fill="rgba(229,57,53,0.42)" stroke="#FF5252" stroke-width="0.9"/>
+    <circle cx="${cx}" cy="${cy}" r="3.2" fill="#E53935" stroke="#FFFFFF" stroke-width="0.9"/>
+    <text x="${boxW / 2}" y="${boxH + 9}" fill="rgba(255,255,255,0.52)" font-size="5.8" letter-spacing="1.2" text-anchor="middle">CAMERA FOV LOCK</text>
+  </svg>`
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -62,9 +132,14 @@ export function exportPresentationHtml(
   const safeFloorplanUrl = sanitizeImageUrl(request.floorplanUrl)
   const sanitizedRenders = renders.map((img) => ({
     title: img.title,
-    url: sanitizeImageUrl(img.url)
+    url: sanitizeImageUrl(img.url),
+    subtitleEn: img.subtitleEn,
+    badge: img.badge,
+    camera: img.camera
   }))
   const heroImage = sanitizedRenders.find((img) => img.url.length > 0)?.url || safeFloorplanUrl || ''
+  const useGalleryDark =
+    request.theme === 'gallery-dark' || sanitizedRenders.some((r) => Boolean(r.camera))
 
   const renderCardsHtml =
     sanitizedRenders.length > 0
@@ -94,7 +169,33 @@ export function exportPresentationHtml(
     .join('\n')
 
   const extraSlides: string[] = []
-  let slideIdx = 4
+  let slideIdx = useGalleryDark && sanitizedRenders.length > 0 ? 3 : 4
+
+  // 暗黑画廊模式：每张效果图独享一页纯黑画廊大图 + 左下角自动 SVG 平面小地图 & 红色扇形 FOV 视锥
+  if (useGalleryDark && sanitizedRenders.length > 0) {
+    for (const img of sanitizedRenders) {
+      if (!img.url) continue
+      slideIdx++
+      const num = String(slideIdx).padStart(2, '0')
+      const minimapSvg =
+        request.sceneMinimap && img.camera
+          ? buildFloorplanMinimapSvg(request.sceneMinimap, img.camera)
+          : ''
+      extraSlides.push(`
+    <section class="slide dark-gallery" data-slide="${slideIdx}">
+      <img class="full-bleed" src="${escapeHtml(img.url)}" alt="${escapeHtml(img.title)}" />
+      <div class="gallery-top">
+        <div class="kicker">${escapeHtml(title)} &nbsp;|&nbsp; ${num}</div>
+        ${img.badge ? `<div class="gallery-badge">${escapeHtml(img.badge)}</div>` : ''}
+      </div>
+      ${minimapSvg ? `<div class="minimap-overlay">${minimapSvg}</div>` : ''}
+      <div class="gallery-caption ${minimapSvg ? 'with-minimap' : ''}">
+        ${img.subtitleEn ? `<div class="cap-en">${escapeHtml(img.subtitleEn)}</div>` : ''}
+        <div class="cap-zh">${escapeHtml(img.title)}</div>
+      </div>
+    </section>`)
+    }
+  }
 
   // 动态扩展页 A：全套 CAD 施工图（拆改/水电/吊顶等）
   const cadSheets = request.cadSheets ?? []
@@ -245,6 +346,15 @@ export function exportPresentationHtml(
     .nav button:hover { background:#2a3531; }
     .page-num { font-size:12px; font-family:monospace; color:var(--muted); }
     .empty-card { grid-column:span 2; display:flex; align-items:center; justify-content:center; border:1px dashed rgba(255,255,255,.2); border-radius:12px; color:#8c9490; }
+    .slide.dark-gallery { background:#000000; padding:0; }
+    .slide.dark-gallery .full-bleed { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+    .slide.dark-gallery .gallery-top { position:absolute; top:0; left:0; right:0; padding:24px 36px; display:flex; justify-content:space-between; align-items:center; background:linear-gradient(180deg,rgba(0,0,0,.72) 0%,rgba(0,0,0,0) 100%); z-index:4; }
+    .slide.dark-gallery .gallery-badge { font-size:11px; padding:4px 12px; border-radius:4px; background:rgba(16,16,18,.78); border:1px solid rgba(198,169,125,.45); color:#f1ece2; letter-spacing:.06em; }
+    .slide.dark-gallery .minimap-overlay { position:absolute; left:28px; bottom:24px; z-index:5; filter:drop-shadow(0 8px 20px rgba(0,0,0,.6)); }
+    .slide.dark-gallery .gallery-caption { position:absolute; left:36px; bottom:26px; right:190px; z-index:4; padding:12px 18px; background:rgba(10,10,12,.72); border-left:3px solid var(--accent); backdrop-filter:blur(6px); }
+    .slide.dark-gallery .gallery-caption.with-minimap { left:160px; }
+    .slide.dark-gallery .cap-en { font-size:10px; letter-spacing:.22em; color:var(--accent); text-transform:uppercase; }
+    .slide.dark-gallery .cap-zh { font-size:20px; font-weight:500; color:#fff; margin-top:3px; }
   </style>
 </head>
 <body>
@@ -291,12 +401,16 @@ export function exportPresentationHtml(
       <div class="kicker">SPATIAL LAYOUT</div>
     </section>
 
-    <section class="slide" data-slide="4">
+    ${
+      useGalleryDark && sanitizedRenders.length > 0
+        ? ''
+        : `<section class="slide" data-slide="4">
       <div class="kicker">04 / MULTI-VIEW CONSISTENT RENDERS</div>
       <h2>全屋多角度一致性空间表现</h2>
       <div class="gallery">${renderCardsHtml}</div>
       <div class="kicker">CONSISTENCY QA VERIFIED</div>
-    </section>
+    </section>`
+    }
 
     ${extraSlides.join('\n')}
 

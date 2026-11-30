@@ -23,6 +23,7 @@ import {
   Columns2
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
+import { WORKSHOP_PRESETS } from '../../../shared/workflow/workshopPresets'
 
 type SkillHubCategory = '全部' | '毛坯与净空' | '彩平与施工' | '换材与物料' | '全案与建筑'
 
@@ -283,6 +284,45 @@ export const CodeModePanel: React.FC = () => {
             </div>
 
             <div className="space-y-3">
+              <div className="rounded-xl bg-[#111115] border border-[#d4b483]/20 p-3 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#e7cf9e]">
+                    <Layers className="w-3.5 h-3.5" />
+                    工作坊一键流水线（Workshop · 宫格同生 / 三图同参 / 日夜对比）
+                  </div>
+                  <span className="text-[10px] text-[#71717a]">{WORKSHOP_PRESETS.length} 套模板</span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {WORKSHOP_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      onClick={() => dispatchWithPersona(preset.prompt, preset.skillId)}
+                      className="text-left p-2.5 rounded-lg bg-[#18181d] hover:bg-[#202027] border border-white/[0.06] hover:border-[#d4b483]/40 transition cursor-pointer group"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[12px] font-medium text-[#f4f4f5] truncate">{preset.title}</span>
+                        <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded bg-[#d4b483]/15 text-[#d4b483]">
+                          {preset.badge}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-[#a1a1aa] mt-1 line-clamp-2 leading-relaxed">
+                        {preset.subtitle}
+                      </div>
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {preset.stages.map((st) => (
+                          <span
+                            key={st}
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[#8b8b96]"
+                          >
+                            {st}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
                 {SKILL_HUB_CATEGORIES.map((cat) => (
                   <button

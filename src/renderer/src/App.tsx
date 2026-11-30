@@ -1,16 +1,20 @@
 import React, { useEffect, useState } from 'react'
-import { Cpu, Workflow, Columns2, Settings, Presentation, Compass } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Compass, Layers, FolderOpen } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { Sidebar } from './components/Sidebar'
 import { CodeModePanel } from './components/CodeModePanel'
 import { CanvasWorkspace } from './components/CanvasWorkspace'
 import { SettingsModal } from './components/SettingsModal'
 import { Studio3DModal } from './components/studio3d/Studio3DModal'
+import { IntegratedWorkflowModal } from './components/IntegratedWorkflowModal'
+import { OutputsDrawer } from './components/OutputsDrawer'
 
 export const App: React.FC = () => {
   const { viewMode, setViewMode, setSettingsOpen, initWorkspace, projectName, projectSession, assets } =
     useWorkbenchStore()
   const [exportingDeck, setExportingDeck] = useState(false)
+  const [integratedOpen, setIntegratedOpen] = useState(false)
+  const [outputsOpen, setOutputsOpen] = useState(false)
 
   useEffect(() => {
     initWorkspace()
@@ -82,6 +86,20 @@ export const App: React.FC = () => {
 
         <div className="app-no-drag flex items-center gap-2">
           <button
+            onClick={() => setIntegratedOpen(true)}
+            className="px-3 py-1.5 rounded-lg bg-[#d4b483]/18 hover:bg-[#d4b483]/28 border border-[#d4b483]/45 text-xs text-[#f0d8ab] font-medium flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>4 阶段集成流</span>
+          </button>
+          <button
+            onClick={() => setOutputsOpen((v) => !v)}
+            className="px-2.5 py-1.5 rounded-lg bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.08] text-xs text-[#d4d4d8] flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-[#d4b483]" />
+            <span>成果库</span>
+          </button>
+          <button
             onClick={handleExportDeck}
             disabled={exportingDeck}
             className="px-3 py-1.5 rounded-lg bg-[#d4b483]/12 hover:bg-[#d4b483]/20 border border-[#d4b483]/30 text-xs text-[#e4c99b] font-medium flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
@@ -120,6 +138,8 @@ export const App: React.FC = () => {
 
       <SettingsModal />
       <Studio3DModal />
+      <IntegratedWorkflowModal open={integratedOpen} onClose={() => setIntegratedOpen(false)} />
+      <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
     </div>
   )
 }

@@ -154,6 +154,19 @@ const CanvasInner: React.FC = () => {
           onClose={() => setMenu(null)}
         />
       )}
+
+      {/* 底部画布快捷键提示条 */}
+      <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[#111115]/85 backdrop-blur-md border border-white/[0.08] text-[10px] text-[#a1a1aa]">
+        <span><strong className="text-[#d4b483]">右键 / 双击</strong> 添加节点</span>
+        <span>·</span>
+        <span><strong className="text-[#e4e4e7]">滚轮</strong> 缩放</span>
+        <span>·</span>
+        <span><strong className="text-[#e4e4e7]">空格+拖拽</strong> 平移</span>
+        <span>·</span>
+        <span><strong className="text-[#e4e4e7]">Delete</strong> 删除选中</span>
+        <span>·</span>
+        <span><strong className="text-[#e4e4e7]">Shift+点击</strong> 多选</span>
+      </div>
     </div>
   )
 }

@@ -36,8 +36,65 @@ export interface AuditSceneOptions {
   minCorridorWidthMm?: number
   /** 餐桌椅背外拉校验深度 (mm)，默认 450mm */
   chairPulloutMm?: number
+  /** 平面房间清单 vs 已出效果图房间对账（自动拦掉漏出图房间） */
+  expectedRooms?: string[]
+  renderedRooms?: string[]
+  /** 中英文标注文本拼写质检（自动拦掉 DINNING / BACKYAR / 从新 / 调空 等低级人工笔误） */
+  annotationLabels?: string[]
   /** 外部已测得的附加检查项（如防窥视线、吊顶检修口重叠、保存后 DXF 重读等） */
   extraChecks?: DeliveryAuditCheck[]
+}
+
+const KNOWN_TYPO_RULES: Array<{ pattern: RegExp; suggestion: string }> = [
+  { pattern: /\bDINNING\b/i, suggestion: 'DINING' },
+  { pattern: /\bBACKYAR\b/i, suggestion: 'BACKYARD' },
+  { pattern: /\bBATHROM\b/i, suggestion: 'BATHROOM' },
+  { pattern: /\bBEDROM\b/i, suggestion: 'BEDROOM' },
+  { pattern: /\bKICHEN\b/i, suggestion: 'KITCHEN' },
+  { pattern: /从新(?=搭配|设计|规划|布置)/, suggestion: '重新' },
+  { pattern: /调空(?=区域|客厅|层高)/, suggestion: '挑空' },
+  { pattern: /玄观/, suggestion: '玄关' }
+]
+
+export function checkRoomRenderCoverage(expectedRooms: string[], renderedRooms: string[]): DeliveryAuditCheck {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, '')
+  const renderedSet = new Set(renderedRooms.map(norm))
+  const missing = expectedRooms.filter((r) => {
+    const nr = norm(r)
+    if (renderedSet.has(nr)) return false
+    for (const rr of renderedSet) {
+      if (rr.includes(nr) || nr.includes(rr)) return false
+    }
+    return true
+  })
+  const covered = expectedRooms.length - missing.length
+  return {
+    id: 'room-render-coverage',
+    item: '平面空间清单与效果图覆盖率对账',
+    target: `${expectedRooms.length} / ${expectedRooms.length} (100%)`,
+    actual: `${covered} / ${expectedRooms.length} (${Math.round((covered / Math.max(1, expectedRooms.length)) * 100)}%)`,
+    passed: missing.length === 0,
+    ...(missing.length ? { detail: `遗漏未出图空间：${missing.join('、')}` } : {})
+  }
+}
+
+export function checkAnnotationTypos(labels: string[]): DeliveryAuditCheck {
+  const hits: string[] = []
+  for (const label of labels) {
+    for (const rule of KNOWN_TYPO_RULES) {
+      if (rule.pattern.test(label)) {
+        hits.push(`"${label}" → 建议改为 "${rule.suggestion}"`)
+      }
+    }
+  }
+  return {
+    id: 'annotation-typo-audit',
+    item: '中英文图纸标注拼写与规范核验',
+    target: '0 处错别字',
+    actual: `${hits.length} 处`,
+    passed: hits.length === 0,
+    ...(hits.length ? { detail: hits.slice(0, 6).join('；') } : {})
+  }
 }
 
 function boxAabb2D(
@@ -198,6 +255,12 @@ export function auditSceneDelivery(
     passed: corridorPass
   })
 
+  if (options.expectedRooms?.length) {
+    checks.push(checkRoomRenderCoverage(options.expectedRooms, options.renderedRooms ?? []))
+  }
+  if (options.annotationLabels?.length) {
+    checks.push(checkAnnotationTypos(options.annotationLabels))
+  }
   if (options.extraChecks?.length) {
     checks.push(...options.extraChecks)
   }
