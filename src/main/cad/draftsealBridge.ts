@@ -616,6 +616,8 @@ export async function exportDraftSealCad(
     (s): s is Exclude<CadSheetKind, 'plan'> => s === 'demolition' || s === 'mep' || s === 'ceiling'
   )
   let specialtySheets: DraftSealSpecialtySheet[] | undefined
+  let blueprintPdfPath: string | undefined
+  let postSaveDxfAudit: DraftSealExportResult['postSaveDxfAudit']
   if (requestedSpecialties.length > 0) {
     const specialtyScript = resolveSpecialtyScriptPath()
     if (specialtyScript) {
@@ -707,6 +709,8 @@ export async function exportDraftSealCad(
       const parsedSpec = JSON.parse(specStdout.trim()) as {
         ok?: boolean
         sheets?: DraftSealSpecialtySheet[]
+        blueprintPdfPath?: string
+        postSaveDxfAudit?: DraftSealExportResult['postSaveDxfAudit']
       }
       if (parsedSpec.ok && Array.isArray(parsedSpec.sheets)) {
         specialtySheets = parsedSpec.sheets.map((item) => ({
@@ -715,6 +719,12 @@ export async function exportDraftSealCad(
             ? `data:image/png;base64,${readFileSync(item.previewPath).toString('base64')}`
             : undefined
         }))
+        if (parsedSpec.blueprintPdfPath && existsSync(parsedSpec.blueprintPdfPath)) {
+          blueprintPdfPath = parsedSpec.blueprintPdfPath
+        }
+        if (Array.isArray(parsedSpec.postSaveDxfAudit)) {
+          postSaveDxfAudit = parsedSpec.postSaveDxfAudit
+        }
       }
     }
   }
@@ -729,6 +739,8 @@ export async function exportDraftSealCad(
     qaPassed,
     qaIssueCount,
     previewDataUrl,
-    ...(specialtySheets ? { specialtySheets } : {})
+    ...(specialtySheets ? { specialtySheets } : {}),
+    ...(blueprintPdfPath ? { blueprintPdfPath } : {}),
+    ...(postSaveDxfAudit ? { postSaveDxfAudit } : {})
   }
 }

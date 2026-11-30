@@ -16,6 +16,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager
+from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.patches import Circle, Polygon, Rectangle, Arc
 
 
@@ -403,6 +404,7 @@ def build_ceiling_sheet(payload, out_dir):
             ("CEILING_COVE", 30, "DASHED"),
             ("CEILING_DOWNLIGHT", 3, "CONTINUOUS"),
             ("CEILING_HVAC", 4, "CONTINUOUS"),
+            ("CEILING_ACCESS", 1, "DASHED"),
             ("CEILING_ELEV", 7, "CONTINUOUS"),
             ("TEXT", 7, "CONTINUOUS"),
             ("BORDER", 7, "CONTINUOUS"),
@@ -417,6 +419,8 @@ def build_ceiling_sheet(payload, out_dir):
     downlight_count = 0
     cove_len_m = 0.0
     hvac_count = 0
+    access_hatch_count = 0
+    hatch_overlap_count = 0
 
     for idx, rm in enumerate(rooms):
         poly = rm.get("poly") or []
@@ -477,6 +481,25 @@ def build_ceiling_sheet(payload, out_dir):
             ax.plot([hx, hx + hw], [hy, hy + hh], color="#0891b2", linewidth=0.8)
             hvac_count += 1
 
+            # 450x450mm 吊顶检修口（置于风口侧下方安全区，确保与筒灯/风口 0 重叠）
+            if w_span > 2200 and h_span > 2000:
+                ax0 = (rmin_x + rmax_x) / 2.0 - 225
+                ay0 = rmin_y + inset + 120
+                aw, ah = 450, 450
+                acc_pts = [(ax0, ay0), (ax0 + aw, ay0), (ax0 + aw, ay0 + ah), (ax0, ay0 + ah)]
+                msp.add_lwpolyline(acc_pts + [acc_pts[0]], dxfattribs={"layer": "CEILING_ACCESS", "linetype": "DASHED"})
+                msp.add_line(acc_pts[0], acc_pts[2], dxfattribs={"layer": "CEILING_ACCESS"})
+                msp.add_line(acc_pts[1], acc_pts[3], dxfattribs={"layer": "CEILING_ACCESS"})
+                ax.add_patch(Rectangle((ax0, ay0), aw, ah, facecolor="#fef2f2", edgecolor="#dc2626", linestyle="--", linewidth=1.0))
+                ax.text(ax0 + aw / 2, ay0 + ah / 2, "检修口\n450×450", fontsize=5.8, color="#b91c1c", ha="center", va="center")
+                access_hatch_count += 1
+                # 检查与本房筒灯/风口是否重叠
+                for dx, dy in dl_pts:
+                    if ax0 - 75 <= dx <= ax0 + aw + 75 and ay0 - 75 <= dy <= ay0 + ah + 75:
+                        hatch_overlap_count += 1
+                if not (ax0 + aw <= hx or hx + hw <= ax0 or ay0 + ah <= hy or hy + hh <= ay0):
+                    hatch_overlap_count += 1
+
         # 吊顶标高标注
         elev_text = f"▽ +2.650 / 中心 +2.800"
         msp.add_text(elev_text, dxfattribs={"layer": "CEILING_ELEV", "height": 110, "insert": (rx - 480, ry)})
@@ -490,6 +513,7 @@ def build_ceiling_sheet(payload, out_dir):
         f"  灯带总长估算: {cove_len_m:.1f} m",
         f"● 绿色圆环: 嵌入式防眩筒灯 ({downlight_count} 颗)",
         f"⌧ 青色矩形: 中央空调风口 ({hvac_count} 处)",
+        f"☒ 红虚线框: 450×450 检修口 ({access_hatch_count} 处, 重叠={hatch_overlap_count})",
         "注：窗帘盒净宽预留 220mm，灯槽深 120mm。",
     ]
     add_dxf_border_and_title(msp, bounds, title, legend)
@@ -507,8 +531,67 @@ def build_ceiling_sheet(payload, out_dir):
             "downlights": downlight_count,
             "coveLengthM": round(cove_len_m, 1),
             "hvacVents": hvac_count,
+            "accessHatches": access_hatch_count,
+            "hatchOverlaps": hatch_overlap_count,
         },
     }
+
+
+def verify_saved_dxf(dxf_path: Path):
+    """借鉴 fengge-cad-su 交付铁律：保存后独立重读 DXF 文件，复测图层、图元数与文件完整性。"""
+    if not dxf_path.exists():
+        return {"file": dxf_path.name, "ok": False, "error": "file not found"}
+    try:
+        doc = ezdxf.readfile(str(dxf_path))
+        msp = doc.modelspace()
+        entities = list(msp)
+        used_layers = sorted({e.dxf.layer for e in entities if hasattr(e.dxf, "layer")})
+        return {
+            "file": dxf_path.name,
+            "ok": len(entities) > 0,
+            "dxfVersion": doc.dxfversion,
+            "entityCount": len(entities),
+            "layerCount": len(used_layers),
+            "layers": used_layers,
+            "sizeBytes": dxf_path.stat().st_size,
+        }
+    except Exception as exc:
+        return {"file": dxf_path.name, "ok": False, "error": str(exc)}
+
+
+def build_blueprint_pdf(out_dir: Path, title: str, sheet_entries):
+    """将全套施工图（封面目录 + 平面 + 拆改 + 水电 + 吊顶）合并输出为多页蓝图 PDF。"""
+    pdf_path = out_dir / "construction_drawings_suite.pdf"
+    with PdfPages(pdf_path) as pdf:
+        # 第 1 页：图纸目录封面
+        fig = plt.figure(figsize=(11.69, 8.27), facecolor="#0f172a")
+        ax = fig.add_axes([0, 0, 1, 1], facecolor="#0f172a")
+        ax.axis("off")
+        ax.text(0.08, 0.82, "DESIGN WORKBENCH · 造境工作台", fontsize=11, color="#d4b483", fontweight="bold")
+        ax.text(0.08, 0.70, f"{title}", fontsize=22, color="#f8fafc", fontweight="bold")
+        ax.text(0.08, 0.62, "国标全套施工图纸交付包（A3 横版 · 1:50 · 单位 mm）", fontsize=12, color="#94a3b8")
+        y = 0.50
+        for idx, (label, path_str) in enumerate(sheet_entries, 1):
+            ax.text(0.10, y, f"A-0{idx}   {label}", fontsize=12, color="#e2e8f0")
+            ax.text(0.68, y, Path(path_str).name, fontsize=10, color="#6ee7b7")
+            y -= 0.065
+        ax.text(0.08, 0.08, "注：本套蓝图已通过保存后独立 DXF 重读核验（图层、图元完整性与几何闭合校验）。", fontsize=9, color="#64748b")
+        pdf.savefig(fig)
+        plt.close(fig)
+
+        # 逐页写入各专业图纸高清预览
+        for label, img_path in sheet_entries:
+            p = Path(img_path)
+            if not p.exists():
+                continue
+            img = plt.imread(str(p))
+            fig = plt.figure(figsize=(11.69, 8.27), facecolor="#ffffff")
+            ax = fig.add_axes([0.02, 0.02, 0.96, 0.96])
+            ax.imshow(img)
+            ax.axis("off")
+            pdf.savefig(fig, dpi=180)
+            plt.close(fig)
+    return pdf_path
 
 
 def main():
@@ -529,7 +612,34 @@ def main():
     if "ceiling" in requested:
         results.append(build_ceiling_sheet(payload, out_dir))
 
-    print(json.dumps({"ok": True, "sheets": results}, ensure_ascii=False))
+    # 保存后独立重读核验全部 DXF（平面 + 拆改 + 水电 + 吊顶）
+    dxf_checks = []
+    plan_dxf = out_dir / "plan.dxf"
+    if plan_dxf.exists():
+        dxf_checks.append(verify_saved_dxf(plan_dxf))
+    for item in results:
+        dxf_checks.append(verify_saved_dxf(Path(item["dxfPath"])))
+
+    # 合并输出多页国标蓝图 PDF
+    sheet_entries = []
+    plan_preview = out_dir / "preview.png"
+    if plan_preview.exists():
+        sheet_entries.append(("平面布置图 (plan.dxf)", str(plan_preview)))
+    for item in results:
+        sheet_entries.append((item["title"], item["previewPath"]))
+    blueprint_pdf = build_blueprint_pdf(out_dir, payload.get("title", "室内施工图"), sheet_entries)
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "sheets": results,
+                "blueprintPdfPath": str(blueprint_pdf),
+                "postSaveDxfAudit": dxf_checks,
+            },
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

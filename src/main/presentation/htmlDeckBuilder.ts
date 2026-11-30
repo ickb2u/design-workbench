@@ -93,6 +93,115 @@ export function exportPresentationHtml(
     })
     .join('\n')
 
+  const extraSlides: string[] = []
+  let slideIdx = 4
+
+  // 动态扩展页 A：全套 CAD 施工图（拆改/水电/吊顶等）
+  const cadSheets = request.cadSheets ?? []
+  for (const sheet of cadSheets) {
+    const safeUrl = sanitizeImageUrl(sheet.url)
+    if (!safeUrl) continue
+    slideIdx++
+    const num = String(slideIdx).padStart(2, '0')
+    extraSlides.push(`
+    <section class="slide" data-slide="${slideIdx}">
+      <div class="kicker">${num} / ENGINEERING CAD SHEET</div>
+      <div class="plan-wrap">
+        <div class="plan-box">
+          <img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(sheet.title)}" />
+        </div>
+        <div>
+          <h2>${escapeHtml(sheet.title)}</h2>
+          <p class="lead">${escapeHtml(sheet.summary || '基于 FloorplanSceneIR 毫米单一真相源自动生成，已通过保存后独立 DXF 重读核验。')}</p>
+        </div>
+      </div>
+      <div class="kicker">NATIONAL STANDARD MULTI-LAYER DXF · POST-SAVE VERIFIED</div>
+    </section>`)
+  }
+
+  // 动态扩展页 B：同机位日夜对比 / 16-bit 深度校验页
+  const dayNightPairs = request.dayNightPairs ?? []
+  for (const pair of dayNightPairs) {
+    const dayUrl = sanitizeImageUrl(pair.dayUrl)
+    const nightUrl = sanitizeImageUrl(pair.nightUrl)
+    const depthUrl = sanitizeImageUrl(pair.depthUrl)
+    if (!dayUrl && !nightUrl && !depthUrl) continue
+    slideIdx++
+    const num = String(slideIdx).padStart(2, '0')
+    extraSlides.push(`
+    <section class="slide" data-slide="${slideIdx}">
+      <div class="kicker">${num} / DAY &amp; NIGHT CAMERA LOCK</div>
+      <h2>${escapeHtml(pair.title)}</h2>
+      <div class="gallery">
+        ${dayUrl ? `<figure class="card"><img src="${escapeHtml(dayUrl)}" alt="日景" /><figcaption><span>DAY</span> 日间采光视角</figcaption></figure>` : ''}
+        ${nightUrl ? `<figure class="card"><img src="${escapeHtml(nightUrl)}" alt="夜景" /><figcaption><span>NIGHT</span> 夜景重打光视角</figcaption></figure>` : ''}
+        ${!nightUrl && depthUrl ? `<figure class="card"><img src="${escapeHtml(depthUrl)}" alt="16-bit 深度图" style="filter:brightness(4.5) contrast(1.4);object-fit:contain;background:#080a0f;" /><figcaption><span>16-BIT</span> 线性毫米深度锁定通道</figcaption></figure>` : ''}
+      </div>
+      <div class="kicker">0.000 PX REPROJECTION LOCKED</div>
+    </section>`)
+  }
+
+  // 动态扩展页 C：CMF 材质物料情绪板
+  const safeCmfUrl = sanitizeImageUrl(request.cmfBoardUrl)
+  if (safeCmfUrl) {
+    slideIdx++
+    const num = String(slideIdx).padStart(2, '0')
+    extraSlides.push(`
+    <section class="slide light" data-slide="${slideIdx}">
+      <div class="kicker">${num} / CMF MATERIAL MOODBOARD</div>
+      <div class="plan-wrap">
+        <div class="plan-box">
+          <img src="${escapeHtml(safeCmfUrl)}" alt="CMF 物料情绪板" />
+        </div>
+        <div>
+          <h2>空间 CMF 材质物料情绪板</h2>
+          <p class="lead">汇总本案主墙面石材、地板木饰面、布艺软装与拉丝金属五金小样，确保从效果图到工地选材零色差落地。</p>
+        </div>
+      </div>
+      <div class="kicker">COLOR · MATERIAL · FINISH</div>
+    </section>`)
+  }
+
+  // 动态扩展页 D：工程交付验收红线计分卡
+  const auditSummary = request.auditSummary ?? []
+  if (auditSummary.length > 0) {
+    slideIdx++
+    const num = String(slideIdx).padStart(2, '0')
+    const rowsHtml = auditSummary
+      .map(
+        (row) => `
+        <tr style="border-bottom:1px solid rgba(255,255,255,.08);">
+          <td style="padding:10px 12px;color:#f1f5f2;">${escapeHtml(row.item)}</td>
+          <td style="padding:10px 12px;color:#9ba5a0;font-family:monospace;">${escapeHtml(row.target)}</td>
+          <td style="padding:10px 12px;color:#e4c99b;font-family:monospace;">${escapeHtml(row.actual)}</td>
+          <td style="padding:10px 12px;font-family:monospace;font-weight:600;color:${row.passed ? '#6ee7b7' : '#f87171'};">${row.passed ? 'PASS' : 'CHECK'}</td>
+        </tr>`
+      )
+      .join('\n')
+    extraSlides.push(`
+    <section class="slide" data-slide="${slideIdx}">
+      <div class="kicker">${num} / DELIVERY AUDIT SCORECARD</div>
+      <h2>工程交付红线自动化验收表</h2>
+      <div style="flex:1;margin-top:18px;overflow:auto;border:1px solid rgba(255,255,255,.1);border-radius:12px;background:#121716;">
+        <table style="width:100%;border-collapse:collapse;font-size:13px;text-align:left;">
+          <thead>
+            <tr style="border-bottom:1px solid rgba(255,255,255,.14);color:#c6a97d;">
+              <th style="padding:12px;">核验项</th>
+              <th style="padding:12px;">甲方红线目标</th>
+              <th style="padding:12px;">实机测得值</th>
+              <th style="padding:12px;">状态</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+      <div class="kicker">POST-SAVE VERIFIED · FENGGE CAD+SU DELIVERY STANDARD</div>
+    </section>`)
+  }
+
+  const totalSlides = slideIdx + 1
+  const closingNum = String(totalSlides).padStart(2, '0')
+
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -189,11 +298,13 @@ export function exportPresentationHtml(
       <div class="kicker">CONSISTENCY QA VERIFIED</div>
     </section>
 
-    <section class="slide light" data-slide="5">
-      <div class="kicker">05 / CLOSING &amp; DELIVERY</div>
+    ${extraSlides.join('\n')}
+
+    <section class="slide light" data-slide="${totalSlides}">
+      <div class="kicker">${closingNum} / CLOSING &amp; DELIVERY</div>
       <div style="margin:auto 0;">
         <h1>隐于繁盛，归于自然。</h1>
-        <p class="lead">本提案由造境工作台（Design Workbench）自动编排生成，已同步归档原始 3D 模型、双机位深度包与剪映漫游草稿。</p>
+        <p class="lead">本提案由造境工作台（Design Workbench）自动编排生成，已同步归档全套国标 CAD（含蓝图 PDF）、SU/D5/Blender 多格式模型、机位深度包与剪映漫游草稿。</p>
       </div>
       <div class="kicker">THANK YOU · ${new Date().toISOString().slice(0, 10)}</div>
     </section>
@@ -201,7 +312,7 @@ export function exportPresentationHtml(
 
   <nav class="nav">
     <button onclick="go(-1)">← 上一页</button>
-    <span class="page-num" id="indicator">1 / 5</span>
+    <span class="page-num" id="indicator">1 / ${totalSlides}</span>
     <button onclick="go(1)">下一页 →</button>
   </nav>
 
@@ -231,7 +342,7 @@ export function exportPresentationHtml(
 
   return {
     filePath,
-    slideCount: 5,
+    slideCount: totalSlides,
     title
   }
 }

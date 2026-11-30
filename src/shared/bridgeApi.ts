@@ -238,6 +238,14 @@ export interface PresentationExportRequest {
   floorplanUrl?: string
   palette?: Array<{ name: string; hex: string }>
   renders?: Array<{ title: string; url: string }>
+  /** 动态扩展页：全套 CAD 施工图（平面/拆改/水电/吊顶） */
+  cadSheets?: Array<{ title: string; url: string; summary?: string }>
+  /** 动态扩展页：同机位日景/夜景对比页 */
+  dayNightPairs?: Array<{ title: string; dayUrl: string; nightUrl?: string; depthUrl?: string }>
+  /** 动态扩展页：CMF 材质物料情绪板 */
+  cmfBoardUrl?: string
+  /** 动态扩展页：工程交付验收红线计分卡 */
+  auditSummary?: Array<{ item: string; target: string; actual: string; passed: boolean }>
   openInBrowser?: boolean
 }
 
@@ -266,6 +274,17 @@ export interface DraftSealSpecialtySheet {
   summary: Record<string, number | string>
 }
 
+export interface PostSaveDxfAuditItem {
+  file: string
+  ok: boolean
+  dxfVersion?: string
+  entityCount?: number
+  layerCount?: number
+  layers?: string[]
+  sizeBytes?: number
+  error?: string
+}
+
 export interface DraftSealExportResult {
   jobId: string
   outputDir: string
@@ -277,6 +296,8 @@ export interface DraftSealExportResult {
   qaIssueCount: number
   previewDataUrl?: string
   specialtySheets?: DraftSealSpecialtySheet[]
+  blueprintPdfPath?: string
+  postSaveDxfAudit?: PostSaveDxfAuditItem[]
 }
 
 export interface WorkbenchBridgeApi {
