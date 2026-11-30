@@ -174,13 +174,43 @@ def write_manifest(output, manifest_seed):
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
+def write_sketchup_import_script(output_dir, scene_ir):
+    """Generate a ready-to-run SketchUp Ruby script for one-click SU/D5 studio handoff."""
+    scene_id = scene_ir.get("sceneId", "scene")
+    revision = scene_ir.get("revision", 1)
+    rb_code = f'''# 造境工作台（Design Workbench）SketchUp 一键导入脚本
+# 场景：{scene_id} (rev {revision})
+# 使用方法：在 SketchUp 菜单「窗口 -> Ruby 控制台」执行：
+#   load "{(output_dir / "import_to_sketchup.rb").as_posix()}"
+# 或直接将同目录下的 scene.obj / scene.fbx / scene.glb 拖入 SketchUp / D5 渲染器。
+
+model = Sketchup.active_model
+dir = File.dirname(__FILE__)
+obj_path = File.join(dir, "scene.obj")
+fbx_path = File.join(dir, "scene.fbx")
+target = File.exist?(obj_path) ? obj_path : fbx_path
+
+if File.exist?(target)
+  model.start_operation("导入造境工作台 3D 场景 ({scene_id}@r{revision})", true)
+  status = model.import(target, {{ :show_summary => false }})
+  model.shadow_info["DisplayShadows"] = true
+  model.active_view.zoom_extents
+  model.commit_operation
+  puts "[造境工作台] 导入完成：#{{target}} (status=#{{status}})"
+else
+  UI.messagebox("未找到 scene.obj 或 scene.fbx，请确认脚本与导出模型在同一目录。")
+end
+'''
+    (output_dir / "import_to_sketchup.rb").write_text(rb_code, encoding="utf-8")
+
+
 def main():
     input_path, output_dir = map(Path, sys.argv[sys.argv.index("--") + 1:])
     with input_path.open(encoding="utf-8") as source:
         payload = json.load(source)
     manifest = payload["manifest"]
     proxy, proxy_layer = build_scene(payload["scene"], payload["geometry"], manifest["request"])
-    # Save with the editable view active before switching to the proxy for glTF.
+    # Save with the editable view active before switching to the proxy for glTF / OBJ / FBX.
     if bpy.ops.wm.save_as_mainfile(filepath=str(output_dir / "scene.blend"), compress=False) != {"FINISHED"}:
         raise RuntimeError("Could not save the Blender scene")
     bpy.context.window.view_layer = proxy_layer
@@ -198,6 +228,36 @@ def main():
         use_selection=True,
     ) != {"FINISHED"}:
         raise RuntimeError("Could not export the glTF proxy")
+
+    # 扩展导出 Wavefront OBJ (+MTL) 供 SketchUp / 3ds Max / Rhino 无缝接力
+    try:
+        bpy.ops.wm.obj_export(
+            filepath=str(output_dir / "scene.obj"),
+            export_selected_objects=True,
+            forward_axis="NEGATIVE_Z",
+            up_axis="Y",
+            global_scale=1.0,
+            export_materials=True,
+        )
+    except Exception as exc:
+        print(f"[warn] OBJ export skipped: {exc}", file=sys.stderr)
+
+    # 扩展导出 Autodesk FBX 供 D5 渲染器 / 3ds Max / Unreal / SketchUp Pro 无缝接力
+    try:
+        bpy.ops.export_scene.fbx(
+            filepath=str(output_dir / "scene.fbx"),
+            use_selection=True,
+            global_scale=1.0,
+            axis_forward="-Z",
+            axis_up="Y",
+            mesh_smooth_type="FACE",
+            add_leaf_bones=False,
+        )
+    except Exception as exc:
+        print(f"[warn] FBX export skipped: {exc}", file=sys.stderr)
+
+    # 生成 SketchUp 一键导入 Ruby 脚本
+    write_sketchup_import_script(output_dir, payload["scene"])
     write_manifest(output_dir, manifest)
 
 

@@ -179,10 +179,10 @@ function registerIpcHandlers(): void {
     return res
   })
   ipcMain.handle('workspace:probeDraftSeal', () => probeDraftSeal())
-  ipcMain.handle('workspace:exportDraftSealCad', async (_event, scene: FloorplanSceneIR, session: ProjectSession, intent?: string) => {
+  ipcMain.handle('workspace:exportDraftSealCad', async (_event, scene: FloorplanSceneIR, session: ProjectSession, intent?: string, sheets?: Array<'plan' | 'demolition' | 'mep' | 'ceiling'>) => {
     await workspace.assertSession(session)
     const { projectDir } = await workspace.getInfo()
-    return exportDraftSealCad(scene, projectDir, intent)
+    return exportDraftSealCad(scene, projectDir, intent, undefined, sheets)
   })
 
   ipcMain.handle('gateway:getConfig', () => gateway.getConfig())

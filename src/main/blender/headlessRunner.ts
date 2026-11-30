@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, createReadStream } from 'node:fs'
+import { constants, createReadStream, existsSync } from 'node:fs'
 import { access, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import type { BlenderExportResult, BlenderProbeResult } from '../../shared/bridgeApi'
@@ -168,7 +168,19 @@ function canonicalJson(value: unknown): string {
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
 function artifactPaths(directory: string): Extract<BlenderExportResult, { manifest: ArtifactManifest }>['paths'] {
-  return { blend: join(directory, 'scene.blend'), glb: join(directory, 'scene.glb'), manifest: join(directory, 'manifest.json') }
+  const obj = join(directory, 'scene.obj')
+  const mtl = join(directory, 'scene.mtl')
+  const fbx = join(directory, 'scene.fbx')
+  const sketchupScript = join(directory, 'import_to_sketchup.rb')
+  return {
+    blend: join(directory, 'scene.blend'),
+    glb: join(directory, 'scene.glb'),
+    manifest: join(directory, 'manifest.json'),
+    ...(existsSync(obj) ? { obj } : {}),
+    ...(existsSync(mtl) ? { mtl } : {}),
+    ...(existsSync(fbx) ? { fbx } : {}),
+    ...(existsSync(sketchupScript) ? { sketchupScript } : {})
+  }
 }
 
 interface GlbNode {

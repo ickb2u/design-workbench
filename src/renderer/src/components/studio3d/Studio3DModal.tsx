@@ -1378,12 +1378,14 @@ export const Studio3DModal: React.FC = () => {
       const res = await window.workbenchApi.workspace.exportDraftSealCad(
         scene,
         projectSession,
-        `${scene.sceneId} (rev ${scene.revision}) 室内平面施工图`
+        `${scene.sceneId} (rev ${scene.revision}) 室内施工套图`,
+        ['plan', 'demolition', 'mep', 'ceiling']
       )
       if (res.previewDataUrl) setCadPreviewUrl(res.previewDataUrl)
       setCadQaResult({ qaPassed: res.qaPassed, qaIssueCount: res.qaIssueCount })
+      const extraNames = (res.specialtySheets ?? []).map((s) => `${s.kind}.dxf`).join(' / ')
       setStatusMsg(
-        `DraftSeal 国标 CAD 出图完成：${res.dxfPath}（几何 QA：${res.qaPassed ? '通过' : `${res.qaIssueCount} 项告警`}）`
+        `国标施工套图出图完成：plan.dxf${extraNames ? ` + ${extraNames}` : ''}（平面 QA：${res.qaPassed ? '通过' : `${res.qaIssueCount} 项告警`}）`
       )
     } catch (err) {
       setErrorMsg(`DraftSeal 出图失败：${err instanceof Error ? err.message : String(err)}`)
@@ -1405,7 +1407,16 @@ export const Studio3DModal: React.FC = () => {
       const res = await window.workbenchApi.workspace.exportBlender(scene, projectSession)
       await refreshProjectSnapshot()
       if ('paths' in res && res.job.status === 'succeeded') {
-        setStatusMsg(`Blender 双集合导出成功：${res.paths.blend} / ${res.paths.glb}`)
+        const extras = [
+          res.paths.obj ? 'scene.obj' : null,
+          res.paths.fbx ? 'scene.fbx' : null,
+          res.paths.sketchupScript ? 'import_to_sketchup.rb' : null
+        ]
+          .filter(Boolean)
+          .join(' / ')
+        setStatusMsg(
+          `工程模型导出成功：scene.blend / scene.glb${extras ? ` + ${extras}` : ''}（可直接拖入 SketchUp / D5）`
+        )
       } else if (res.job.status === 'failed') {
         setErrorMsg(`Blender 作业降级 (${res.job.failure.code})：${res.job.failure.message}（轻轨与机位包仍可用）`)
       } else {
@@ -1528,24 +1539,24 @@ export const Studio3DModal: React.FC = () => {
             <button
               onClick={handleExportDraftSealCad}
               disabled={exportingCad}
-              title={draftSealProbe?.available ? `DraftSeal v${draftSealProbe.version} (ezdxf ${draftSealProbe.ezdxfVersion})` : '未检测到 DraftSeal'}
+              title={draftSealProbe?.available ? `DraftSeal v${draftSealProbe.version} · 一键导出平面/拆改/水电/吊顶 4 张国标 DXF` : '未检测到 DraftSeal'}
               className="px-2.5 py-1.5 rounded-lg bg-[#d4b483]/15 hover:bg-[#d4b483]/25 text-[#e4c99b] border border-[#d4b483]/40 text-xs font-medium flex items-center gap-1 disabled:opacity-50"
             >
               <FileCode2 className="w-3.5 h-3.5" />
               {exportingCad
-                ? '国标出图中...'
-                : `导出国标 CAD${draftSealProbe?.available ? ` (v${draftSealProbe.version})` : ''}`}
+                ? '全套施工图出图中...'
+                : '导出全套 CAD (平面/拆改/水电/吊顶)'}
             </button>
             <button
               onClick={handleExportBlender}
               disabled={exportingBlender}
-              title={blenderProbe?.available ? `本机 Blender ${blenderProbe.version}` : '未检测到可用 Blender'}
+              title={blenderProbe?.available ? `本机 Blender ${blenderProbe.version} · 导出 .blend/.glb/.obj/.fbx + SketchUp 导入脚本` : '未检测到可用 Blender'}
               className="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white flex items-center gap-1"
             >
               <Layers3 className="w-3.5 h-3.5" />
               {exportingBlender
-                ? 'Blender 导出中...'
-                : `导出 Blender${blenderProbe?.available ? ` (${blenderProbe.version})` : ''}`}
+                ? '模型导出中...'
+                : '导出 SU/D5/Blender (.fbx/.obj/.glb)'}
             </button>
             <button
               onClick={handleExportDualBundles}

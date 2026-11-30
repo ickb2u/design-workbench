@@ -3,7 +3,12 @@ import { execFile } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import type { DraftSealExportResult, DraftSealProbeResult } from '../../shared/bridgeApi'
+import type {
+  CadSheetKind,
+  DraftSealExportResult,
+  DraftSealProbeResult,
+  DraftSealSpecialtySheet
+} from '../../shared/bridgeApi'
 import type { FloorplanSceneIR } from '../../shared/sceneContract'
 
 const execFileAsync = promisify(execFile)
@@ -497,11 +502,23 @@ export function compileSceneToDraftSealSpec(scene: FloorplanSceneIR, intent?: st
   }
 }
 
+function resolveSpecialtyScriptPath(): string | null {
+  const candidates = [
+    resolve(process.cwd(), 'scripts', 'draftseal_specialty_sheets.py'),
+    resolve(process.cwd(), '..', 'scripts', 'draftseal_specialty_sheets.py')
+  ]
+  for (const p of candidates) {
+    if (existsSync(p)) return p
+  }
+  return null
+}
+
 export async function exportDraftSealCad(
   scene: FloorplanSceneIR,
   projectDir: string,
   intent?: string,
-  customRoot?: string
+  customRoot?: string,
+  sheets?: CadSheetKind[]
 ): Promise<DraftSealExportResult> {
   if (!Array.isArray(scene.walls) || scene.walls.length === 0) {
     throw new Error('当前场景没有可导出的墙体，请至少绘制一面墙后再导出 CAD 施工图')
@@ -594,6 +611,114 @@ export async function exportDraftSealCad(
     ? `data:image/png;base64,${readFileSync(dstPreview).toString('base64')}`
     : undefined
 
+  // 可选扩展导出：墙体拆改图 (demolition) / 水电点位图 (mep) / 天花吊顶图 (ceiling)
+  const requestedSpecialties = (sheets ?? []).filter(
+    (s): s is Exclude<CadSheetKind, 'plan'> => s === 'demolition' || s === 'mep' || s === 'ceiling'
+  )
+  let specialtySheets: DraftSealSpecialtySheet[] | undefined
+  if (requestedSpecialties.length > 0) {
+    const specialtyScript = resolveSpecialtyScriptPath()
+    if (specialtyScript) {
+      const vMap = new Map(scene.vertices.map((v) => [v.vertexId, v]))
+      const wallsPayload = scene.walls
+        .map((w) => {
+          const a = vMap.get(w.startVertexId)
+          const b = vMap.get(w.endVertexId)
+          if (!a || !b) return null
+          return {
+            id: w.wallId,
+            a: [Math.round(a.xMm), Math.round(a.yMm)],
+            b: [Math.round(b.xMm), Math.round(b.yMm)],
+            thickness: Math.round(w.thicknessMm)
+          }
+        })
+        .filter(Boolean)
+
+      const openingsPayload = scene.openings
+        .map((op) => {
+          const w = scene.walls.find((x) => x.wallId === op.wallId)
+          if (!w) return null
+          const a = vMap.get(w.startVertexId)
+          const b = vMap.get(w.endVertexId)
+          if (!a || !b) return null
+          const len = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm) || 1
+          const midDist = (op.startMm + op.endMm) / 2
+          const mx = a.xMm + ((b.xMm - a.xMm) / len) * midDist
+          const my = a.yMm + ((b.yMm - a.yMm) / len) * midDist
+          return { id: op.openingId, kind: op.kind, mid: [Math.round(mx), Math.round(my)] }
+        })
+        .filter(Boolean)
+
+      const { interiorFaces } = extractPlanarFaces(
+        wallsPayload.map((w) => ({
+          id: w!.id,
+          axis: [w!.a as Point2D, w!.b as Point2D],
+          thickness: w!.thickness,
+          material: w!.thickness >= 200 ? 'brick' : 'aac'
+        }))
+      )
+
+      const specRooms = Array.isArray(spec.rooms)
+        ? (spec.rooms as Array<{ id: string; name: string; at: Point2D }>)
+        : []
+      const roomsPayload = specRooms.map((rm, idx) => ({
+        id: rm.id,
+        name: rm.name,
+        at: rm.at,
+        poly: interiorFaces[idx] ?? []
+      }))
+
+      const furniturePayload = scene.furnitureBoxes.map((f) => ({
+        id: f.furnitureId,
+        name: f.name,
+        x: Math.round(f.positionMm[0]),
+        y: Math.round(f.positionMm[1]),
+        w: Math.round(f.sizeMm[0]),
+        d: Math.round(f.sizeMm[1])
+      }))
+
+      const specialtyInputPath = join(targetDir, 'specialty.input.json')
+      writeFileSync(
+        specialtyInputPath,
+        JSON.stringify(
+          {
+            title: intent?.trim() || `${scene.sceneId} (rev ${scene.revision})`,
+            sheets: requestedSpecialties,
+            walls: wallsPayload,
+            openings: openingsPayload,
+            rooms: roomsPayload,
+            furniture: furniturePayload
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      )
+
+      const { stdout: specStdout } = await execFileAsync(
+        py.command,
+        [...py.prefixArgs, specialtyScript, specialtyInputPath, targetDir],
+        {
+          cwd: probe.root,
+          timeout: 60_000,
+          env: { ...process.env }
+        }
+      )
+      const parsedSpec = JSON.parse(specStdout.trim()) as {
+        ok?: boolean
+        sheets?: DraftSealSpecialtySheet[]
+      }
+      if (parsedSpec.ok && Array.isArray(parsedSpec.sheets)) {
+        specialtySheets = parsedSpec.sheets.map((item) => ({
+          ...item,
+          previewDataUrl: existsSync(item.previewPath)
+            ? `data:image/png;base64,${readFileSync(item.previewPath).toString('base64')}`
+            : undefined
+        }))
+      }
+    }
+  }
+
   return {
     jobId,
     outputDir: targetDir,
@@ -603,6 +728,7 @@ export async function exportDraftSealCad(
     manifestPath: dstManifest,
     qaPassed,
     qaIssueCount,
-    previewDataUrl
+    previewDataUrl,
+    ...(specialtySheets ? { specialtySheets } : {})
   }
 }

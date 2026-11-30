@@ -73,7 +73,15 @@ export type BlenderExportResult =
       job: Extract<ExportJob, { status: 'succeeded' }>
       manifest: ArtifactManifest
       directory: string
-      paths: { blend: string; glb: string; manifest: string }
+      paths: {
+        blend: string
+        glb: string
+        manifest: string
+        obj?: string
+        mtl?: string
+        fbx?: string
+        sketchupScript?: string
+      }
       reused?: boolean
       disposition?: 'current' | 'historical'
     }
@@ -247,6 +255,17 @@ export type DraftSealProbeResult =
   | { available: true; root: string; version: string; transport: string; ezdxfVersion: string }
   | { available: false; error: string }
 
+export type CadSheetKind = 'plan' | 'demolition' | 'mep' | 'ceiling'
+
+export interface DraftSealSpecialtySheet {
+  kind: Exclude<CadSheetKind, 'plan'>
+  title: string
+  dxfPath: string
+  previewPath: string
+  previewDataUrl?: string
+  summary: Record<string, number | string>
+}
+
 export interface DraftSealExportResult {
   jobId: string
   outputDir: string
@@ -257,6 +276,7 @@ export interface DraftSealExportResult {
   qaPassed: boolean
   qaIssueCount: number
   previewDataUrl?: string
+  specialtySheets?: DraftSealSpecialtySheet[]
 }
 
 export interface WorkbenchBridgeApi {
@@ -285,7 +305,12 @@ export interface WorkbenchBridgeApi {
     exportJianyingDraft: (request: JianyingDraftExportRequest, session: ProjectSession) => Promise<JianyingDraftExportResult>
     exportPresentationHtml: (request: PresentationExportRequest, session: ProjectSession) => Promise<PresentationExportResult>
     probeDraftSeal: () => Promise<DraftSealProbeResult>
-    exportDraftSealCad: (scene: FloorplanSceneIR, session: ProjectSession, intent?: string) => Promise<DraftSealExportResult>
+    exportDraftSealCad: (
+      scene: FloorplanSceneIR,
+      session: ProjectSession,
+      intent?: string,
+      sheets?: CadSheetKind[]
+    ) => Promise<DraftSealExportResult>
   }
   gateway: {
     getConfig: () => Promise<GatewayConfig>
