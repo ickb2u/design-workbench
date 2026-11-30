@@ -41,8 +41,37 @@ export interface AuditSceneOptions {
   renderedRooms?: string[]
   /** 中英文标注文本拼写质检（自动拦掉 DINNING / BACKYAR / 从新 / 调空 等低级人工笔误） */
   annotationLabels?: string[]
+  /** 建筑类型硬防呆（借鉴 Wangtielong/cad-to-3d Typology Gate）：杜绝给板楼平层瞎加别墅草坪/围墙/假山 */
+  typology?: 'flat' | 'duplex' | 'villa'
+  outdoorFeatures?: {
+    hasPerimeterWall?: boolean
+    hasLawn?: boolean
+    hasBoulders?: boolean
+    hasBasementPit?: boolean
+  }
   /** 外部已测得的附加检查项（如防窥视线、吊顶检修口重叠、保存后 DXF 重读等） */
   extraChecks?: DeliveryAuditCheck[]
+}
+
+export function checkTypologyGate(
+  typology: 'flat' | 'duplex' | 'villa',
+  outdoorFeatures?: AuditSceneOptions['outdoorFeatures']
+): DeliveryAuditCheck {
+  const violations: string[] = []
+  if (typology === 'flat' && outdoorFeatures) {
+    if (outdoorFeatures.hasPerimeterWall) violations.push('板楼平层禁止脑补别墅围墙 (site.boundary)')
+    if (outdoorFeatures.hasLawn) violations.push('板楼平层禁止脑补环绕式草坪 (site.lawn)')
+    if (outdoorFeatures.hasBoulders) violations.push('板楼平层禁止脑补假山置石 (site.boulders)')
+    if (outdoorFeatures.hasBasementPit) violations.push('板楼平层禁止脑补下沉采光井/地坑 (site.pit)')
+  }
+  return {
+    id: 'typology-anti-hallucination',
+    item: `建筑类型防呆门禁 (typology: ${typology})`,
+    target: '0 处越界脑补构件',
+    actual: violations.length ? `${violations.length} 处违规` : '0 处违规 (严格遵循图纸边界)',
+    passed: violations.length === 0,
+    ...(violations.length ? { detail: violations.join('；') } : {})
+  }
 }
 
 const KNOWN_TYPO_RULES: Array<{ pattern: RegExp; suggestion: string }> = [
@@ -255,6 +284,9 @@ export function auditSceneDelivery(
     passed: corridorPass
   })
 
+  if (options.typology) {
+    checks.push(checkTypologyGate(options.typology, options.outdoorFeatures))
+  }
   if (options.expectedRooms?.length) {
     checks.push(checkRoomRenderCoverage(options.expectedRooms, options.renderedRooms ?? []))
   }
