@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { Cpu, Workflow, Columns2, Settings, Presentation, Compass, Layers, FolderOpen, Package, Palette } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Compass, Layers, FolderOpen, Package, Palette, Users, LogOut } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
+import { useAuthStore } from './store/useAuthStore'
 import { Sidebar } from './components/Sidebar'
 import { CodeModePanel } from './components/CodeModePanel'
 import { CanvasWorkspace } from './components/CanvasWorkspace'
@@ -9,6 +10,8 @@ import { Studio3DModal } from './components/studio3d/Studio3DModal'
 import { IntegratedWorkflowModal } from './components/IntegratedWorkflowModal'
 import { OutputsDrawer } from './components/OutputsDrawer'
 import { AssetPackAndBomModal } from './components/AssetPackAndBomModal'
+import { LoginScreen } from './components/LoginScreen'
+import { UserManagementModal } from './components/UserManagementModal'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
 
@@ -22,10 +25,12 @@ const WORKBENCH_SKINS: Array<{ id: WorkbenchSkin; name: string; swatch: string; 
 export const App: React.FC = () => {
   const { viewMode, setViewMode, setSettingsOpen, initWorkspace, projectName, projectSession, assets } =
     useWorkbenchStore()
+  const { session, logout } = useAuthStore()
   const [exportingDeck, setExportingDeck] = useState(false)
   const [integratedOpen, setIntegratedOpen] = useState(false)
   const [outputsOpen, setOutputsOpen] = useState(false)
   const [assetPackOpen, setAssetPackOpen] = useState(false)
+  const [userMgmtOpen, setUserMgmtOpen] = useState(false)
   const [skinMenuOpen, setSkinMenuOpen] = useState(false)
   const [skin, setSkin] = useState<WorkbenchSkin>(() => {
     const saved = typeof window !== 'undefined' ? window.localStorage.getItem('wb-skin') : null
@@ -38,8 +43,12 @@ export const App: React.FC = () => {
   }, [skin])
 
   useEffect(() => {
-    initWorkspace()
-  }, [initWorkspace])
+    if (session) initWorkspace()
+  }, [initWorkspace, session])
+
+  if (!session) {
+    return <LoginScreen />
+  }
 
   const handleExportDeck = async () => {
     if (!window.workbenchApi || !projectSession) return
@@ -187,12 +196,32 @@ export const App: React.FC = () => {
             )}
           </div>
 
+          {session.user.role === 'admin' && (
+            <button
+              onClick={() => setUserMgmtOpen(true)}
+              className="wb-btn-secondary px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer"
+              title="团队与体验账号管理"
+            >
+              <Users className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+              <span>用户管理</span>
+            </button>
+          )}
+
           <button
             onClick={() => setSettingsOpen(true)}
             className="wb-btn-secondary p-1.5 rounded-lg cursor-pointer"
             title="算力与桥接设置"
           >
             <Settings className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
+          </button>
+
+          <button
+            onClick={logout}
+            className="wb-btn-secondary px-2 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
+            title={`当前：${session.user.displayName} · 点击退出登录`}
+          >
+            <span className="max-w-[72px] truncate">{session.user.displayName}</span>
+            <LogOut className="w-3 h-3 opacity-75" />
           </button>
         </div>
       </header>
@@ -221,6 +250,7 @@ export const App: React.FC = () => {
       <IntegratedWorkflowModal open={integratedOpen} onClose={() => setIntegratedOpen(false)} />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} onClose={() => setAssetPackOpen(false)} />
+      <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />
     </div>
   )
 }
