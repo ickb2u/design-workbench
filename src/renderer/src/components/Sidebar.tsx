@@ -7,7 +7,8 @@ import {
   Film,
   Presentation,
   ArrowUpRight,
-  FolderSync
+  FolderSync,
+  BookOpen
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { AssetCategory } from '../types/workbench'
@@ -20,7 +21,11 @@ const CATEGORIES: Array<{ key: AssetCategory; label: string; icon: React.ReactNo
   { key: 'presentations', label: '提案汇报', icon: <Presentation className="w-3.5 h-3.5 text-[#a1a1aa]" /> }
 ]
 
-export const Sidebar: React.FC = () => {
+interface SidebarProps {
+  onOpenGuide?: () => void
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
   const {
     projectName,
     assets,
@@ -139,6 +144,31 @@ export const Sidebar: React.FC = () => {
           )
         })}
       </div>
+
+      {/* 底部新手引导与官方规范入口 */}
+      {onOpenGuide && (
+        <div className="p-3 shrink-0" style={{ borderTop: '1px solid var(--border-default)' }}>
+          <button
+            onClick={onOpenGuide}
+            className="wb-card-interactive w-full px-3 py-2 rounded-[10px] flex items-center gap-2.5 text-left cursor-pointer"
+          >
+            <div
+              className="w-7 h-7 rounded-[8px] shrink-0 flex items-center justify-center"
+              style={{ background: 'var(--accent-brass-soft)', border: '1px solid var(--accent-brass-border)' }}
+            >
+              <BookOpen className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11.5px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                新手引导与使用规范
+              </div>
+              <div className="text-[9.5px] truncate" style={{ color: 'var(--text-muted)' }}>
+                8 大章节手册 · 21 技能 · SOP
+              </div>
+            </div>
+          </button>
+        </div>
+      )}
     </aside>
   )
 }

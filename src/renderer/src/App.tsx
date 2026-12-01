@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Cpu, Workflow, Columns2, Settings, Presentation, Layers, FolderOpen, Package, Palette, Users, LogOut, Check } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Layers, FolderOpen, Package, Palette, Users, LogOut, Check, BookOpen } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { useAuthStore } from './store/useAuthStore'
 import { BrandMark } from './components/BrandMark'
@@ -14,6 +14,7 @@ import { OutputsDrawer } from './components/OutputsDrawer'
 import { AssetPackAndBomModal } from './components/AssetPackAndBomModal'
 import { LoginScreen } from './components/LoginScreen'
 import { UserManagementModal } from './components/UserManagementModal'
+import { OnboardingGuideModal } from './components/OnboardingGuideModal'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
 
@@ -43,6 +44,14 @@ export const App: React.FC = () => {
   const [outputsOpen, setOutputsOpen] = useState(false)
   const [assetPackOpen, setAssetPackOpen] = useState(false)
   const [userMgmtOpen, setUserMgmtOpen] = useState(false)
+  const [autoShowGuide, setAutoShowGuide] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true
+    return window.localStorage.getItem('wb-onboarding-autoshow') !== '0'
+  })
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return window.localStorage.getItem('wb-onboarding-autoshow') !== '0'
+  })
   const [skinMenuOpen, setSkinMenuOpen] = useState(false)
   const [skinPopoverPos, setSkinPopoverPos] = useState<{ top: number; right: number }>({ top: 58, right: 16 })
   const skinBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -56,6 +65,11 @@ export const App: React.FC = () => {
     window.localStorage.setItem('wb-skin', skin)
   }, [skin])
 
+  const handleToggleAutoShowGuide = (enabled: boolean) => {
+    setAutoShowGuide(enabled)
+    window.localStorage.setItem('wb-onboarding-autoshow', enabled ? '1' : '0')
+  }
+
   useEffect(() => {
     if (session) initWorkspace()
   }, [initWorkspace, session])
@@ -66,6 +80,8 @@ export const App: React.FC = () => {
       if (e.key !== 'Escape') return
       if (skinMenuOpen) {
         setSkinMenuOpen(false)
+      } else if (guideOpen) {
+        setGuideOpen(false)
       } else if (settingsOpen) {
         setSettingsOpen(false)
       } else if (userMgmtOpen) {
@@ -82,7 +98,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [skinMenuOpen, settingsOpen, userMgmtOpen, assetPackOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
+  }, [skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
 
   // 窗口缩放时自动重算换肤弹出菜单锚点
   useEffect(() => {
@@ -220,6 +236,16 @@ export const App: React.FC = () => {
             <span>换肤</span>
           </button>
 
+          {/* 新手引导与产品使用规范手册 */}
+          <button
+            onClick={() => setGuideOpen(true)}
+            className="wb-btn-secondary h-[30px] px-2.5 rounded-[9px] text-[12px] whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
+            title="新手引导与官方使用规范手册"
+          >
+            <BookOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+            <span className="hidden xl:inline">使用指南</span>
+          </button>
+
           {session.user.role === 'admin' && (
             <button
               onClick={() => setUserMgmtOpen(true)}
@@ -301,7 +327,7 @@ export const App: React.FC = () => {
 
       {/* 主工作区（显式 z-0，确保永远在顶栏弹层与抽屉下方） */}
       <main className="relative z-0 flex-1 flex min-h-0 overflow-hidden">
-        <Sidebar />
+        <Sidebar onOpenGuide={() => setGuideOpen(true)} />
 
         <div className="flex-1 flex min-w-0">
           {(viewMode === 'code' || viewMode === 'split') && (
@@ -324,6 +350,20 @@ export const App: React.FC = () => {
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} onClose={() => setAssetPackOpen(false)} />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />
+      <OnboardingGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        currentSkin={skin}
+        onSelectSkin={(nextSkin) => setSkin(nextSkin)}
+        onNavigateView={(mode) => setViewMode(mode)}
+        onOpenIntegrated={() => setIntegratedOpen(true)}
+        onOpenAssetPack={() => setAssetPackOpen(true)}
+        onOpenOutputs={() => setOutputsOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenUserMgmt={session.user.role === 'admin' ? () => setUserMgmtOpen(true) : undefined}
+        autoShowOnStart={autoShowGuide}
+        onToggleAutoShow={handleToggleAutoShowGuide}
+      />
     </div>
   )
 }
