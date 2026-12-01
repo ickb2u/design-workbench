@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Cpu, Workflow, Columns2, Settings, Presentation, Layers, FolderOpen, Package, Palette, Users, LogOut, Check, BookOpen } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Layers, FolderOpen, Package, Palette, Users, LogOut, Check, BookOpen, Footprints } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { useAuthStore } from './store/useAuthStore'
 import { BrandMark } from './components/BrandMark'
@@ -15,6 +15,7 @@ import { AssetPackAndBomModal } from './components/AssetPackAndBomModal'
 import { LoginScreen } from './components/LoginScreen'
 import { UserManagementModal } from './components/UserManagementModal'
 import { OnboardingGuideModal } from './components/OnboardingGuideModal'
+import { WalkthroughStudioModal } from './components/WalkthroughStudioModal'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
 
@@ -41,6 +42,7 @@ export const App: React.FC = () => {
   const { session, logout } = useAuthStore()
   const [exportingDeck, setExportingDeck] = useState(false)
   const [integratedOpen, setIntegratedOpen] = useState(false)
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false)
   const [outputsOpen, setOutputsOpen] = useState(false)
   const [assetPackOpen, setAssetPackOpen] = useState(false)
   const [userMgmtOpen, setUserMgmtOpen] = useState(false)
@@ -88,6 +90,8 @@ export const App: React.FC = () => {
         setUserMgmtOpen(false)
       } else if (assetPackOpen) {
         setAssetPackOpen(false)
+      } else if (walkthroughOpen) {
+        setWalkthroughOpen(false)
       } else if (integratedOpen) {
         setIntegratedOpen(false)
       } else if (activeStudioNodeId) {
@@ -98,7 +102,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
+  }, [skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
 
   // 窗口缩放时自动重算换肤弹出菜单锚点
   useEffect(() => {
@@ -204,6 +208,10 @@ export const App: React.FC = () => {
 
           {/* 精炼 Apple 分组工具胶囊 */}
           <div className="wb-tool-group h-[30px] shrink-0">
+            <button onClick={() => setWalkthroughOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="房主第一视角全屋动态漫游视频（小云雀 Seedance 首尾帧）">
+              <Footprints className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+              <span>漫游视频</span>
+            </button>
             <button onClick={() => setAssetPackOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="CC0 资产包 & 12区 BOM">
               <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
               <span>资产 &amp; BOM</span>
@@ -347,6 +355,7 @@ export const App: React.FC = () => {
       <SettingsModal />
       <Studio3DModal />
       <IntegratedWorkflowModal open={integratedOpen} onClose={() => setIntegratedOpen(false)} />
+      <WalkthroughStudioModal open={walkthroughOpen} onClose={() => setWalkthroughOpen(false)} />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} onClose={() => setAssetPackOpen(false)} />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />

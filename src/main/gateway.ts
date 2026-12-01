@@ -15,6 +15,7 @@ import type {
 import { AgentOrchestrator } from './harness/agentOrchestrator'
 import { validateRenderBundle, validateRenderBundleRef } from '../shared/sceneContract'
 import type { RenderBundle, RenderBundleRef } from '../shared/sceneContract'
+import { loadLocalSeedanceKey, saveLocalSeedanceKey } from './video/seedanceClient'
 
 export const MOCK_RENDER_BUNDLE_CAPABILITIES = {
   supported: ['rgb', 'depth'],
@@ -101,10 +102,12 @@ export class ModelGateway {
     deepseekHarnessEndpoint: 'http://127.0.0.1:8081/v1',
     deepseekModel: 'deepseek-reasoner',
     imageProvider: 'gpt-image / nano-banana-2 (可插拔)',
-    videoProvider: 'veo-3.1 / seedance-2.0 (可插拔)',
+    videoProvider: '小云雀 Seedance 2.5 (首尾帧直连)',
     comfyuiEndpoint: 'http://127.0.0.1:8188',
     blenderMcpEndpoint: 'tcp://127.0.0.1:9876',
-    jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft'
+    jianyingDraftDir: '~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft',
+    seedanceModel: 'Seedance_2.5_flash',
+    seedanceResolution: '720p'
   }
 
   private readonly orchestrator: AgentOrchestrator
@@ -134,11 +137,19 @@ export class ModelGateway {
   }
 
   getConfig(): GatewayConfig {
-    return { ...this.config }
+    return {
+      ...this.config,
+      seedanceApiKey: undefined,
+      seedanceHasKey: Boolean(loadLocalSeedanceKey())
+    }
   }
 
   updateConfig(partial: Partial<GatewayConfig>): GatewayConfig {
-    this.config = { ...this.config, ...partial }
+    if (partial.seedanceApiKey && partial.seedanceApiKey.trim()) {
+      saveLocalSeedanceKey(partial.seedanceApiKey.trim())
+    }
+    const { seedanceApiKey: _omit, seedanceHasKey: _omitFlag, ...rest } = partial
+    this.config = { ...this.config, ...rest }
     return this.getConfig()
   }
 

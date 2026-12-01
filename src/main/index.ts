@@ -1,15 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } from 'electron'
-import { existsSync } from 'fs'
-import { join } from 'path'
+import { existsSync, openSync, readSync, closeSync, statSync } from 'fs'
+import { join, resolve } from 'path'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
-  JianyingDraftExportRequest, PresentationExportRequest, ProjectSession, RenderChannelPayload, RenderChannelType
+  JianyingDraftExportRequest, PresentationExportRequest, ProjectSession, RenderChannelPayload, RenderChannelType,
+  WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
 import { ModelGateway } from './gateway'
 import { probeBlender } from './blender/headlessRunner'
 import { exportJianyingDraft } from './video/jianyingDraft'
+import { generateSeedanceFirstLastSegment, probeSeedance, saveLocalSeedanceKey } from './video/seedanceClient'
+import { assembleHomeownerWalkthrough } from './video/walkthroughAssembler'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
@@ -59,8 +62,95 @@ async function readAssetPreview(ref: PlanAssetRef, session: ProjectSession, kind
   return { bytes: new Uint8Array(fitted.toPNG()), mimeType: 'image/png' }
 }
 
+function toLocalVideoPreviewUrl(absFilePath: string): string {
+  const token = Buffer.from(absFilePath, 'utf-8').toString('base64url')
+  return `${ASSET_PREVIEW_SCHEME}://local-video/${token}`
+}
+
+async function resolveAssetProtocolBytes(rawUrl: string): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
+  try {
+    const url = new URL(rawUrl)
+    if (url.protocol !== `${ASSET_PREVIEW_SCHEME}:`) return null
+    const [, session, assetId, kind] = url.pathname.split('/')
+    if (!session || !assetId || (kind !== 'preview' && kind !== 'thumbnail')) return null
+    const projectId = url.hostname
+    const projectSession = { projectId, sessionId: Number(session) }
+    return await readAssetPreview({ projectId, assetId }, projectSession, 'preview')
+  } catch {
+    return null
+  }
+}
+
+async function serveLocalVideo(request: Request, encodedToken: string): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response(null, { status: 405 })
+  }
+  try {
+    const absPath = resolve(Buffer.from(encodedToken, 'base64url').toString('utf-8'))
+    const { projectDir } = await workspace.getInfo()
+    const allowedVideosRoot = resolve(projectDir, 'videos')
+    if (!absPath.startsWith(allowedVideosRoot) || !existsSync(absPath)) {
+      return new Response(null, { status: 404 })
+    }
+    const stat = statSync(absPath)
+    const totalSize = stat.size
+    const rangeHeader = request.headers.get('range')
+
+    if (rangeHeader) {
+      const m = rangeHeader.match(/bytes=(\d*)-(\d*)/)
+      if (m) {
+        const start = m[1] ? Number.parseInt(m[1], 10) : 0
+        const end = m[2] ? Math.min(totalSize - 1, Number.parseInt(m[2], 10)) : totalSize - 1
+        if (start >= 0 && start <= end && end < totalSize) {
+          const chunkSize = end - start + 1
+          const buf = Buffer.alloc(chunkSize)
+          const fd = openSync(absPath, 'r')
+          try {
+            readSync(fd, buf, 0, chunkSize, start)
+          } finally {
+            closeSync(fd)
+          }
+          return new Response(new Uint8Array(buf), {
+            status: 206,
+            headers: {
+              'Content-Type': 'video/mp4',
+              'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+              'Accept-Ranges': 'bytes',
+              'Content-Length': String(chunkSize),
+              'Cache-Control': 'no-store'
+            }
+          })
+        }
+      }
+    }
+
+    const buf = Buffer.alloc(totalSize)
+    const fd = openSync(absPath, 'r')
+    try {
+      readSync(fd, buf, 0, totalSize, 0)
+    } finally {
+      closeSync(fd)
+    }
+    return new Response(new Uint8Array(buf), {
+      status: 200,
+      headers: {
+        'Content-Type': 'video/mp4',
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(totalSize),
+        'Cache-Control': 'no-store'
+      }
+    })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
+}
+
 async function serveAssetPreview(request: Request): Promise<Response> {
   const url = new URL(request.url)
+  if (url.hostname === 'local-video') {
+    const token = url.pathname.replace(/^\/+/, '')
+    return serveLocalVideo(request, token)
+  }
   const [, session, assetId, kind, ...rest] = url.pathname.split('/')
   if (request.method !== 'GET' || rest.length || (kind !== 'preview' && kind !== 'thumbnail')) {
     return new Response(null, { status: 400 })
@@ -214,12 +304,47 @@ function registerIpcHandlers(): void {
       specs: built.specs
     }
   })
+  ipcMain.handle('workspace:renderWalkthroughSegment', async (event, request: WalkthroughSegmentRenderRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    return generateSeedanceFirstLastSegment(request, projectDir, {
+      resolveProtocolBytes: resolveAssetProtocolBytes,
+      toVideoPreviewUrl: toLocalVideoPreviewUrl,
+      onProgress: (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('workspace:walkthroughProgress', progress)
+        }
+      }
+    })
+  })
+  ipcMain.handle('workspace:assembleWalkthrough', async (_event, request: WalkthroughAssembleRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const res = await assembleHomeownerWalkthrough(request, projectDir, {
+      resolveProtocolBytes: resolveAssetProtocolBytes,
+      toVideoPreviewUrl: toLocalVideoPreviewUrl
+    })
+    if (request.openFolderAfterExport !== false) {
+      shell.showItemInFolder(res.hdVideoPath)
+    }
+    return res
+  })
+  ipcMain.handle('workspace:revealInFinder', (_event, filePath: string) => {
+    if (!filePath || !existsSync(filePath)) return false
+    shell.showItemInFolder(filePath)
+    return true
+  })
 
   ipcMain.handle('gateway:getConfig', () => gateway.getConfig())
   ipcMain.handle('gateway:updateConfig', (_event, partial: Partial<GatewayConfig>) => {
     return gateway.updateConfig(partial)
   })
   ipcMain.handle('gateway:probeComfyUI', () => probeComfyUI(gateway.getConfig().comfyuiEndpoint))
+  ipcMain.handle('gateway:probeSeedance', (_event, apiKeyOverride?: string) => probeSeedance(apiKeyOverride))
+  ipcMain.handle('gateway:saveSeedanceKey', (_event, apiKey: string) => {
+    saveLocalSeedanceKey(apiKey)
+    return true
+  })
   ipcMain.handle('gateway:listSkills', () => gateway.listSkills())
   ipcMain.handle('gateway:cancelAgentTask', (_event, taskId: string) => gateway.cancelAgentTask(taskId))
   ipcMain.handle('gateway:runAgentTask', async (event, request: AgentTaskRequest) => {

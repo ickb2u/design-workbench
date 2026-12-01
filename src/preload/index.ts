@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AgentProgressEvent, GeneratedImage, GenerateImagesRequest, GenerateImagesResult,
-  LegacyGenerateImagesRequest, ProjectSession, WorkbenchBridgeApi
+  LegacyGenerateImagesRequest, ProjectSession, WalkthroughSegmentProgressEvent, WorkbenchBridgeApi
 } from '../shared/bridgeApi'
 
 function generateImages(request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
@@ -38,7 +38,15 @@ const api: WorkbenchBridgeApi = {
     exportPresentationHtml: (request, session) => ipcRenderer.invoke('workspace:exportPresentationHtml', request, session),
     probeDraftSeal: () => ipcRenderer.invoke('workspace:probeDraftSeal'),
     exportDraftSealCad: (scene, session, intent, sheets) => ipcRenderer.invoke('workspace:exportDraftSealCad', scene, session, intent, sheets),
-    generateSceneFromPrompt: (prompt, session) => ipcRenderer.invoke('workspace:generateSceneFromPrompt', prompt, session)
+    generateSceneFromPrompt: (prompt, session) => ipcRenderer.invoke('workspace:generateSceneFromPrompt', prompt, session),
+    renderWalkthroughSegment: (request, session) => ipcRenderer.invoke('workspace:renderWalkthroughSegment', request, session),
+    onWalkthroughProgress: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: WalkthroughSegmentProgressEvent) => listener(payload)
+      ipcRenderer.on('workspace:walkthroughProgress', handler)
+      return () => ipcRenderer.removeListener('workspace:walkthroughProgress', handler)
+    },
+    assembleWalkthrough: (request, session) => ipcRenderer.invoke('workspace:assembleWalkthrough', request, session),
+    revealInFinder: (filePath) => ipcRenderer.invoke('workspace:revealInFinder', filePath)
   },
   gateway: {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
@@ -53,6 +61,8 @@ const api: WorkbenchBridgeApi = {
     },
     testMagpieImage: (prompt) => ipcRenderer.invoke('gateway:testMagpieImage', prompt),
     probeComfyUI: () => ipcRenderer.invoke('gateway:probeComfyUI'),
+    probeSeedance: (apiKeyOverride) => ipcRenderer.invoke('gateway:probeSeedance', apiKeyOverride),
+    saveSeedanceKey: (apiKey) => ipcRenderer.invoke('gateway:saveSeedanceKey', apiKey),
     generateImages
   }
 }

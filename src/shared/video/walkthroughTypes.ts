@@ -1,0 +1,192 @@
+export interface WalkthroughWaypoint {
+  id: string
+  index: number
+  roomName: string
+  /** 平面图归一化坐标 (0..1) */
+  x: number
+  y: number
+  /** 视线朝向目标归一化坐标 (0..1)，用于画小地图红色 FOV 视锥角 */
+  lookX: number
+  lookY: number
+  /** 房主第一视角眼高（默认 1550mm） */
+  eyeHeightMm: number
+  /** 该机位关键帧图片（data:image/... 或本地路径或 wb-asset://） */
+  imageUrl?: string
+  imageName?: string
+}
+
+export type WalkthroughSegmentStatus = 'idle' | 'running' | 'succeeded' | 'failed'
+
+export interface WalkthroughSegment {
+  id: string
+  index: number
+  fromWaypointId: string
+  toWaypointId: string
+  fromRoom: string
+  toRoom: string
+  title: string
+  prompt: string
+  durationSec: number
+  status: WalkthroughSegmentStatus
+  progressMessage?: string
+  videoPath?: string
+  videoPreviewUrl?: string
+  threadId?: string
+  runId?: string
+  webThreadLink?: string
+  error?: string
+}
+
+export interface SeedanceModelItem {
+  key: string
+  name: string
+  kind: 'video' | 'image'
+}
+
+export type SeedanceProbeResult =
+  | {
+      available: true
+      cliPath: string
+      loggedIn: boolean
+      source: string
+      spaceName: string
+      creditBalance?: string
+      models: SeedanceModelItem[]
+    }
+  | {
+      available: false
+      error: string
+    }
+
+export interface WalkthroughSegmentRenderRequest {
+  segmentId: string
+  title: string
+  prompt: string
+  startImageSource: string
+  endImageSource: string
+  model: string
+  resolution?: '480p' | '720p' | '1080p'
+  durationSec: number
+}
+
+export interface WalkthroughSegmentProgressEvent {
+  segmentId: string
+  phase: 'prepare' | 'submit' | 'polling' | 'downloading' | 'succeeded' | 'failed'
+  message: string
+  elapsedSec?: number
+  threadId?: string
+  runId?: string
+  webThreadLink?: string
+}
+
+export interface WalkthroughSegmentRenderResult {
+  segmentId: string
+  status: 'succeeded' | 'failed'
+  videoPath?: string
+  videoPreviewUrl?: string
+  threadId?: string
+  runId?: string
+  webThreadLink?: string
+  error?: string
+}
+
+export interface WalkthroughAssembleRequest {
+  projectTitle: string
+  mode: 'l2-seedance' | 'l1-offline'
+  floorplanImageSource?: string
+  waypoints: WalkthroughWaypoint[]
+  segments: Array<{
+    id: string
+    title: string
+    fromRoom: string
+    toRoom: string
+    durationSec: number
+    videoPath?: string
+    startImageSource?: string
+    endImageSource?: string
+  }>
+  includeMinimap: boolean
+  includeSubtitles: boolean
+  includeBgm: boolean
+  exportWechatCopy: boolean
+  exportJianyingDraft: boolean
+  openFolderAfterExport?: boolean
+  /** 可选：前端 HTML5 Canvas 光栅化的高清透明小地图底板 PNG（data:image/png;base64,...） */
+  minimapOverlayDataUrl?: string
+  /** 可选：前端光栅化的发光红色房主位置圆点 PNG（26x26） */
+  dotOverlayDataUrl?: string
+}
+
+export interface WalkthroughAssembleResult {
+  hdVideoPath: string
+  hdPreviewUrl: string
+  hdBytes: number
+  wechatVideoPath?: string
+  wechatBytes?: number
+  jianyingDraftDir?: string
+  totalDurationSec: number
+  segmentCount: number
+  mode: 'l2-seedance' | 'l1-offline'
+}
+
+/**
+ * 自动生成房主第一视角平滑步入的 Seedance 首尾帧专业提示词
+ */
+export function buildHomeownerTransitionPrompt(
+  fromRoom: string,
+  toRoom: string,
+  eyeHeightMm = 1550
+): string {
+  return `房主第一视角实拍漫游，相机保持成人站立眼高约${eyeHeightMm}mm、24mm建筑广角稳定器运镜：从「${fromRoom}」平稳向前迈步并自然转向过渡至「${toRoom}」；保持墙体门洞、家具尺度、木饰面与石材纹理高度连贯稳定，自然天光与室内暖光柔和过渡，微幅呼吸步态，电影级实拍质感，严禁穿墙、严禁结构扭曲或凭空增删门窗，无文字无水印。`
+}
+
+/**
+ * 估算相邻锚点在平面图上的归一化距离，超过阈值提醒设计师补充拐角过渡锚点，避免 AI 跨墙穿帮
+ */
+export function checkWaypointCornerWarning(a: WalkthroughWaypoint, b: WalkthroughWaypoint): string | null {
+  const dist = Math.hypot(b.x - a.x, b.y - a.y)
+  if (dist > 0.42) {
+    return `「${a.roomName} → ${b.roomName}」跨距较大（${Math.round(dist * 100)}% 平面宽度），建议在中间门洞或走廊拐角增加 1 个过渡锚点，防止穿墙跳切。`
+  }
+  return null
+}
+
+/**
+ * 根据有序锚点生成相邻首尾帧分镜片段列表（保留已生成的视频结果与用户编辑过的 prompt）
+ */
+export function syncSegmentsFromWaypoints(
+  waypoints: WalkthroughWaypoint[],
+  existing: WalkthroughSegment[]
+): WalkthroughSegment[] {
+  const next: WalkthroughSegment[] = []
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const a = waypoints[i]
+    const b = waypoints[i + 1]
+    const prev = existing.find((s) => s.fromWaypointId === a.id && s.toWaypointId === b.id)
+    const idx = i + 1
+    const title = `${String(idx).padStart(2, '0')} · ${a.roomName} → ${b.roomName}`
+    if (prev) {
+      next.push({
+        ...prev,
+        index: idx,
+        fromRoom: a.roomName,
+        toRoom: b.roomName,
+        title
+      })
+    } else {
+      next.push({
+        id: `seg_${a.id}_${b.id}`,
+        index: idx,
+        fromWaypointId: a.id,
+        toWaypointId: b.id,
+        fromRoom: a.roomName,
+        toRoom: b.roomName,
+        title,
+        prompt: buildHomeownerTransitionPrompt(a.roomName, b.roomName, a.eyeHeightMm),
+        durationSec: 5,
+        status: 'idle'
+      })
+    }
+  }
+  return next
+}

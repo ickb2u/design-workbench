@@ -1,22 +1,44 @@
 import React, { useState } from 'react'
-import { X, Server, Check, Sparkles, Loader2 } from 'lucide-react'
+import { X, Server, Check, Sparkles, Loader2, Film } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { GatewaySettings } from '../types/workbench'
-import type { ComfyProbeResult, DraftSealProbeResult, MagpieImageTestResult } from '../../../shared/bridgeApi'
+import type { ComfyProbeResult, DraftSealProbeResult, MagpieImageTestResult, SeedanceProbeResult } from '../../../shared/bridgeApi'
 
 export const SettingsModal: React.FC = () => {
   const { settingsOpen, setSettingsOpen, gatewayConfig, updateGatewayConfig } = useWorkbenchStore()
   const [draft, setDraft] = useState<GatewaySettings>(gatewayConfig)
+  const [seedanceKeyInput, setSeedanceKeyInput] = useState('')
   const [testingMagpie, setTestingMagpie] = useState(false)
   const [magpieResult, setMagpieResult] = useState<MagpieImageTestResult | null>(null)
   const [comfyResult, setComfyResult] = useState<ComfyProbeResult | null>(null)
   const [draftSealResult, setDraftSealResult] = useState<DraftSealProbeResult | null>(null)
+  const [probingSeedance, setProbingSeedance] = useState(false)
+  const [seedanceResult, setSeedanceResult] = useState<SeedanceProbeResult | null>(null)
 
   if (!settingsOpen) return null
 
   const handleSave = async () => {
-    await updateGatewayConfig(draft)
+    await updateGatewayConfig({
+      ...draft,
+      ...(seedanceKeyInput.trim() ? { seedanceApiKey: seedanceKeyInput.trim() } : {})
+    })
+    setSeedanceKeyInput('')
     setSettingsOpen(false)
+  }
+
+  const handleProbeSeedance = async () => {
+    if (!window.workbenchApi?.gateway?.probeSeedance) return
+    setProbingSeedance(true)
+    try {
+      const cleaned = seedanceKeyInput.trim()
+      if (cleaned) {
+        await window.workbenchApi.gateway.saveSeedanceKey(cleaned)
+      }
+      const res = await window.workbenchApi.gateway.probeSeedance(cleaned || undefined)
+      setSeedanceResult(res)
+    } finally {
+      setProbingSeedance(false)
+    }
   }
 
   const handleProbeComfy = async () => {
@@ -140,6 +162,75 @@ export const SettingsModal: React.FC = () => {
               className="apple-input w-full rounded-lg px-3 py-2 font-mono"
             />
           </label>
+
+          {/* 小云雀 Seedance 首尾帧视频网关（密钥仅保存在本机 0600 私有文件，不入代码库） */}
+          <div
+            className="rounded-xl p-3.5 space-y-2.5"
+            style={{ background: 'var(--bg-base)', border: '1px solid var(--accent-brass-border)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                <Film className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+                <span>小云雀 Seedance 首尾帧漫游视频算力</span>
+                {gatewayConfig.seedanceHasKey && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 font-normal">
+                    本机已配置 Key
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={handleProbeSeedance}
+                disabled={probingSeedance}
+                className="wb-btn-primary px-3 py-1 rounded-lg disabled:opacity-50 text-[11px] flex items-center gap-1 cursor-pointer"
+              >
+                {probingSeedance ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                {probingSeedance ? '探测中...' : '探测小云雀 & 查积分'}
+              </button>
+            </div>
+            <div className="grid grid-cols-12 gap-2">
+              <input
+                type="password"
+                value={seedanceKeyInput}
+                onChange={(e) => setSeedanceKeyInput(e.target.value)}
+                placeholder={
+                  gatewayConfig.seedanceHasKey
+                    ? '已安全保存本机 Access Key（留空保持不变，输入新 Key 覆盖）'
+                    : '输入小云雀 Access Key（ak-...，仅存本机私有文件）'
+                }
+                className="apple-input col-span-7 rounded-lg px-2.5 py-1.5 font-mono text-[11px]"
+              />
+              <select
+                value={draft.seedanceModel || 'Seedance_2.5_flash'}
+                onChange={(e) => setDraft({ ...draft, seedanceModel: e.target.value })}
+                className="apple-input col-span-3 rounded-lg px-2 py-1.5 text-[11px]"
+              >
+                <option value="Seedance_2.5_flash">Seedance 2.5 Flash</option>
+                <option value="Seedance_2.5">Seedance 2.5</option>
+                <option value="seedance2.0_fast_vision">Seedance 2.0 Fast VIP</option>
+                <option value="Seedance_2.0_mini">Seedance 2.0 Mini</option>
+              </select>
+              <select
+                value={draft.seedanceResolution || '720p'}
+                onChange={(e) => setDraft({ ...draft, seedanceResolution: e.target.value as '480p' | '720p' | '1080p' })}
+                className="apple-input col-span-2 rounded-lg px-2 py-1.5 text-[11px]"
+              >
+                <option value="480p">480p</option>
+                <option value="720p">720p</option>
+                <option value="1080p">1080p</option>
+              </select>
+            </div>
+            {seedanceResult && seedanceResult.available && seedanceResult.loggedIn && (
+              <div className="text-emerald-500 text-[11px]">
+                在线 · {seedanceResult.spaceName} · 剩余 {seedanceResult.creditBalance ?? '--'} 积分 · 可用视频模型 {seedanceResult.models.length} 个
+              </div>
+            )}
+            {seedanceResult && (!seedanceResult.available || !seedanceResult.loggedIn) && (
+              <div className="text-amber-500 text-[11px]">
+                {seedanceResult.available ? '未登录或 Key 无效，请填写有效的 ak- Access Key' : seedanceResult.error}
+              </div>
+            )}
+          </div>
 
           <div
             className="rounded-xl p-3.5 space-y-2.5"

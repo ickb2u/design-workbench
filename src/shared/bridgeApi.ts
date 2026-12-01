@@ -10,6 +10,23 @@ import type {
   SceneRef
 } from './sceneContract'
 import type { DxfParseResult } from './geometry/dxfParser'
+import type {
+  SeedanceProbeResult,
+  WalkthroughAssembleRequest,
+  WalkthroughAssembleResult,
+  WalkthroughSegmentProgressEvent,
+  WalkthroughSegmentRenderRequest,
+  WalkthroughSegmentRenderResult
+} from './video/walkthroughTypes'
+
+export type {
+  SeedanceProbeResult,
+  WalkthroughAssembleRequest,
+  WalkthroughAssembleResult,
+  WalkthroughSegmentProgressEvent,
+  WalkthroughSegmentRenderRequest,
+  WalkthroughSegmentRenderResult
+}
 
 export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
 export type AssetCategory = typeof ASSET_CATEGORIES[number]
@@ -98,6 +115,13 @@ export interface GatewayConfig {
   comfyuiEndpoint: string
   blenderMcpEndpoint: string
   jianyingDraftDir: string
+  /** 小云雀 Seedance 视频生成模型（如 Seedance_2.5_flash / Seedance_2.5） */
+  seedanceModel?: string
+  seedanceResolution?: '480p' | '720p' | '1080p'
+  /** 仅用于展示本机是否已配置 Access Key，永不回传明文密钥 */
+  seedanceHasKey?: boolean
+  /** 仅在保存配置时单向写入本机 ~/.design-workbench-xyq.env（0600），不回显 */
+  seedanceApiKey?: string
 }
 
 export interface GeneratedImage {
@@ -367,6 +391,16 @@ export interface WorkbenchBridgeApi {
       sheets?: CadSheetKind[]
     ) => Promise<DraftSealExportResult>
     generateSceneFromPrompt: (prompt: string, session: ProjectSession) => Promise<NlSceneGenerateResult>
+    renderWalkthroughSegment: (
+      request: WalkthroughSegmentRenderRequest,
+      session: ProjectSession
+    ) => Promise<WalkthroughSegmentRenderResult>
+    onWalkthroughProgress: (listener: (event: WalkthroughSegmentProgressEvent) => void) => () => void
+    assembleWalkthrough: (
+      request: WalkthroughAssembleRequest,
+      session: ProjectSession
+    ) => Promise<WalkthroughAssembleResult>
+    revealInFinder: (filePath: string) => Promise<boolean>
   }
   gateway: {
     getConfig: () => Promise<GatewayConfig>
@@ -377,6 +411,8 @@ export interface WorkbenchBridgeApi {
     onAgentProgress: (listener: (event: AgentProgressEvent) => void) => () => void
     testMagpieImage: (prompt: string) => Promise<MagpieImageTestResult>
     probeComfyUI: () => Promise<ComfyProbeResult>
+    probeSeedance: (apiKeyOverride?: string) => Promise<SeedanceProbeResult>
+    saveSeedanceKey: (apiKey: string) => Promise<boolean>
     generateImages: {
       (request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>
       (request: GenerateImagesRequest & { session: ProjectSession }): Promise<GenerateImagesResult>
