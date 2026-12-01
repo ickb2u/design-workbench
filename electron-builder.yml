@@ -11,10 +11,12 @@ extraResources:
     to: blender/blender_build_scene.py
 mac:
   category: public.app-category.graphics-design
+  icon: build/icon.icns
   target:
     - dmg
     - zip
 win:
+  icon: build/icon.png
   target:
     - nsis
 nsis:

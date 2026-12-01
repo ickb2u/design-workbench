@@ -32,7 +32,10 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
       }}
     >
       <div className="absolute" style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
-        <div className="absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full bg-[#141418]/95 border border-[#d4b483]/35 shadow-2xl flex items-center justify-center text-[10px] text-[#d4b483] text-center leading-tight pointer-events-none backdrop-blur-md">
+        <div
+          className="apple-glass-sheet absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full flex items-center justify-center text-[10px] text-center leading-tight pointer-events-none"
+          style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
+        >
           新建<br />节点
         </div>
 
@@ -48,7 +51,7 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
                 onClose()
               }}
               style={{ transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))` }}
-              className="absolute px-3 py-1.5 rounded-full bg-[#141418]/95 hover:bg-[#23232b] border border-white/[0.12] hover:border-[#d4b483]/50 shadow-2xl flex items-center gap-1.5 text-xs text-[#f4f4f5] whitespace-nowrap transition-colors backdrop-blur-md cursor-pointer"
+              className="apple-glass-sheet wb-btn-secondary absolute px-3 py-1.5 rounded-full flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
             >
               {item.icon}
               <span>{item.label}</span>

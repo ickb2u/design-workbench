@@ -27,29 +27,32 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
   if (!open) return null
 
   return (
-    <div className="fixed inset-y-0 right-0 z-40 w-[360px] bg-[#0f0f13] border-l border-white/[0.08] shadow-2xl flex flex-col">
-      <div className="h-13 px-4 border-b border-white/[0.08] flex items-center justify-between">
-        <div className="flex items-center gap-2 text-[13px] font-semibold text-[#f4f4f5]">
-          <FolderOpen className="w-4 h-4 text-[#d4b483]" />
+    <div className="apple-drawer-right fixed inset-y-0 right-0 z-40 w-[360px] flex flex-col">
+      <div
+        className="h-13 px-4 flex items-center justify-between"
+        style={{ borderBottom: '1px solid var(--border-default)' }}
+      >
+        <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <FolderOpen className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
           成果库 / 生成历史
-          <span className="text-[10px] font-mono text-[#71717a]">({filtered.length})</span>
+          <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            ({filtered.length})
+          </span>
         </div>
-        <button
-          onClick={onClose}
-          className="p-1 rounded-lg hover:bg-white/[0.08] text-[#a1a1aa] hover:text-white cursor-pointer"
-        >
-          <X className="w-4 h-4" />
+        <button onClick={onClose} className="wb-btn-secondary p-1.5 rounded-[8px] cursor-pointer">
+          <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      <div className="p-3 space-y-2.5 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2 bg-[#17171d] border border-white/[0.08] rounded-lg px-2.5 py-1.5">
-          <Search className="w-3.5 h-3.5 text-[#71717a]" />
+      <div className="p-3 space-y-2.5" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+        <div className="apple-input flex items-center gap-2 rounded-[10px] px-2.5 py-1.5">
+          <Search className="w-3.5 h-3.5" style={{ color: 'var(--text-muted)' }} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索文件名（如：会客厅、PDF、DXF）..."
-            className="flex-1 bg-transparent text-[11px] text-[#f4f4f5] outline-none"
+            className="flex-1 bg-transparent text-[11px] outline-none"
+            style={{ color: 'var(--text-primary)' }}
           />
         </div>
         <div className="grid grid-cols-4 gap-1">
@@ -62,10 +65,8 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
             <button
               key={t.id}
               onClick={() => setTab(t.id)}
-              className={`py-1 rounded-md text-[11px] flex items-center justify-center gap-1 cursor-pointer transition ${
-                tab === t.id
-                  ? 'bg-[#d4b483] text-[#09090b] font-semibold'
-                  : 'bg-[#17171d] text-[#a1a1aa] hover:text-white'
+              className={`py-1 rounded-[7px] text-[11px] flex items-center justify-center gap-1 cursor-pointer ${
+                tab === t.id ? 'wb-btn-primary' : 'wb-btn-secondary'
               }`}
             >
               {t.icon}
@@ -77,23 +78,32 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
 
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {filtered.length === 0 ? (
-          <div className="text-center text-[11px] text-[#71717a] py-12">暂无匹配成果，生成后将自动归档至此</div>
+          <div className="text-center text-[11px] py-12" style={{ color: 'var(--text-muted)' }}>
+            暂无匹配成果，生成后将自动归档至此
+          </div>
         ) : (
           filtered.map((item) => (
             <div
               key={item.id}
-              className="rounded-lg bg-[#16161c] border border-white/[0.07] p-2 flex items-center gap-2.5 hover:border-[#d4b483]/35 transition"
+              className="wb-card-interactive rounded-[11px] p-2 flex items-center gap-2.5"
             >
-              <div className="w-12 h-12 rounded bg-[#0c0c0f] overflow-hidden shrink-0 flex items-center justify-center">
+              <div
+                className="w-12 h-12 rounded-[8px] overflow-hidden shrink-0 flex items-center justify-center"
+                style={{ background: 'var(--bg-canvas)' }}
+              >
                 {item.previewUrl ? (
                   <img src={item.previewUrl} alt={item.name} className="w-full h-full object-cover" />
                 ) : (
-                  <FileText className="w-4 h-4 text-[#71717a]" />
+                  <FileText className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div className="text-[11px] text-[#f4f4f5] truncate font-medium">{item.name}</div>
-                <div className="text-[10px] text-[#71717a] mt-0.5">{item.category}</div>
+                <div className="text-[11px] truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {item.name}
+                </div>
+                <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  {item.category}
+                </div>
               </div>
               {item.previewUrl && (
                 <button
@@ -104,7 +114,7 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
                       url: item.previewUrl!
                     })
                   }
-                  className="shrink-0 px-2 py-1 rounded bg-[#d4b483]/15 hover:bg-[#d4b483]/25 text-[10px] text-[#d4b483] cursor-pointer"
+                  className="wb-btn-primary shrink-0 px-2.5 py-1 rounded-[7px] text-[10px] cursor-pointer"
                 >
                   上画布
                 </button>

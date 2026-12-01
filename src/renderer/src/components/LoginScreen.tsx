@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
-import { Compass, Eye, EyeOff, Lock, User, Sparkles, ShieldCheck, ArrowRight } from 'lucide-react'
+import { Eye, EyeOff, Lock, User, Sparkles, ShieldCheck, ArrowRight } from 'lucide-react'
 import { useAuthStore } from '../store/useAuthStore'
+import { BrandMark } from './BrandMark'
 
 export const LoginScreen: React.FC = () => {
   const { login, registerTrial } = useAuthStore()
@@ -24,34 +25,25 @@ export const LoginScreen: React.FC = () => {
       className="h-screen w-screen flex items-center justify-center p-8 overflow-hidden relative"
       style={{
         background:
-          'radial-gradient(900px 600px at 18% 20%, var(--accent-brass-soft), transparent 65%), var(--bg-canvas)',
+          'radial-gradient(960px 620px at 18% 18%, var(--accent-brass-soft), transparent 64%), radial-gradient(700px 500px at 85% 84%, rgba(94,234,212,0.06), transparent 60%), var(--bg-canvas)',
         color: 'var(--text-primary)'
       }}
     >
-      <div
-        className="w-full max-w-[960px] rounded-2xl overflow-hidden grid grid-cols-12 shadow-2xl"
-        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)' }}
-      >
-        {/* 左侧品牌展陈 */}
+      <div className="apple-modal-panel w-full max-w-[960px] rounded-[22px] overflow-hidden grid grid-cols-12">
+        {/* 左侧 Apple Keynote 级品牌展陈 */}
         <div
           className="col-span-6 p-10 flex flex-col justify-between relative"
           style={{
-            background:
-              'linear-gradient(155deg, var(--bg-base) 0%, var(--bg-surface) 100%)',
+            background: 'linear-gradient(155deg, var(--bg-base) 0%, var(--bg-surface) 100%)',
             borderRight: '1px solid var(--border-default)'
           }}
         >
-          <div className="flex items-center gap-3">
-            <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center"
-              style={{ background: 'var(--accent-brass-soft)', border: '1px solid var(--accent-brass-border)' }}
-            >
-              <Compass className="w-5 h-5" style={{ color: 'var(--accent-brass)' }} />
-            </div>
+          <div className="flex items-center gap-3.5">
+            <BrandMark size={48} className="drop-shadow-lg" />
             <div>
-              <div className="font-editorial text-lg font-semibold tracking-widest">造境工作台</div>
-              <div className="text-[10px] tracking-[0.26em] uppercase" style={{ color: 'var(--text-muted)' }}>
-                DESIGN WORKBENCH STUDIO
+              <div className="font-editorial text-[20px] font-semibold tracking-tight">造境工作台</div>
+              <div className="text-[10px] tracking-[0.26em] uppercase mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                ZAOJING STUDIO · PRO EDITION
               </div>
             </div>
           </div>
@@ -59,38 +51,42 @@ export const LoginScreen: React.FC = () => {
           <div className="space-y-4 my-8">
             <div
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px]"
-              style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)', border: '1px solid var(--accent-brass-border)' }}
+              style={{
+                background: 'var(--accent-brass-soft)',
+                color: 'var(--accent-brass)',
+                border: '1px solid var(--accent-brass-border)'
+              }}
             >
               <Sparkles className="w-3.5 h-3.5" />
               全链路 AI 室内 / 建筑 / 庭院设计平台
             </div>
-            <h1 className="text-3xl font-semibold leading-snug tracking-wide">
+            <h1 className="text-[32px] font-semibold leading-[1.18] tracking-[-0.02em]">
               一张原始平面图
               <br />
-              <span style={{ color: 'var(--accent-brass)' }}>5 分钟交付全案</span>
+              <span style={{ color: 'var(--accent-brass)' }}>5 分钟交付可落地全案</span>
             </h1>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              集成真 3D 毫米建模、4 阶段多列工作流、2×2 宫格同生、国标 4 张 CAD 施工套图、12 区家具 BOM 与 3MB 微信暗黑画廊提案。
+            <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              融合 Apple 流体极简交互体验、真 3D 毫米建模、4 阶段多列工作流、2×2 宫格同生、国标 4 张 CAD 施工套图、12 区 BOM 与 3MB 微信暗黑画廊提案。
             </p>
           </div>
 
           <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>支持团队账号权限隔离、体验版额度管控与到期自动校验</span>
+            <span>支持团队角色权限隔离、体验版额度管控与到期自动校验</span>
           </div>
         </div>
 
-        {/* 右侧登录 / 注册表单 */}
+        {/* 右侧玻璃登录 / 注册表单 */}
         <div className="col-span-6 p-10 flex flex-col justify-center">
-          <div className="flex items-center gap-2 mb-6">
+          <div className="wb-seg-track inline-flex self-start p-1 rounded-full mb-7 gap-1">
             <button
               type="button"
               onClick={() => {
                 setMode('login')
                 setError('')
               }}
-              className={`px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition ${
-                mode === 'login' ? 'wb-btn-primary' : 'wb-btn-secondary'
+              className={`px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                mode === 'login' ? 'wb-btn-primary' : 'opacity-75 hover:opacity-100'
               }`}
             >
               账号登录
@@ -103,8 +99,8 @@ export const LoginScreen: React.FC = () => {
                 setPassword('')
                 setError('')
               }}
-              className={`px-4 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition ${
-                mode === 'register' ? 'wb-btn-primary' : 'wb-btn-secondary'
+              className={`px-4 py-1.5 rounded-full text-xs font-medium cursor-pointer transition-colors ${
+                mode === 'register' ? 'wb-btn-primary' : 'opacity-75 hover:opacity-100'
               }`}
             >
               注册体验账号
@@ -113,14 +109,11 @@ export const LoginScreen: React.FC = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+              <label className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                 用户名
               </label>
-              <div
-                className="flex items-center gap-2 px-3 py-2.5 rounded-xl"
-                style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
-              >
-                <User className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+              <div className="apple-input flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl">
+                <User className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <input
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
@@ -134,13 +127,10 @@ export const LoginScreen: React.FC = () => {
 
             {mode === 'register' && (
               <div>
-                <label className="block text-xs mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                <label className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                   昵称 / 姓名
                 </label>
-                <div
-                  className="flex items-center gap-2 px-3 py-2.5 rounded-xl"
-                  style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
-                >
+                <div className="apple-input flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl">
                   <input
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
@@ -153,14 +143,11 @@ export const LoginScreen: React.FC = () => {
             )}
 
             <div>
-              <label className="block text-xs mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+              <label className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                 密码
               </label>
-              <div
-                className="flex items-center gap-2 px-3 py-2.5 rounded-xl"
-                style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
-              >
-                <Lock className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+              <div className="apple-input flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl">
+                <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <input
                   type={showPwd ? 'text' : 'password'}
                   value={password}
@@ -173,7 +160,7 @@ export const LoginScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
-                  className="cursor-pointer opacity-70 hover:opacity-100"
+                  className="cursor-pointer opacity-65 hover:opacity-100 transition-opacity"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -181,14 +168,14 @@ export const LoginScreen: React.FC = () => {
             </div>
 
             {error && (
-              <div className="px-3 py-2 rounded-lg bg-red-500/15 border border-red-500/40 text-xs text-red-300">
+              <div className="px-3.5 py-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-xs text-red-400">
                 {error}
               </div>
             )}
 
             <button
               type="submit"
-              className="wb-btn-primary w-full py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              className="wb-btn-primary w-full py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer mt-2"
             >
               <span>{mode === 'login' ? '进入造境工作台' : '创建 7 天免费体验账号并登录'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -197,7 +184,7 @@ export const LoginScreen: React.FC = () => {
 
           {mode === 'login' && (
             <div className="mt-6 pt-5" style={{ borderTop: '1px solid var(--border-subtle)' }}>
-              <div className="text-[11px] mb-2" style={{ color: 'var(--text-muted)' }}>
+              <div className="text-[11px] mb-2.5" style={{ color: 'var(--text-muted)' }}>
                 一键填入内置演示账号：
               </div>
               <div className="grid grid-cols-3 gap-2">
@@ -214,7 +201,7 @@ export const LoginScreen: React.FC = () => {
                       setPassword(acc.p)
                       setError('')
                     }}
-                    className="wb-btn-secondary py-1.5 rounded-lg text-[11px] cursor-pointer"
+                    className="wb-btn-secondary py-1.5 rounded-[9px] text-[11px] cursor-pointer"
                   >
                     {acc.label}
                   </button>

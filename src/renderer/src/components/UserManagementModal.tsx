@@ -52,10 +52,10 @@ export const UserManagementModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-6">
       <div
-        className="w-full max-w-[980px] h-[82vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
-        style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-strong)', color: 'var(--text-primary)' }}
+        className="apple-modal-panel w-full max-w-[980px] h-[82vh] rounded-[20px] flex flex-col overflow-hidden"
+        style={{ color: 'var(--text-primary)' }}
       >
         {/* Header */}
         <div

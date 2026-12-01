@@ -40,26 +40,35 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-6">
-      <div className="w-full max-w-[960px] h-[80vh] rounded-2xl bg-[#0f0f13] border border-white/[0.09] shadow-2xl flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-6">
+      <div
+        className="apple-modal-panel w-full max-w-[960px] h-[80vh] rounded-[20px] flex flex-col overflow-hidden"
+        style={{ color: 'var(--text-primary)' }}
+      >
         {/* Header */}
-        <div className="h-14 px-5 border-b border-white/[0.08] flex items-center justify-between">
+        <div
+          className="h-14 px-5 flex items-center justify-between"
+          style={{ borderBottom: '1px solid var(--border-default)' }}
+        >
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-[#d4b483]/15 border border-[#d4b483]/40 flex items-center justify-center">
-              <Package className="w-4 h-4 text-[#d4b483]" />
+            <div
+              className="w-8 h-8 rounded-[9px] flex items-center justify-center"
+              style={{ background: 'var(--accent-brass-soft)', border: '1px solid var(--accent-brass-border)' }}
+            >
+              <Package className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
             </div>
             <div>
-              <div className="text-[14px] font-semibold text-[#f4f4f5]">
+              <div className="text-[14px] font-semibold tracking-tight">
                 CC0 资产包中心 &amp; 全屋 12 区 BOM 水电清单
               </div>
-              <div className="text-[11px] text-[#8b8b96]">
+              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Mac / Win 轻量安装包架构：基础包极简，离线 PBR 材质与 GLB 模型包支持自主安装与升级
               </div>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-[#18181f] hover:bg-[#252530] text-[#a1a1aa] hover:text-white cursor-pointer"
+            className="wb-btn-secondary p-1.5 rounded-[8px] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

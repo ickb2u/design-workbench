@@ -252,17 +252,32 @@ export const CodeModePanel: React.FC = () => {
   const latestProgress = liveProgressEvents[liveProgressEvents.length - 1]
 
   return (
-    <div className="flex flex-col h-full bg-[#0e0e11] border-r border-white/[0.07]">
-      {/* 极简状态条 */}
-      <div className="px-5 py-3 border-b border-white/[0.07] flex items-center justify-between">
+    <div
+      className="flex flex-col h-full"
+      style={{ background: 'var(--bg-base)', borderRight: '1px solid var(--border-default)' }}
+    >
+      {/* 极简 Apple 状态栏 */}
+      <div
+        className="px-5 py-3 flex items-center justify-between"
+        style={{ borderBottom: '1px solid var(--border-default)' }}
+      >
         <div className="flex items-center gap-2.5">
-          <span className="w-2 h-2 rounded-full bg-[#d4b483]" />
-          <span className="text-xs font-medium text-[#f4f4f5] tracking-wide">设计智能体</span>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#1b1b21] text-[#a1a1aa] border border-white/[0.07]">
+          <span className="w-2 h-2 rounded-full" style={{ background: 'var(--accent-brass)' }} />
+          <span className="text-xs font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            设计智能体
+          </span>
+          <span
+            className="text-[11px] px-2 py-0.5 rounded-full"
+            style={{
+              background: 'var(--bg-elevated)',
+              color: 'var(--text-secondary)',
+              border: '1px solid var(--border-default)'
+            }}
+          >
             {gatewayConfig.mode === 'mock' ? '演练模式' : `Live · ${gatewayConfig.deepseekModel}`}
           </span>
         </div>
-        <span className="text-[11px] font-mono tabular-nums text-[#71717a]">
+        <span className="text-[11px] font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
           {skills.length} Skills Ready
         </span>
       </div>
@@ -270,49 +285,67 @@ export const CodeModePanel: React.FC = () => {
       {/* 主对话与画廊区 */}
       <div className="flex-1 overflow-y-auto px-5 py-6 space-y-6">
         {messages.length === 0 ? (
-          <div className="max-w-lg mx-auto pt-6 space-y-8">
-            <div className="space-y-2.5">
-              <div className="text-[11px] uppercase tracking-[0.24em] text-[#d4b483]">
+          <div className="max-w-lg mx-auto pt-4 space-y-7">
+            <div className="space-y-2">
+              <div className="text-[10px] font-medium uppercase tracking-[0.24em]" style={{ color: 'var(--accent-brass)' }}>
                 Spatial Intelligence Workbench
               </div>
-              <h1 className="font-editorial text-[28px] font-medium tracking-wide text-[#f4f4f5] leading-snug">
+              <h1
+                className="font-editorial text-[28px] font-medium tracking-[-0.02em] leading-snug"
+                style={{ color: 'var(--text-primary)' }}
+              >
                 一念造境，空间自生。
               </h1>
-              <p className="text-[13px] text-[#a1a1aa] leading-relaxed">
+              <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                 以自然语言调度空间编排、3D 毫米建模、多视角一致性复检与交互式提案交付。
               </p>
             </div>
 
-            <div className="space-y-3">
-              <div className="rounded-xl bg-[#111115] border border-[#d4b483]/20 p-3 space-y-2.5">
+            <div className="space-y-3.5">
+              <div
+                className="rounded-2xl p-3.5 space-y-2.5"
+                style={{
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--accent-brass-border)',
+                  boxShadow: 'inset 0 1px 0 var(--specular-rim)'
+                }}
+              >
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[12px] font-medium text-[#e7cf9e]">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--accent-brass)' }}>
                     <Layers className="w-3.5 h-3.5" />
                     工作坊一键流水线（Workshop · 宫格同生 / 三图同参 / 日夜对比）
                   </div>
-                  <span className="text-[10px] text-[#71717a]">{WORKSHOP_PRESETS.length} 套模板</span>
+                  <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {WORKSHOP_PRESETS.length} 套模板
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {WORKSHOP_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
                       onClick={() => dispatchWithPersona(preset.prompt, preset.skillId)}
-                      className="text-left p-2.5 rounded-lg bg-[#18181d] hover:bg-[#202027] border border-white/[0.06] hover:border-[#d4b483]/40 transition cursor-pointer group"
+                      className="wb-card-interactive text-left p-2.5 rounded-[11px] cursor-pointer group"
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="text-[12px] font-medium text-[#f4f4f5] truncate">{preset.title}</span>
-                        <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded bg-[#d4b483]/15 text-[#d4b483]">
+                        <span className="text-[12px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                          {preset.title}
+                        </span>
+                        <span
+                          className="shrink-0 text-[9px] px-1.5 py-0.5 rounded-md font-medium"
+                          style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
+                        >
                           {preset.badge}
                         </span>
                       </div>
-                      <div className="text-[10px] text-[#a1a1aa] mt-1 line-clamp-2 leading-relaxed">
+                      <div className="text-[10px] mt-1 line-clamp-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                         {preset.subtitle}
                       </div>
                       <div className="flex flex-wrap gap-1 mt-1.5">
                         {preset.stages.map((st) => (
                           <span
                             key={st}
-                            className="text-[9px] px-1.5 py-0.5 rounded bg-white/[0.04] text-[#8b8b96]"
+                            className="text-[9px] px-1.5 py-0.5 rounded"
+                            style={{ background: 'var(--bg-surface)', color: 'var(--text-muted)' }}
                           >
                             {st}
                           </span>
@@ -328,10 +361,8 @@ export const CodeModePanel: React.FC = () => {
                   <button
                     key={cat}
                     onClick={() => setActiveHubCategory(cat)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] transition cursor-pointer ${
-                      activeHubCategory === cat
-                        ? 'bg-[#d4b483] text-[#09090b] font-semibold'
-                        : 'bg-[#141418] text-[#a1a1aa] border border-white/[0.07] hover:text-[#f4f4f5]'
+                    className={`px-3 py-1 rounded-full text-[11px] cursor-pointer ${
+                      activeHubCategory === cat ? 'wb-btn-primary' : 'wb-btn-secondary'
                     }`}
                   >
                     {cat}
@@ -339,21 +370,28 @@ export const CodeModePanel: React.FC = () => {
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2.5">
                 {visibleScenes.map((scene) => (
                   <button
                     key={scene.title}
                     onClick={() => dispatchWithPersona(scene.prompt, scene.skill)}
-                    className="text-left p-3.5 rounded-xl bg-[#141418] hover:bg-[#1b1b21] border border-white/[0.07] hover:border-[#d4b483]/35 transition-all group cursor-pointer"
+                    className="wb-card-interactive text-left p-3.5 rounded-[14px] group cursor-pointer"
                   >
                     <div className="flex items-center justify-between mb-2">
-                      <div className="w-8 h-8 rounded-lg bg-[#1b1b21] border border-white/[0.06] flex items-center justify-center group-hover:border-[#d4b483]/30 transition">
+                      <div
+                        className="w-8 h-8 rounded-[9px] flex items-center justify-center"
+                        style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
+                      >
                         {scene.icon}
                       </div>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-[#52525b] group-hover:text-[#d4b483] transition" />
+                      <ArrowUpRight className="w-3.5 h-3.5 opacity-45 group-hover:opacity-100 transition-opacity" style={{ color: 'var(--accent-brass)' }} />
                     </div>
-                    <div className="text-[13px] font-medium text-[#f4f4f5]">{scene.title}</div>
-                    <div className="text-[11px] text-[#a1a1aa] mt-1 leading-relaxed">{scene.desc}</div>
+                    <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {scene.title}
+                    </div>
+                    <div className="text-[11px] mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      {scene.desc}
+                    </div>
                   </button>
                 ))}
               </div>
@@ -546,10 +584,18 @@ export const CodeModePanel: React.FC = () => {
         <div ref={endRef} />
       </div>
 
-      {/* 底部悬浮质感命令栏 */}
-      <form onSubmit={handleSubmit} className="p-4 border-t border-white/[0.07] bg-[#0e0e11]">
-        {voiceTip && <div className="text-[11px] text-[#d4b483] mb-2 px-1">{voiceTip}</div>}
-        <div className="rounded-2xl bg-[#141418] border border-white/[0.10] focus-within:border-[#d4b483]/50 p-3 space-y-2.5 transition">
+      {/* 底部 Apple 毛玻璃悬浮命令栏 */}
+      <form
+        onSubmit={handleSubmit}
+        className="p-4"
+        style={{ background: 'var(--bg-base)', borderTop: '1px solid var(--border-default)' }}
+      >
+        {voiceTip && (
+          <div className="text-[11px] mb-2 px-1" style={{ color: 'var(--accent-brass)' }}>
+            {voiceTip}
+          </div>
+        )}
+        <div className="apple-glass-sheet apple-input rounded-2xl p-3 space-y-2.5">
           <textarea
             value={pendingCodePrompt}
             onChange={(e) => setPendingCodePrompt(e.target.value)}
@@ -562,14 +608,23 @@ export const CodeModePanel: React.FC = () => {
             }}
             rows={2}
             placeholder="描述空间设计意图，或点击麦克风语音下达指令..."
-            className="w-full bg-transparent text-[13px] text-[#f4f4f5] placeholder:text-[#71717a] focus:outline-none resize-none leading-relaxed"
+            className="w-full bg-transparent text-[13px] focus:outline-none resize-none leading-relaxed"
+            style={{ color: 'var(--text-primary)' }}
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.06]">
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pt-2"
+            style={{ borderTop: '1px solid var(--border-subtle)' }}
+          >
             <div className="flex items-center gap-1.5 min-w-0">
               <select
                 value={selectedSkillId}
                 onChange={(e) => setSelectedSkillId(e.target.value)}
-                className="bg-[#1b1b21] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[11px] text-[#d4d4d8] max-w-[165px] focus:outline-none"
+                className="rounded-[9px] px-2.5 py-1 text-[11px] max-w-[160px] focus:outline-none"
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px solid var(--border-default)',
+                  color: 'var(--text-primary)'
+                }}
               >
                 <option value="">Skills：自动智能路由</option>
                 {skills.map((sk) => (
@@ -579,12 +634,16 @@ export const CodeModePanel: React.FC = () => {
                 ))}
               </select>
 
-              <div className="flex items-center gap-1 bg-[#1b1b21] border border-white/[0.08] rounded-lg px-2 py-1">
-                <UserCheck className="w-3 h-3 text-[#d4b483] shrink-0" />
+              <div
+                className="flex items-center gap-1 rounded-[9px] px-2 py-1"
+                style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-default)' }}
+              >
+                <UserCheck className="w-3 h-3 shrink-0" style={{ color: 'var(--accent-brass)' }} />
                 <select
                   value={selectedPersonaId}
                   onChange={(e) => setSelectedPersonaId(e.target.value)}
-                  className="bg-transparent text-[11px] text-[#e4c99b] max-w-[130px] focus:outline-none"
+                  className="bg-transparent text-[11px] max-w-[126px] focus:outline-none"
+                  style={{ color: 'var(--accent-brass)' }}
                 >
                   {DESIGNER_PERSONAS.map((p) => (
                     <option key={p.id || 'default'} value={p.id} className="bg-[#141418] text-[#f4f4f5]">
@@ -595,15 +654,15 @@ export const CodeModePanel: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={toggleVoiceInput}
                 title="中文语音指令"
-                className={`p-2 rounded-lg border transition cursor-pointer ${
+                className={`p-2 rounded-[9px] cursor-pointer ${
                   listening
-                    ? 'bg-rose-500/20 border-rose-400/50 text-rose-300 animate-pulse'
-                    : 'bg-[#1b1b21] hover:bg-[#23232b] border-white/[0.08] text-[#a1a1aa] hover:text-[#f4f4f5]'
+                    ? 'bg-rose-500/20 border border-rose-400/50 text-rose-400 animate-pulse'
+                    : 'wb-btn-secondary'
                 }`}
               >
                 {listening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -613,14 +672,14 @@ export const CodeModePanel: React.FC = () => {
                 disabled={isRunningAgent || !pendingCodePrompt.trim()}
                 onClick={() => buildSceneFromNaturalLanguage(pendingCodePrompt)}
                 title="根据当前描述直接生成毫米级闭合 3D 户型并打开 3D 工作室"
-                className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-40 text-emerald-300 border border-emerald-500/35 text-xs font-medium flex items-center gap-1 transition cursor-pointer"
+                className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] disabled:opacity-40 text-emerald-400 text-xs font-medium flex items-center gap-1 cursor-pointer"
               >
                 <Box className="w-3.5 h-3.5" /> 建 3D
               </button>
               <button
                 type="submit"
                 disabled={isRunningAgent || !pendingCodePrompt.trim()}
-                className="px-4 py-1.5 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] disabled:opacity-40 text-[#09090b] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+                className="wb-btn-primary px-4 py-1.5 rounded-[9px] disabled:opacity-40 text-xs flex items-center gap-1.5 cursor-pointer"
               >
                 <Send className="w-3.5 h-3.5" /> 执行
               </button>

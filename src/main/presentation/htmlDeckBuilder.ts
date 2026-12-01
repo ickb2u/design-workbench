@@ -355,6 +355,14 @@ export function exportPresentationHtml(
     .slide.dark-gallery .gallery-caption.with-minimap { left:160px; }
     .slide.dark-gallery .cap-en { font-size:10px; letter-spacing:.22em; color:var(--accent); text-transform:uppercase; }
     .slide.dark-gallery .cap-zh { font-size:20px; font-weight:500; color:#fff; margin-top:3px; }
+    @page { size: 13.333in 7.5in; margin: 0; }
+    @media print {
+      body { overflow: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .deck { width: auto; height: auto; }
+      .slide { position: relative !important; display: flex !important; width: 1280px; height: 720px; page-break-after: always; break-after: page; overflow: hidden; }
+      .slide:last-child { page-break-after: auto; break-after: auto; }
+      .nav { display: none !important; }
+    }
   </style>
 </head>
 <body>

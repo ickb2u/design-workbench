@@ -50,14 +50,20 @@ export const SettingsModal: React.FC = () => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-xl rounded-2xl bg-[#141418] border border-white/[0.12] shadow-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-white/[0.07] flex items-center justify-between">
-          <div className="flex items-center gap-2.5 text-sm font-medium text-[#f4f4f5]">
-            <Server className="w-4 h-4 text-[#d4b483]" />
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md flex items-center justify-center p-4">
+      <div
+        className="apple-modal-panel w-full max-w-xl rounded-[20px] overflow-hidden"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        <div
+          className="px-6 py-4 flex items-center justify-between"
+          style={{ borderBottom: '1px solid var(--border-default)' }}
+        >
+          <div className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
+            <Server className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
             <span>算力网关与本地桥接配置</span>
           </div>
-          <button onClick={() => setSettingsOpen(false)} className="text-[#a1a1aa] hover:text-[#f4f4f5] cursor-pointer">
+          <button onClick={() => setSettingsOpen(false)} className="wb-btn-secondary p-1.5 rounded-[8px] cursor-pointer">
             <X className="w-4 h-4" />
           </button>
         </div>

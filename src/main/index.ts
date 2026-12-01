@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } from 'electron'
+import { existsSync } from 'fs'
 import { join } from 'path'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
@@ -77,15 +78,32 @@ async function serveAssetPreview(request: Request): Promise<Response> {
   }
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    join(__dirname, '../../build/icon.png'),
+    join(process.resourcesPath || '', 'build/icon.png')
+  ]
+  return candidates.find((p) => existsSync(p))
+}
+
 function createWindow(): void {
+  const iconPath = resolveAppIconPath()
   const mainWindow = new BrowserWindow({
     width: 1480,
     height: 920,
     minWidth: 1180,
     minHeight: 740,
     show: false,
-    backgroundColor: '#0a0b0f',
+    ...(iconPath ? { icon: iconPath } : {}),
+    backgroundColor: '#09090b',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin'
+      ? {
+          trafficLightPosition: { x: 16, y: 17 },
+          vibrancy: 'under-window' as const,
+          visualEffectState: 'active' as const
+        }
+      : {}),
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -233,6 +251,10 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   protocol.registerSchemesAsPrivileged([{ scheme: ASSET_PREVIEW_SCHEME, privileges: { standard: true, secure: true } }])
   app.whenReady().then(() => {
+    const iconPath = resolveAppIconPath()
+    if (process.platform === 'darwin' && iconPath && app.dock) {
+      app.dock.setIcon(nativeImage.createFromPath(iconPath))
+    }
     protocol.handle(ASSET_PREVIEW_SCHEME, serveAssetPreview)
     registerIpcHandlers()
     createWindow()
