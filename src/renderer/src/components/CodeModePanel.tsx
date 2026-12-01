@@ -401,23 +401,44 @@ export const CodeModePanel: React.FC = () => {
           messages.map((msg) => (
             <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'space-y-3'}>
               {msg.role === 'user' ? (
-                <div className="max-w-[84%] rounded-2xl rounded-tr-sm bg-[#23232b] border border-white/[0.08] px-4 py-3 text-[13px] text-[#f4f4f5] leading-relaxed">
+                <div
+                  className="max-w-[84%] rounded-2xl rounded-tr-sm px-4 py-3 text-[13px] leading-relaxed"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    border: '1px solid var(--border-default)',
+                    color: 'var(--text-primary)'
+                  }}
+                >
                   {msg.content}
                 </div>
               ) : (
-                <div className="rounded-2xl bg-[#141418] border border-white/[0.08] p-4 space-y-3.5">
+                <div
+                  className="rounded-2xl p-4 space-y-3.5"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border-default)'
+                  }}
+                >
                   {msg.loadedSkills && (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {msg.loadedSkills.map((sk) => (
                         <span
                           key={sk}
-                          className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-[#1b1b21] text-[#d4b483] border border-[#d4b483]/20"
+                          className="text-[10px] font-mono px-2 py-0.5 rounded-md"
+                          style={{
+                            background: 'var(--accent-brass-soft)',
+                            color: 'var(--accent-brass)',
+                            border: '1px solid var(--accent-brass-border)'
+                          }}
                         >
                           {sk}
                         </span>
                       ))}
                       {msg.simulationStatus && (
-                        <span className="text-[10px] px-2 py-0.5 rounded-md bg-white/[0.04] text-[#a1a1aa]">
+                        <span
+                          className="text-[10px] px-2 py-0.5 rounded-md"
+                          style={{ background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
+                        >
                           {msg.simulationStatus === 'live' ? 'Live 真实网关' : 'Mock 演练'}
                         </span>
                       )}
@@ -425,10 +446,17 @@ export const CodeModePanel: React.FC = () => {
                   )}
 
                   {msg.steps && (
-                    <div className="space-y-1.5 bg-[#0e0e11] rounded-xl p-3 border border-white/[0.06] font-mono text-[11px] text-[#a1a1aa]">
+                    <div
+                      className="space-y-1.5 rounded-xl p-3 font-mono text-[11px]"
+                      style={{
+                        background: 'var(--bg-base)',
+                        border: '1px solid var(--border-subtle)',
+                        color: 'var(--text-secondary)'
+                      }}
+                    >
                       {msg.steps.map((st, idx) => (
                         <div key={idx} className="flex items-start gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#6ee7b7] shrink-0 mt-0.5" />
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
                           <span>{st}</span>
                         </div>
                       ))}
@@ -436,40 +464,48 @@ export const CodeModePanel: React.FC = () => {
                   )}
 
                   {msg.qaReport && (
-                    <div className="rounded-xl bg-[#0e0e11] border border-[#6ee7b7]/25 p-3 space-y-1.5">
+                    <div
+                      className="rounded-xl p-3 space-y-1.5"
+                      style={{
+                        background: 'var(--bg-base)',
+                        border: '1px solid rgba(16, 185, 129, 0.30)'
+                      }}
+                    >
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#6ee7b7] flex items-center gap-1.5">
+                        <span className="font-medium text-emerald-500 flex items-center gap-1.5">
                           <ShieldCheck className="w-3.5 h-3.5" />
                           一致性 QA 复检：{msg.qaReport.passed ? '通过' : '需关注'}
                         </span>
-                        <span className="font-mono text-[10px] text-[#a1a1aa]">
+                        <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
                           自动修图重试 {msg.qaReport.retries} 次
                         </span>
                       </div>
-                      <div className="space-y-1 text-[11px] text-[#a1a1aa]">
+                      <div className="space-y-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                         {msg.qaReport.checks.map((c, idx) => (
                           <div key={idx}>
-                            · <span className="text-[#e4e4e7]">{c.item}</span> — {c.detail}
+                            · <span style={{ color: 'var(--text-primary)' }}>{c.item}</span> — {c.detail}
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
 
-                  <p className="text-[13px] text-[#e4e4e7] leading-relaxed">{msg.content}</p>
+                  <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                    {msg.content}
+                  </p>
 
                   {msg.images && msg.images.length > 0 && (
                     <div className="space-y-2.5 pt-1">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-[#a1a1aa]">产出 {msg.images.length} 张空间效果图</span>
+                        <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          产出 {msg.images.length} 张空间效果图
+                        </span>
                         <div className="flex items-center gap-1.5">
                           {msg.images.length >= 2 && (
                             <button
                               onClick={() => setCompareMsgId((prev) => (prev === msg.id ? null : msg.id))}
-                              className={`text-[11px] px-2 py-1 rounded-lg border flex items-center gap-1 transition cursor-pointer ${
-                                compareMsgId === msg.id
-                                  ? 'bg-[#d4b483]/20 text-[#e4c99b] border-[#d4b483]/45'
-                                  : 'bg-[#1b1b21] text-[#d4d4d8] border-white/[0.08] hover:text-white'
+                              className={`text-[11px] px-2 py-1 rounded-lg flex items-center gap-1 cursor-pointer ${
+                                compareMsgId === msg.id ? 'wb-btn-primary' : 'wb-btn-secondary'
                               }`}
                             >
                               <Columns2 className="w-3 h-3" /> {compareMsgId === msg.id ? '退出对比' : '左右拉帘对比'}
@@ -477,7 +513,7 @@ export const CodeModePanel: React.FC = () => {
                           )}
                           <button
                             onClick={() => syncAllImagesToCanvas(msg.images!)}
-                            className="text-[11px] px-2.5 py-1 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] text-[#09090b] font-medium flex items-center gap-1 transition cursor-pointer"
+                            className="wb-btn-primary text-[11px] px-2.5 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
                           >
                             <Layers className="w-3 h-3" /> 全部同步至画布
                           </button>
@@ -485,7 +521,10 @@ export const CodeModePanel: React.FC = () => {
                       </div>
 
                       {compareMsgId === msg.id && msg.images.length >= 2 && (
-                        <div className="space-y-1.5 rounded-xl bg-[#09090b] border border-[#d4b483]/35 p-2">
+                        <div
+                          className="space-y-1.5 rounded-xl p-2"
+                          style={{ background: 'var(--bg-canvas)', border: '1px solid var(--accent-brass-border)' }}
+                        >
                           <div className="relative h-48 rounded-lg overflow-hidden select-none">
                             <img
                               src={msg.images[1].url}
@@ -503,8 +542,8 @@ export const CodeModePanel: React.FC = () => {
                               />
                             </div>
                             <div
-                              className="absolute top-0 bottom-0 w-0.5 bg-[#d4b483] shadow-[0_0_8px_rgba(212,180,131,0.9)] pointer-events-none"
-                              style={{ left: `${comparePos}%` }}
+                              className="absolute top-0 bottom-0 w-0.5 shadow-[0_0_8px_rgba(212,180,131,0.9)] pointer-events-none"
+                              style={{ left: `${comparePos}%`, background: 'var(--accent-brass)' }}
                             />
                             <span className="absolute left-2 top-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-[#e4c99b]">
                               A · {msg.images[0].title}
@@ -528,13 +567,16 @@ export const CodeModePanel: React.FC = () => {
                         {msg.images.map((img) => (
                           <div
                             key={img.id}
-                            className="group relative rounded-xl overflow-hidden border border-white/[0.08] bg-[#09090b]"
+                            className="group relative rounded-xl overflow-hidden"
+                            style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
                           >
                             <img src={img.url} alt={img.title} className="w-full h-28 object-cover" />
-                            <div className="px-2.5 py-1.5 text-[11px] text-[#d4d4d8] truncate">{img.title}</div>
+                            <div className="px-2.5 py-1.5 text-[11px] truncate" style={{ color: 'var(--text-primary)' }}>
+                              {img.title}
+                            </div>
                             <button
                               onClick={() => syncImageToCanvas(img)}
-                              className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 px-2 py-1 rounded-md bg-[#09090b]/85 border border-[#d4b483]/40 text-[10px] text-[#e4c99b] font-medium backdrop-blur transition cursor-pointer"
+                              className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 px-2 py-1 rounded-md bg-black/80 border border-[#d4b483]/50 text-[10px] text-[#f3dfb8] font-medium backdrop-blur transition-opacity cursor-pointer"
                             >
                               送入画布 →
                             </button>
@@ -551,27 +593,30 @@ export const CodeModePanel: React.FC = () => {
 
         {/* 流式实时执行卡片 */}
         {isRunningAgent && (
-          <div className="rounded-2xl bg-[#141418] border border-[#d4b483]/30 p-4 space-y-3">
+          <div
+            className="rounded-2xl p-4 space-y-3"
+            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-brass-border)' }}
+          >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs text-[#e4c99b] font-medium">
-                <Loader2 className="w-4 h-4 animate-spin text-[#d4b483]" />
+              <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--accent-brass)' }}>
+                <Loader2 className="w-4 h-4 animate-spin" />
                 <span>{latestProgress?.message || '正在调度技能路由与 DeepSeek Harness...'}</span>
               </div>
               <button
                 onClick={cancelActiveAgentTask}
-                className="px-2.5 py-1 rounded-lg bg-[#1b1b21] hover:bg-rose-500/20 text-[#f87171] border border-white/[0.08] text-[11px] flex items-center gap-1 cursor-pointer"
+                className="wb-btn-secondary px-2.5 py-1 rounded-lg hover:bg-rose-500/20 text-rose-500 text-[11px] flex items-center gap-1 cursor-pointer"
               >
                 <Square className="w-2.5 h-2.5 fill-current" /> 停止
               </button>
             </div>
-            <div className="w-full h-1 rounded-full bg-white/[0.07] overflow-hidden">
+            <div className="w-full h-1 rounded-full overflow-hidden" style={{ background: 'var(--bg-surface)' }}>
               <div
-                className="h-full bg-[#d4b483] transition-all duration-300"
-                style={{ width: `${latestProgress?.progress ?? 12}%` }}
+                className="h-full transition-all duration-300"
+                style={{ width: `${latestProgress?.progress ?? 12}%`, background: 'var(--accent-brass)' }}
               />
             </div>
             {liveProgressEvents.length > 0 && (
-              <div className="space-y-1 font-mono text-[10px] text-[#a1a1aa]">
+              <div className="space-y-1 font-mono text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                 {liveProgressEvents.map((ev, i) => (
                   <div key={i} className="truncate">
                     [{ev.progress}%] {ev.message}
@@ -646,7 +691,7 @@ export const CodeModePanel: React.FC = () => {
                   style={{ color: 'var(--accent-brass)' }}
                 >
                   {DESIGNER_PERSONAS.map((p) => (
-                    <option key={p.id || 'default'} value={p.id} className="bg-[#141418] text-[#f4f4f5]">
+                    <option key={p.id || 'default'} value={p.id}>
                       {p.label}
                     </option>
                   ))}

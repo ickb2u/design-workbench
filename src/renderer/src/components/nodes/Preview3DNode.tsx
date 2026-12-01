@@ -28,69 +28,78 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
   }
 
   return (
-    <div className="wb-node w-[316px] overflow-hidden text-[#f4f4f5]">
+    <div className="wb-node w-[316px] overflow-hidden" style={{ color: 'var(--text-primary)' }}>
       <Handle
         id="in:planAsset"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[var(--bg-elevated)]"
       />
 
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#f4f4f5]">
-          <span className="w-2 h-2 rounded-full bg-[#6ee7b7]" />
-          <Box className="w-3.5 h-3.5 text-[#a1a1aa]" />
+      <div
+        className="flex items-center justify-between px-3.5 py-2.5"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          <Box className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
           <span>{(data.label as string) || '3D 预览轻建模'}</span>
         </div>
-        <span className="text-[10px] font-mono text-[#a1a1aa]">
+        <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
           {sceneRef ? `scene@${sceneRef.sceneRevision}` : '待建模'}
         </span>
       </div>
 
       <div className="p-3.5 space-y-3">
-        <div className="rounded-lg bg-[#0e0e11] border border-white/[0.06] px-2.5 py-1.5 text-[10px] flex items-center justify-between">
-          <span className="text-[#a1a1aa] flex items-center gap-1.5 truncate">
-            <Link2 className="w-3 h-3 text-[#5eead4] shrink-0" />
+        <div
+          className="rounded-lg px-2.5 py-1.5 text-[10px] flex items-center justify-between"
+          style={{ background: 'var(--bg-base)', border: '1px solid var(--border-subtle)' }}
+        >
+          <span className="flex items-center gap-1.5 truncate" style={{ color: 'var(--text-secondary)' }}>
+            <Link2 className="w-3 h-3 text-teal-400 shrink-0" />
             {upstreamPlan ? `源图：${upstreamPlan.sourceLabel}` : '未连接上游 planAsset'}
           </span>
           {upstreamPlan && (
-            <span className="font-mono text-[#5eead4] shrink-0 ml-1">
+            <span className="font-mono text-teal-500 shrink-0 ml-1">
               cal@{upstreamPlan.ref.calibrationRevision ?? 0}
             </span>
           )}
         </div>
 
-        <div className="h-30 rounded-xl bg-[#09090b] border border-white/[0.07] relative flex items-center justify-center overflow-hidden">
+        <div
+          className="h-30 rounded-xl relative flex items-center justify-center overflow-hidden"
+          style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-default)' }}
+        >
           {thumbnailUrl ? (
             <img src={thumbnailUrl} alt="3D 白模缩略图" className="w-full h-28 object-cover" />
           ) : (
             <svg viewBox="0 0 220 110" className="w-full h-28">
               <polygon
                 points="110,16 190,46 110,76 30,46"
-                fill="rgba(212,180,131,0.06)"
-                stroke="rgba(212,180,131,0.45)"
+                fill="rgba(212,180,131,0.08)"
+                stroke="rgba(180,140,86,0.55)"
                 strokeWidth="1.1"
               />
               <polygon
                 points="30,46 110,76 110,98 30,68"
-                fill="rgba(212,180,131,0.11)"
-                stroke="rgba(212,180,131,0.32)"
+                fill="rgba(212,180,131,0.14)"
+                stroke="rgba(180,140,86,0.42)"
                 strokeWidth="1"
               />
               <polygon
                 points="190,46 110,76 110,98 190,68"
-                fill="rgba(255,255,255,0.03)"
-                stroke="rgba(212,180,131,0.32)"
+                fill="rgba(180,140,86,0.05)"
+                stroke="rgba(180,140,86,0.42)"
                 strokeWidth="1"
               />
-              <text x="110" y="52" textAnchor="middle" fill="#d4b483" fontSize="10" fontFamily="monospace">
+              <text x="110" y="52" textAnchor="middle" fill="var(--accent-brass)" fontSize="10" fontFamily="monospace">
                 H={wallHeight}mm · {boxes.length} Box
               </text>
             </svg>
           )}
           <button
             onClick={() => openStudio3D(id)}
-            className="nodrag absolute bottom-2 right-2 px-2.5 py-1 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] text-[10px] text-[#09090b] font-semibold flex items-center gap-1 shadow-lg transition cursor-pointer"
+            className="nodrag wb-btn-primary absolute bottom-2 right-2 px-2.5 py-1 rounded-lg text-[10px] flex items-center gap-1 shadow-lg cursor-pointer"
           >
             <Maximize2 className="w-3 h-3" /> 展开 3D 工作室
           </button>
@@ -98,8 +107,10 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
 
         <div className="space-y-1">
           <div className="flex items-center justify-between text-[11px]">
-            <span className="text-[#a1a1aa]">默认层高</span>
-            <span className="font-mono tabular-nums text-[#d4b483]">{wallHeight} mm</span>
+            <span style={{ color: 'var(--text-secondary)' }}>默认层高</span>
+            <span className="font-mono tabular-nums" style={{ color: 'var(--accent-brass)' }}>
+              {wallHeight} mm
+            </span>
           </div>
           <input
             type="range"
@@ -114,7 +125,15 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
 
         <div className="flex flex-wrap gap-1">
           {boxes.map((b, i) => (
-            <span key={i} className="text-[10px] px-2 py-0.5 rounded-md bg-[#1b1b21] text-[#d4d4d8] border border-white/[0.06]">
+            <span
+              key={i}
+              className="text-[10px] px-2 py-0.5 rounded-md"
+              style={{
+                background: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+                border: '1px solid var(--border-subtle)'
+              }}
+            >
               {b}
             </span>
           ))}
@@ -127,7 +146,7 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
               const found = renderBundles.find((b) => b.ref.bundleId === e.target.value)
               updateNodeData(id, { renderBundleRef: found?.ref })
             }}
-            className="nodrag w-full bg-[#0e0e11] border border-white/[0.08] rounded-lg px-2 py-1.5 text-[10px] text-[#d4d4d8]"
+            className="nodrag apple-input w-full rounded-lg px-2 py-1.5 text-[10px]"
           >
             <option value="">选择输出机位包 (RenderBundle)...</option>
             {renderBundles.map((item) => (
@@ -138,13 +157,16 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
           </select>
         )}
 
-        <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+        <div
+          className="flex items-center justify-between pt-2"
+          style={{ borderTop: '1px solid var(--border-subtle)' }}
+        >
           <div className="flex items-center gap-1">
             {['餐桌', '双人床', '衣柜'].map((item) => (
               <button
                 key={item}
                 onClick={() => addFurniture(item)}
-                className="nodrag text-[10px] px-2 py-1 rounded-md bg-[#1b1b21] hover:bg-[#23232b] text-[#a1a1aa] hover:text-[#f4f4f5] flex items-center gap-0.5 transition cursor-pointer"
+                className="nodrag wb-btn-secondary text-[10px] px-2 py-1 rounded-md flex items-center gap-0.5 cursor-pointer"
               >
                 <Plus className="w-2.5 h-2.5" /> {item}
               </button>
@@ -154,8 +176,8 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
             <span
               className={`text-[10px] px-1.5 py-0.5 rounded font-mono ${
                 matchedBundleStatus === 'current'
-                  ? 'bg-[#6ee7b7]/15 text-[#6ee7b7]'
-                  : 'bg-amber-500/15 text-amber-300'
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : 'bg-amber-500/15 text-amber-500'
               }`}
             >
               {matchedBundleStatus}
@@ -169,14 +191,14 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
         type="source"
         position={Position.Right}
         style={{ top: '34%' }}
-        className="!w-3 !h-3 !bg-[#6ee7b7] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#6ee7b7] !border-2 !border-[var(--bg-elevated)]"
       />
       <Handle
         id="out:renderBundle"
         type="source"
         position={Position.Right}
         style={{ top: '70%' }}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

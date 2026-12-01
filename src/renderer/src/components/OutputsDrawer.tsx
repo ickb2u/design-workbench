@@ -27,9 +27,11 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
   if (!open) return null
 
   return (
-    <div className="apple-drawer-right fixed inset-y-0 right-0 z-40 w-[360px] flex flex-col">
+    <div className="fixed inset-0 z-40 flex justify-end">
+      <div className="fixed inset-0 bg-black/35 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="apple-drawer-right relative z-10 h-full w-[360px] flex flex-col">
       <div
-        className="h-13 px-4 flex items-center justify-between"
+        className="h-[52px] shrink-0 px-4 flex items-center justify-between"
         style={{ borderBottom: '1px solid var(--border-default)' }}
       >
         <div className="flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -122,6 +124,7 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
             </div>
           ))
         )}
+      </div>
       </div>
     </div>
   )

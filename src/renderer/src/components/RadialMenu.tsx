@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useEffect } from 'react'
+import { createPortal } from 'react-dom'
 import { Image as ImageIcon, Sparkles, Box, Sun, Camera, Film, Layers } from 'lucide-react'
 import { CustomNodeType } from '../types/workbench'
 
@@ -21,8 +22,21 @@ const ITEMS: Array<{ type: CustomNodeType; label: string; icon: React.ReactNode 
 
 export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose }) => {
   const radius = 94
+  const pad = 148
+  const clampedX =
+    typeof window !== 'undefined' ? Math.max(pad, Math.min(window.innerWidth - pad, x)) : x
+  const clampedY =
+    typeof window !== 'undefined' ? Math.max(pad + 20, Math.min(window.innerHeight - pad, y)) : y
 
-  return (
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
+  return createPortal(
     <div
       className="fixed inset-0 z-50"
       onClick={onClose}
@@ -31,7 +45,7 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
         onClose()
       }}
     >
-      <div className="absolute" style={{ left: x, top: y }} onClick={(e) => e.stopPropagation()}>
+      <div className="absolute" style={{ left: clampedX, top: clampedY }} onClick={(e) => e.stopPropagation()}>
         <div
           className="apple-glass-sheet absolute -translate-x-1/2 -translate-y-1/2 w-14 h-14 rounded-full flex items-center justify-center text-[10px] text-center leading-tight pointer-events-none"
           style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
@@ -44,21 +58,26 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
           const dx = Math.cos(angle) * radius
           const dy = Math.sin(angle) * radius
           return (
-            <button
+            <div
               key={item.type}
-              onClick={() => {
-                onSelect(item.type)
-                onClose()
-              }}
+              className="absolute"
               style={{ transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))` }}
-              className="apple-glass-sheet wb-btn-secondary absolute px-3 py-1.5 rounded-full flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
             >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
+              <button
+                onClick={() => {
+                  onSelect(item.type)
+                  onClose()
+                }}
+                className="apple-glass-sheet wb-btn-secondary px-3 py-1.5 rounded-full flex items-center gap-1.5 text-xs whitespace-nowrap cursor-pointer"
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            </div>
           )
         })}
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

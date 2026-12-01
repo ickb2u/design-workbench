@@ -67,21 +67,26 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
   }
 
   return (
-    <div className="wb-node w-[314px] overflow-hidden text-[#f4f4f5]">
+    <div className="wb-node w-[314px] overflow-hidden" style={{ color: 'var(--text-primary)' }}>
       <Handle
         id="in:renderBundle"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
       />
 
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#f4f4f5]">
-          <span className="w-2 h-2 rounded-full bg-[#d4b483]" />
-          <Film className="w-3.5 h-3.5 text-[#a1a1aa]" />
+      <div
+        className="flex items-center justify-between px-3.5 py-2.5"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <span className="w-2 h-2 rounded-full" style={{ background: 'var(--accent-brass)' }} />
+          <Film className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
           <span>{(data.label as string) || '分镜板 · 剪映成片'}</span>
         </div>
-        <span className="text-[10px] font-mono text-[#a1a1aa]">{gridMode} 拆切</span>
+        <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+          {gridMode} 拆切
+        </span>
       </div>
 
       <div className="p-3.5 space-y-3 text-[11px]">
@@ -91,7 +96,12 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
             return (
               <div
                 key={idx}
-                className="h-12 rounded-lg bg-[#09090b] border border-white/[0.07] flex items-center justify-center text-[10px] text-[#71717a] overflow-hidden"
+                className="h-12 rounded-lg flex items-center justify-center text-[10px] overflow-hidden"
+                style={{
+                  background: 'var(--bg-canvas)',
+                  border: '1px solid var(--border-default)',
+                  color: 'var(--text-muted)'
+                }}
               >
                 {asset?.previewUrl ? (
                   <img src={asset.previewUrl} alt={asset.name} className="w-full h-full object-cover" />
@@ -103,7 +113,10 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
           })}
         </div>
 
-        <label className="nodrag flex items-center justify-between text-[#d4d4d8] cursor-pointer">
+        <label
+          className="nodrag flex items-center justify-between cursor-pointer"
+          style={{ color: 'var(--text-primary)' }}
+        >
           <span>统一植入漫游人物</span>
           <input
             type="checkbox"
@@ -113,18 +126,26 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
           />
         </label>
 
-        <div className="flex items-center justify-between text-[10px] text-[#a1a1aa]">
+        <div className="flex items-center justify-between text-[10px]" style={{ color: 'var(--text-secondary)' }}>
           <span>模型：{videoModel}</span>
           <button
             onClick={handleMimicVideo}
-            className="nodrag px-2 py-1 rounded-md bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.07] text-[#d4b483] flex items-center gap-1 transition cursor-pointer"
+            className="nodrag wb-btn-secondary px-2 py-1 rounded-md flex items-center gap-1 cursor-pointer"
+            style={{ color: 'var(--accent-brass)' }}
           >
             <Clapperboard className="w-3 h-3" /> 仿视频拆解
           </button>
         </div>
 
         {mimicBreakdown.length > 0 && (
-          <div className="rounded-lg bg-[#0e0e11] border border-white/[0.06] p-2 space-y-1 text-[10px] text-[#a1a1aa]">
+          <div
+            className="rounded-lg p-2 space-y-1 text-[10px]"
+            style={{
+              background: 'var(--bg-base)',
+              border: '1px solid var(--border-subtle)',
+              color: 'var(--text-secondary)'
+            }}
+          >
             {mimicBreakdown.map((line, i) => (
               <div key={i}>{line}</div>
             ))}
@@ -134,14 +155,14 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
         <button
           onClick={handleExportJianying}
           disabled={exporting}
-          className="nodrag w-full py-2 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] disabled:opacity-50 text-[#09090b] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
+          className="nodrag wb-btn-primary w-full py-2 rounded-lg disabled:opacity-50 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
         >
           {exporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
           {exporting ? '正在生成剪映草稿...' : '批量生视频 + 写入剪映草稿'}
         </button>
 
         {draftResult && (
-          <div className="text-[10px] text-[#6ee7b7] flex items-start gap-1.5">
+          <div className="text-[10px] text-emerald-500 flex items-start gap-1.5">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span className="break-all">{draftResult}</span>
           </div>
@@ -152,7 +173,7 @@ export const StoryboardNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:renderBundle"
         type="source"
         position={Position.Right}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

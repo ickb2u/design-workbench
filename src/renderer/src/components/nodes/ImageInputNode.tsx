@@ -38,29 +38,38 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
   }
 
   return (
-    <div className="wb-node w-[288px] overflow-hidden text-[#f4f4f5]">
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#f4f4f5]">
+    <div className="wb-node w-[288px] overflow-hidden" style={{ color: 'var(--text-primary)' }}>
+      <div
+        className="flex items-center justify-between px-3.5 py-2.5"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2 text-xs font-medium">
           <span className="w-2 h-2 rounded-full bg-[#5eead4]" />
-          <ImageIcon className="w-3.5 h-3.5 text-[#a1a1aa]" />
+          <ImageIcon className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
           <span>{(data.label as string) || '平面图输入'}</span>
         </div>
         <button
           onClick={() => sendNodeToCode(title, previewUrl)}
-          className="nodrag text-[10px] px-2 py-0.5 rounded-md bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.08] text-[#d4b483] flex items-center gap-1 transition cursor-pointer"
+          className="nodrag wb-btn-secondary text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer"
+          style={{ color: 'var(--accent-brass)' }}
         >
           <Send className="w-2.5 h-2.5" /> 回传
         </button>
       </div>
 
       <div className="p-3.5 space-y-3">
-        <div className="h-32 rounded-xl bg-[#09090b] border border-white/[0.07] flex items-center justify-center overflow-hidden relative">
+        <div
+          className="h-32 rounded-xl flex items-center justify-center overflow-hidden relative"
+          style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-default)' }}
+        >
           {previewUrl ? (
             <img src={previewUrl} alt={title} className="w-full h-full object-cover" />
           ) : (
             <div className="text-center px-3">
-              <div className="text-xs text-[#d4d4d8]">{title}</div>
-              <div className="text-[10px] text-[#71717a] mt-1">CAD 平面图 / 白模 / 意向参考图</div>
+              <div className="text-xs" style={{ color: 'var(--text-primary)' }}>{title}</div>
+              <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                CAD 平面图 / 白模 / 意向参考图
+              </div>
             </div>
           )}
           {annotations.length > 0 && (
@@ -77,14 +86,20 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
           )}
         </div>
 
-        <div className="rounded-lg bg-[#0e0e11] border border-white/[0.06] p-2 space-y-1.5">
+        <div
+          className="rounded-lg p-2 space-y-1.5"
+          style={{ background: 'var(--bg-base)', border: '1px solid var(--border-subtle)' }}
+        >
           <div className="flex items-center justify-between text-[10px]">
-            <span className="text-[#a1a1aa] flex items-center gap-1.5">
-              <Link2 className="w-3 h-3 text-[#5eead4]" />
+            <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+              <Link2 className="w-3 h-3 text-teal-400" />
               {planAssetRef ? `已绑定 ${planAssetRef.assetId.slice(0, 12)}` : '未绑定 PlanAsset'}
             </span>
             {planAssetRef && (
-              <span className="px-1.5 py-0.5 rounded bg-[#1b1b21] text-[#5eead4] font-mono">
+              <span
+                className="px-1.5 py-0.5 rounded text-teal-500 font-mono"
+                style={{ background: 'var(--bg-surface)' }}
+              >
                 cal@{planAssetRef.calibrationRevision ?? 0}
               </span>
             )}
@@ -95,7 +110,7 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
               onChange={(e) => {
                 if (e.target.value) bindPlanAssetToNode(id, e.target.value)
               }}
-              className="nodrag w-full bg-[#141418] border border-white/[0.08] rounded-md px-2 py-1 text-[10px] text-[#d4d4d8]"
+              className="nodrag apple-input w-full rounded-md px-2 py-1 text-[10px]"
             >
               <option value="">重新绑定项目平面图...</option>
               {bindablePlans.map((asset) => (
@@ -113,7 +128,7 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
               <button
                 key={preset.label}
                 onClick={() => handleAddAnnotation(preset.tag)}
-                className="nodrag text-[10px] px-1.5 py-0.5 rounded bg-[#141418] hover:bg-[#d4b483]/20 border border-white/[0.08] hover:border-[#d4b483]/40 text-[#d4d4d8] hover:text-[#f4e4c7] transition cursor-pointer"
+                className="nodrag wb-btn-secondary text-[10px] px-1.5 py-0.5 rounded cursor-pointer"
               >
                 + {preset.label}
               </button>
@@ -124,26 +139,27 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => handleAddAnnotation()}
-                className="nodrag text-[10px] px-2 py-1 rounded-lg bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.07] text-[#d4d4d8] flex items-center gap-1 transition cursor-pointer"
+                className="nodrag wb-btn-secondary text-[10px] px-2 py-1 rounded-lg flex items-center gap-1 cursor-pointer"
               >
-                <Tag className="w-3 h-3 text-rose-400" /> 红字
+                <Tag className="w-3 h-3 text-rose-500" /> 红字
               </button>
               <button
                 onClick={() => handleAddAnnotation('一键清空旧家具还原空房')}
-                className="nodrag text-[10px] px-2 py-1 rounded-lg bg-[#1b1b21] hover:bg-[#23232b] border border-white/[0.07] text-[#e4c99b] transition cursor-pointer"
+                className="nodrag wb-btn-secondary text-[10px] px-2 py-1 rounded-lg cursor-pointer"
+                style={{ color: 'var(--accent-brass)' }}
               >
                 清空旧家具
               </button>
               {annotations.length > 0 && (
                 <button
                   onClick={handleClearAnnotations}
-                  className="nodrag text-[10px] px-1.5 py-1 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-[#a1a1aa] hover:text-rose-300 transition cursor-pointer"
+                  className="nodrag wb-btn-secondary text-[10px] px-1.5 py-1 rounded-lg hover:text-rose-500 cursor-pointer"
                 >
                   清空
                 </button>
               )}
             </div>
-            <span className="text-[10px] text-[#5eead4] font-mono">planAsset →</span>
+            <span className="text-[10px] text-teal-500 font-mono">planAsset →</span>
           </div>
         </div>
       </div>
@@ -152,7 +168,7 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:planAsset"
         type="source"
         position={Position.Right}
-        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

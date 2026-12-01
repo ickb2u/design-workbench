@@ -20,7 +20,11 @@ import { CameraNode } from './nodes/CameraNode'
 import { StoryboardNode } from './nodes/StoryboardNode'
 import { SkillPipelineNode } from './nodes/SkillPipelineNode'
 
-const CanvasInner: React.FC = () => {
+interface CanvasWorkspaceProps {
+  isLightSkin?: boolean
+}
+
+const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) => {
   const {
     nodes,
     edges,
@@ -67,22 +71,24 @@ const CanvasInner: React.FC = () => {
   }
 
   return (
-    <div className="relative w-full h-full bg-[#09090b]">
-      {/* 极简浮动工具条 */}
-      <div className="absolute top-3.5 left-3.5 right-3.5 z-10 flex items-center justify-between pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#141418]/92 backdrop-blur-md border border-white/[0.08] shadow-xl">
-          <span className="text-[11px] text-[#71717a] px-2">右键呼出径向菜单</span>
-          <div className="h-3.5 w-px bg-white/[0.08] mx-0.5" />
+    <div className="relative w-full h-full" style={{ background: 'var(--bg-canvas)' }}>
+      {/* 极简 Apple 毛玻璃浮动工具条 */}
+      <div className="absolute top-3.5 left-3.5 right-3.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
+        <div className="apple-glass-sheet pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-xl">
+          <span className="text-[11px] px-2 whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+            右键呼出径向菜单
+          </span>
+          <div className="h-3.5 w-px mx-0.5" style={{ background: 'var(--border-default)' }} />
           {[
-            { type: 'preview3d' as const, label: '3D 预览', icon: <Box className="w-3.5 h-3.5 text-[#6ee7b7]" />, x: 240 },
-            { type: 'aiGenerate' as const, label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5 text-[#d4b483]" />, x: 420 },
-            { type: 'skillPipeline' as const, label: '5步流水线', icon: <Layers className="w-3.5 h-3.5 text-[#a1a1aa]" />, x: 560 },
-            { type: 'storyboard' as const, label: '分镜剪映', icon: <Film className="w-3.5 h-3.5 text-[#a1a1aa]" />, x: 760 }
+            { type: 'preview3d' as const, label: '3D 预览', icon: <Box className="w-3.5 h-3.5 text-emerald-400" />, x: 240 },
+            { type: 'aiGenerate' as const, label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />, x: 420 },
+            { type: 'skillPipeline' as const, label: '5步流水线', icon: <Layers className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />, x: 560 },
+            { type: 'storyboard' as const, label: '分镜剪映', icon: <Film className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />, x: 760 }
           ].map((btn) => (
             <button
               key={btn.type}
               onClick={() => addNodeAt(btn.type, { x: btn.x, y: 260 })}
-              className="text-[11px] px-2.5 py-1 rounded-lg hover:bg-[#1b1b21] text-[#d4d4d8] hover:text-[#f4f4f5] flex items-center gap-1.5 transition cursor-pointer"
+              className="wb-tool-item text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap cursor-pointer"
             >
               {btn.icon}
               <span>{btn.label}</span>
@@ -91,7 +97,10 @@ const CanvasInner: React.FC = () => {
         </div>
 
         <div className="pointer-events-auto flex items-center gap-2">
-          <div className="hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#141418]/92 border border-white/[0.08] text-[10px] font-mono text-[#a1a1aa]">
+          <div
+            className="apple-glass-sheet hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl text-[10px] font-mono"
+            style={{ color: 'var(--text-secondary)' }}
+          >
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-[#5eead4]" /> planAsset
             </span>
@@ -99,15 +108,19 @@ const CanvasInner: React.FC = () => {
               <span className="w-2 h-2 rounded-full bg-[#6ee7b7]" /> scene
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#d4b483]" /> renderBundle
+              <span className="w-2 h-2 rounded-full" style={{ background: 'var(--accent-brass)' }} /> renderBundle
             </span>
           </div>
 
           <button
             onClick={handleSave}
-            className="px-3.5 py-1.5 rounded-xl bg-[#141418]/92 hover:bg-[#1b1b21] border border-white/[0.10] text-xs text-[#f4f4f5] flex items-center gap-1.5 shadow-xl transition cursor-pointer"
+            className="apple-glass-sheet wb-btn-secondary px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
           >
-            {savedToast ? <Check className="w-3.5 h-3.5 text-[#6ee7b7]" /> : <Save className="w-3.5 h-3.5 text-[#d4b483]" />}
+            {savedToast ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Save className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+            )}
             <span>{savedToast ? '已原子保存' : '保存画布'}</span>
           </button>
         </div>
@@ -115,10 +128,13 @@ const CanvasInner: React.FC = () => {
 
       {/* 错连端口拒绝提示条 */}
       {connectionError && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2.5 rounded-xl bg-[#1c1315]/95 border border-rose-500/40 text-xs text-rose-200 shadow-2xl flex items-center gap-2.5 backdrop-blur-md">
-          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+        <div
+          className="apple-glass-sheet absolute top-16 left-1/2 -translate-x-1/2 z-20 px-4 py-2.5 rounded-xl border-rose-500/45 text-xs flex items-center gap-2.5"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0" />
           <span>{connectionError}</span>
-          <button onClick={clearConnectionError} className="text-rose-300 hover:text-white cursor-pointer">
+          <button onClick={clearConnectionError} className="opacity-70 hover:opacity-100 cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -133,15 +149,20 @@ const CanvasInner: React.FC = () => {
         onConnect={onConnect}
         onPaneContextMenu={handlePaneContextMenu}
         fitView
-        colorMode="dark"
+        colorMode={isLightSkin ? 'light' : 'dark'}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1} color="#27272a" />
+        <Background
+          variant={BackgroundVariant.Dots}
+          gap={24}
+          size={1.2}
+          color={isLightSkin ? 'rgba(24, 24, 27, 0.22)' : 'rgba(255, 255, 255, 0.14)'}
+        />
         <Controls />
         <MiniMap
           nodeColor={(n) => {
-            if (n.type === 'preview3d') return '#6ee7b7'
-            if (n.type === 'imageInput') return '#5eead4'
-            return '#d4b483'
+            if (n.type === 'preview3d') return '#34d399'
+            if (n.type === 'imageInput') return '#2dd4bf'
+            return isLightSkin ? '#9a7340' : '#d4b483'
           }}
         />
       </ReactFlow>
@@ -156,23 +177,36 @@ const CanvasInner: React.FC = () => {
       )}
 
       {/* 底部画布快捷键提示条 */}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 px-3.5 py-1.5 rounded-full bg-[#111115]/85 backdrop-blur-md border border-white/[0.08] text-[10px] text-[#a1a1aa]">
-        <span><strong className="text-[#d4b483]">右键 / 双击</strong> 添加节点</span>
+      <div
+        className="apple-glass-sheet pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 px-3.5 py-1.5 rounded-full text-[10px] whitespace-nowrap"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        <span>
+          <strong style={{ color: 'var(--accent-brass)' }}>右键 / 双击</strong> 添加节点
+        </span>
         <span>·</span>
-        <span><strong className="text-[#e4e4e7]">滚轮</strong> 缩放</span>
+        <span>
+          <strong style={{ color: 'var(--text-primary)' }}>滚轮</strong> 缩放
+        </span>
         <span>·</span>
-        <span><strong className="text-[#e4e4e7]">空格+拖拽</strong> 平移</span>
+        <span>
+          <strong style={{ color: 'var(--text-primary)' }}>空格+拖拽</strong> 平移
+        </span>
         <span>·</span>
-        <span><strong className="text-[#e4e4e7]">Delete</strong> 删除选中</span>
+        <span>
+          <strong style={{ color: 'var(--text-primary)' }}>Delete</strong> 删除选中
+        </span>
         <span>·</span>
-        <span><strong className="text-[#e4e4e7]">Shift+点击</strong> 多选</span>
+        <span>
+          <strong style={{ color: 'var(--text-primary)' }}>Shift+点击</strong> 多选
+        </span>
       </div>
     </div>
   )
 }
 
-export const CanvasWorkspace: React.FC = () => (
+export const CanvasWorkspace: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) => (
   <ReactFlowProvider>
-    <CanvasInner />
+    <CanvasInner isLightSkin={isLightSkin} />
   </ReactFlowProvider>
 )

@@ -16,21 +16,26 @@ export const SkillPipelineNode: React.FC<NodeProps> = ({ id, data }) => {
   const currentStep = (data.currentStep as number) || 1
 
   return (
-    <div className="wb-node w-[296px] overflow-hidden text-[#f4f4f5]">
+    <div className="wb-node w-[296px] overflow-hidden" style={{ color: 'var(--text-primary)' }}>
       <Handle
         id="in:planAsset"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[var(--bg-elevated)]"
       />
 
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#f4f4f5]">
-          <span className="w-2 h-2 rounded-full bg-[#d4b483]" />
-          <Layers className="w-3.5 h-3.5 text-[#d4b483]" />
+      <div
+        className="flex items-center justify-between px-3.5 py-2.5"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <span className="w-2 h-2 rounded-full" style={{ background: 'var(--accent-brass)' }} />
+          <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
           <span>平面转立面 5步流水线</span>
         </div>
-        <span className="text-[10px] font-mono tabular-nums text-[#d4b483]">{currentStep}/5</span>
+        <span className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--accent-brass)' }}>
+          {currentStep}/5
+        </span>
       </div>
 
       <div className="p-3.5 space-y-1.5">
@@ -41,14 +46,23 @@ export const SkillPipelineNode: React.FC<NodeProps> = ({ id, data }) => {
             <button
               key={label}
               onClick={() => updateNodeData(id, { currentStep: stepNum })}
-              className={`nodrag w-full text-left px-3 py-2 rounded-lg text-[11px] flex items-center justify-between transition cursor-pointer ${
+              className="nodrag w-full text-left px-3 py-2 rounded-lg text-[11px] flex items-center justify-between transition-colors cursor-pointer"
+              style={
                 active
-                  ? 'bg-[#d4b483]/12 text-[#f4f4f5] border border-[#d4b483]/30'
-                  : 'bg-[#0e0e11] text-[#71717a] border border-white/[0.05] hover:border-white/[0.12] hover:text-[#d4d4d8]'
-              }`}
+                  ? {
+                      background: 'var(--accent-brass-soft)',
+                      color: 'var(--text-primary)',
+                      border: '1px solid var(--accent-brass-border)'
+                    }
+                  : {
+                      background: 'var(--bg-base)',
+                      color: 'var(--text-muted)',
+                      border: '1px solid var(--border-subtle)'
+                    }
+              }
             >
               <span>{label}</span>
-              {active && <CheckCircle2 className="w-3.5 h-3.5 text-[#d4b483]" />}
+              {active && <CheckCircle2 className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />}
             </button>
           )
         })}
@@ -58,7 +72,7 @@ export const SkillPipelineNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:renderBundle"
         type="source"
         position={Position.Right}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

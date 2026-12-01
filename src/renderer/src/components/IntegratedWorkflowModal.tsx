@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   X,
   Layers,
@@ -59,6 +59,18 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
   const [lightboxZoom, setLightboxZoom] = useState(1)
   const [busyBanner, setBusyBanner] = useState('')
+
+  useEffect(() => {
+    if (!lightboxUrl) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation()
+        setLightboxUrl(null)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [lightboxUrl])
 
   if (!open) return null
 
@@ -191,28 +203,40 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex flex-col">
-      {/* 顶栏 */}
-      <div className="h-14 shrink-0 px-5 bg-[#0e0e11] border-b border-white/[0.08] flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-[#d4b483]/15 border border-[#d4b483]/40 flex items-center justify-center">
-            <Layers className="w-4 h-4 text-[#d4b483]" />
+    <div
+      className="fixed inset-0 z-50 flex flex-col"
+      style={{ background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+    >
+      {/* 顶栏（避让 macOS hiddenInset 交通灯 + 支持窗口拖动） */}
+      <div className="wb-header app-drag-region h-[52px] shrink-0 pl-[78px] pr-5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center"
+            style={{ background: 'var(--accent-brass-soft)', border: '1px solid var(--accent-brass-border)' }}
+          >
+            <Layers className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
           </div>
-          <div>
-            <div className="text-[14px] font-semibold text-[#f4f4f5] flex items-center gap-2">
-              家装平面图 · 4 阶段集成工作流
-              <span className="text-[10px] px-2 py-0.5 rounded bg-[#d4b483]/15 text-[#d4b483] font-normal">
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold flex items-center gap-2 truncate">
+              <span>家装平面图 · 4 阶段集成工作流</span>
+              <span
+                className="hidden xl:inline-block text-[10px] px-2 py-0.5 rounded font-normal"
+                style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
+              >
                 多列批处理 · 标记模式 · 反 CG 精修
               </span>
             </div>
-            <div className="text-[11px] text-[#8b8b96]">
+            <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
               ① 结构白模 → ② 软装体量+光影深化 → ③ 风格参考「排除布局」渲染 → ④ 反 CG / 色彩渗透（GI）精修
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <label className="text-[11px] text-[#a1a1aa] flex items-center gap-1.5 bg-[#16161b] px-2.5 py-1 rounded-lg border border-white/[0.07]">
+        <div className="app-no-drag shrink-0 flex items-center gap-2">
+          <label
+            className="apple-input text-[11px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg"
+            style={{ color: 'var(--text-secondary)' }}
+          >
             <span>房间列数</span>
             <input
               type="number"
@@ -220,13 +244,14 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
               max={10}
               value={colCount}
               onChange={(e) => applyColCount(Number(e.target.value))}
-              className="w-10 bg-transparent text-[#f4f4f5] text-center outline-none font-mono"
+              className="w-10 bg-transparent text-center outline-none font-mono"
+              style={{ color: 'var(--text-primary)' }}
             />
           </label>
           <select
             value={globalModel}
             onChange={(e) => setGlobalModel(e.target.value)}
-            className="bg-[#16161b] border border-white/[0.08] rounded-lg px-2.5 py-1 text-[11px] text-[#e4e4e7]"
+            className="apple-input rounded-lg px-2.5 py-1 text-[11px]"
           >
             <option value="gptfree-pool/gpt-image-2">GPT Image 2</option>
             <option value="nano-banana-2">Nano Banana 2</option>
@@ -235,7 +260,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
           <select
             value={globalRatio}
             onChange={(e) => setGlobalRatio(e.target.value)}
-            className="bg-[#16161b] border border-white/[0.08] rounded-lg px-2 py-1 text-[11px] text-[#e4e4e7]"
+            className="apple-input rounded-lg px-2 py-1 text-[11px]"
           >
             <option value="16:9">16:9</option>
             <option value="3:2">3:2</option>
@@ -244,14 +269,14 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
           </select>
           <button
             onClick={() => setColumns((prev) => syncGlobalSettingsFromFirstColumn(prev))}
-            className="px-2.5 py-1 rounded-lg bg-[#18181f] hover:bg-[#22222c] border border-white/[0.08] text-[11px] text-[#d4d4d8] flex items-center gap-1 cursor-pointer"
+            className="wb-btn-secondary px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
           >
             <Copy className="w-3 h-3 text-[#d4b483]" />
             以图 1 同步配置
           </button>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-[#18181f] hover:bg-[#272732] text-[#a1a1aa] hover:text-white cursor-pointer"
+            className="wb-btn-secondary p-1.5 rounded-lg cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -259,9 +284,9 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
       </div>
 
       {/* 全局一键批处理控制条 + 全局风格参考图（排除布局） */}
-      <div className="px-5 py-2.5 bg-[#121216] border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+      <div className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0" style={{ background: "var(--bg-base)", borderBottom: "1px solid var(--border-default)" }}>
         <div className="flex items-center gap-2 flex-1 min-w-[340px]">
-          <label className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#1a1a22] hover:bg-[#24242f] border border-dashed border-[#d4b483]/40 text-[11px] text-[#e4c99b] flex items-center gap-1.5 cursor-pointer">
+          <label className="wb-btn-secondary shrink-0 px-2.5 py-1.5 rounded-lg border-dashed text-[11px] flex items-center gap-1.5 cursor-pointer" style={{ borderColor: "var(--accent-brass-border)", color: "var(--accent-brass)" }}>
             <Upload className="w-3.5 h-3.5" />
             <span>{styleRefPreview ? '更换全局风格参考图' : '上传全局风格参考图（排除布局）'}</span>
             <input
@@ -286,26 +311,26 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
             value={globalStyleNote}
             onChange={(e) => setGlobalStyleNote(e.target.value)}
             placeholder="全局材质光影提取词（排除布局，仅迁移材质/色温/光影）..."
-            className="flex-1 bg-[#18181e] border border-white/[0.08] rounded-lg px-3 py-1.5 text-[11px] text-[#e4e4e7] outline-none focus:border-[#d4b483]/50"
+            className="apple-input flex-1 rounded-lg px-3 py-1.5 text-[11px]"
           />
         </div>
 
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => runBatchStage('clay')}
-            className="px-2.5 py-1.5 rounded-lg bg-[#1e1e26] hover:bg-[#2a2a36] border border-white/[0.08] text-[11px] text-[#f4f4f5] cursor-pointer"
+            className="wb-btn-secondary px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
           >
             ① 批量白模
           </button>
           <button
             onClick={() => runBatchStage('soft-clay')}
-            className="px-2.5 py-1.5 rounded-lg bg-[#1e1e26] hover:bg-[#2a2a36] border border-white/[0.08] text-[11px] text-[#f4f4f5] cursor-pointer"
+            className="wb-btn-secondary px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer"
           >
             ② 批量软装深化
           </button>
           <button
             onClick={() => runBatchStage('style-render')}
-            className="px-3 py-1.5 rounded-lg bg-[#d4b483] hover:bg-[#e1c495] text-[#09090b] font-semibold text-[11px] flex items-center gap-1 cursor-pointer"
+            className="wb-btn-primary px-3 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5" />
             ③ 一键风格渲染
@@ -336,7 +361,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
             return (
               <div
                 key={col.id}
-                className="w-[310px] shrink-0 rounded-xl bg-[#141418] border border-white/[0.08] p-3 flex flex-col gap-2.5"
+                className="w-[310px] shrink-0 rounded-2xl p-3 flex flex-col gap-2.5" style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-default)" }}
               >
                 {/* 列头 */}
                 <div className="flex items-center justify-between">
@@ -354,7 +379,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                           clayPrompt: buildClayPrompt(rt, col.markups)
                         })
                       }}
-                      className="bg-[#1b1b22] border border-white/[0.08] rounded px-2 py-0.5 text-[11px] text-[#f4f4f5]"
+                      className="apple-input rounded px-2 py-0.5 text-[11px]"
                     >
                       {ROOM_TYPES.map((rt) => (
                         <option key={rt} value={rt}>
@@ -370,7 +395,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                       className={`px-2 py-0.5 rounded text-[10px] flex items-center gap-1 cursor-pointer border ${
                         isMarking
                           ? 'bg-red-500/20 border-red-400 text-red-300'
-                          : 'bg-[#1b1b22] border-white/[0.08] text-[#a1a1aa] hover:text-white'
+                          : 'wb-btn-secondary'
                       }`}
                     >
                       <Crosshair className="w-3 h-3" />
@@ -430,8 +455,8 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                 {/* 平面图 / 白模输入槽 + 标记框叠加 */}
                 <div
                   onClick={(e) => handleImageClickAddMarkup(col, e)}
-                  className={`relative h-36 rounded-lg bg-[#0d0d10] border border-dashed ${
-                    isMarking ? 'border-red-400 cursor-crosshair' : 'border-white/[0.12]'
+                  className={`relative h-36 rounded-lg bg-[var(--bg-canvas)] border border-dashed ${
+                    isMarking ? 'border-red-400 cursor-crosshair' : 'border-[var(--border-default)]'
                   } overflow-hidden flex items-center justify-center`}
                 >
                   {col.floorplanImageUrl ? (
@@ -518,7 +543,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
 
                 {/* ② 软装体量与光影深化 */}
                 <div className="space-y-1">
-                  <div className="text-[10px] text-[#a1a1aa] flex items-center justify-between">
+                  <div className="text-[10px] text-[var(--text-secondary)] flex items-center justify-between">
                     <span>② 软装体量与光影深化（白模态）</span>
                     <button
                       onClick={() => runStageForColumn(col, 'soft-clay')}
@@ -531,13 +556,13 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                     rows={2}
                     value={col.softFurnishingItems}
                     onChange={(e) => updateCol(col.id, { softFurnishingItems: e.target.value })}
-                    className="w-full rounded-lg bg-[#0f0f13] border border-white/[0.07] p-1.5 text-[10px] text-[#d4d4d8] outline-none resize-none"
+                    className="apple-input w-full rounded-lg p-1.5 text-[10px] resize-none"
                   />
                 </div>
 
                 {/* ③ 本列风格覆写 */}
                 <div className="space-y-1">
-                  <div className="text-[10px] text-[#a1a1aa] flex items-center justify-between">
+                  <div className="text-[10px] text-[var(--text-secondary)] flex items-center justify-between">
                     <span>③ 本列局部材质覆写（可选）</span>
                     <button
                       onClick={() => runStageForColumn(col, 'style-render')}
@@ -550,12 +575,12 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                     value={col.styleOverrideNote}
                     onChange={(e) => updateCol(col.id, { styleOverrideNote: e.target.value })}
                     placeholder="如：厨房偏冷灰岩板、卫浴长虹玻璃..."
-                    className="w-full rounded-lg bg-[#0f0f13] border border-white/[0.07] px-2 py-1 text-[10px] text-[#d4d4d8] outline-none"
+                    className="apple-input w-full rounded-lg px-2 py-1 text-[10px]"
                   />
                 </div>
 
                 {/* ④ 成品预览 + 反 CG 精修 */}
-                <div className="rounded-lg bg-[#0d0d10] border border-white/[0.07] h-32 overflow-hidden relative flex items-center justify-center">
+                <div className="rounded-lg h-32 overflow-hidden relative flex items-center justify-center" style={{ background: "var(--bg-canvas)", border: "1px solid var(--border-default)" }}>
                   {previewFinal ? (
                     <>
                       <img
@@ -578,7 +603,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                       </button>
                     </>
                   ) : (
-                    <span className="text-[10px] text-[#52525b]">等待生成 · 双击图片可全屏缩放</span>
+                    <span className="text-[10px] text-[var(--text-muted)]">等待生成 · 双击图片可全屏缩放</span>
                   )}
                 </div>
 

@@ -10,28 +10,35 @@ export const CameraNode: React.FC<NodeProps> = ({ id, data }) => {
   const lens = (data.lens as string) || '24mm 广角'
 
   return (
-    <div className="wb-node w-[260px] overflow-hidden text-[#f4f4f5]">
+    <div className="wb-node w-[260px] overflow-hidden" style={{ color: 'var(--text-primary)' }}>
       <Handle
         id="in:renderBundle"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
       />
 
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-white/[0.06]">
-        <div className="flex items-center gap-2 text-xs font-medium text-[#f4f4f5]">
-          <span className="w-2 h-2 rounded-full bg-[#a1a1aa]" />
-          <Camera className="w-3.5 h-3.5 text-[#a1a1aa]" />
+      <div
+        className="flex items-center justify-between px-3.5 py-2.5"
+        style={{ borderBottom: '1px solid var(--border-subtle)' }}
+      >
+        <div className="flex items-center gap-2 text-xs font-medium">
+          <span className="w-2 h-2 rounded-full" style={{ background: 'var(--text-secondary)' }} />
+          <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
           <span>{(data.label as string) || 'AI 摄像机视角'}</span>
         </div>
-        <span className="text-[10px] font-mono text-[#a1a1aa]">{lens}</span>
+        <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+          {lens}
+        </span>
       </div>
 
       <div className="p-3.5 space-y-2.5 text-[11px]">
         <div>
-          <div className="flex justify-between text-[#a1a1aa] mb-1">
+          <div className="flex justify-between mb-1" style={{ color: 'var(--text-secondary)' }}>
             <span>水平旋转 (Yaw)</span>
-            <span className="font-mono tabular-nums text-[#d4b483]">{yaw}°</span>
+            <span className="font-mono tabular-nums" style={{ color: 'var(--accent-brass)' }}>
+              {yaw}°
+            </span>
           </div>
           <input
             type="range"
@@ -43,9 +50,11 @@ export const CameraNode: React.FC<NodeProps> = ({ id, data }) => {
           />
         </div>
         <div>
-          <div className="flex justify-between text-[#a1a1aa] mb-1">
+          <div className="flex justify-between mb-1" style={{ color: 'var(--text-secondary)' }}>
             <span>俯仰角 (Pitch)</span>
-            <span className="font-mono tabular-nums text-[#d4b483]">{pitch}°</span>
+            <span className="font-mono tabular-nums" style={{ color: 'var(--accent-brass)' }}>
+              {pitch}°
+            </span>
           </div>
           <input
             type="range"
@@ -62,7 +71,7 @@ export const CameraNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:renderBundle"
         type="source"
         position={Position.Right}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[#141418]"
+        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

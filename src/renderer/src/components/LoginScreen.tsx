@@ -29,7 +29,9 @@ export const LoginScreen: React.FC = () => {
         color: 'var(--text-primary)'
       }}
     >
-      <div className="apple-modal-panel w-full max-w-[960px] rounded-[22px] overflow-hidden grid grid-cols-12">
+      {/* macOS 隐式标题栏拖动条（兼容 hiddenInset 交通灯） */}
+      <div className="app-drag-region fixed top-0 inset-x-0 h-11 z-10" />
+      <div className="apple-modal-panel relative z-20 w-full max-w-[960px] rounded-[22px] overflow-hidden grid grid-cols-12">
         {/* 左侧 Apple Keynote 级品牌展陈 */}
         <div
           className="col-span-6 p-10 flex flex-col justify-between relative"
