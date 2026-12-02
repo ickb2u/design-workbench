@@ -62,6 +62,7 @@ const api: WorkbenchBridgeApi = {
     testMagpieImage: (prompt) => ipcRenderer.invoke('gateway:testMagpieImage', prompt),
     probeComfyUI: () => ipcRenderer.invoke('gateway:probeComfyUI'),
     probeSeedance: (apiKeyOverride) => ipcRenderer.invoke('gateway:probeSeedance', apiKeyOverride),
+    probeGflow: () => ipcRenderer.invoke('gateway:probeGflow'),
     saveSeedanceKey: (apiKey) => ipcRenderer.invoke('gateway:saveSeedanceKey', apiKey),
     generateImages
   }

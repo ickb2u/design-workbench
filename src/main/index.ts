@@ -12,6 +12,7 @@ import { ModelGateway } from './gateway'
 import { probeBlender } from './blender/headlessRunner'
 import { exportJianyingDraft } from './video/jianyingDraft'
 import { generateSeedanceFirstLastSegment, probeSeedance, saveLocalSeedanceKey } from './video/seedanceClient'
+import { generateGflowFirstLastSegment, probeGflow } from './video/gflowClient'
 import { assembleHomeownerWalkthrough } from './video/walkthroughAssembler'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
@@ -307,15 +308,19 @@ function registerIpcHandlers(): void {
   ipcMain.handle('workspace:renderWalkthroughSegment', async (event, request: WalkthroughSegmentRenderRequest, session: ProjectSession) => {
     await workspace.assertSession(session)
     const { projectDir } = await workspace.getInfo()
-    return generateSeedanceFirstLastSegment(request, projectDir, {
+    const commonOpts = {
       resolveProtocolBytes: resolveAssetProtocolBytes,
       toVideoPreviewUrl: toLocalVideoPreviewUrl,
-      onProgress: (progress) => {
+      onProgress: (progress: Parameters<NonNullable<Parameters<typeof generateSeedanceFirstLastSegment>[2]['onProgress']>>[0]) => {
         if (!event.sender.isDestroyed()) {
           event.sender.send('workspace:walkthroughProgress', progress)
         }
       }
-    })
+    }
+    if (request.provider === 'gflow') {
+      return generateGflowFirstLastSegment(request, projectDir, commonOpts)
+    }
+    return generateSeedanceFirstLastSegment(request, projectDir, commonOpts)
   })
   ipcMain.handle('workspace:assembleWalkthrough', async (_event, request: WalkthroughAssembleRequest, session: ProjectSession) => {
     await workspace.assertSession(session)
@@ -341,6 +346,7 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle('gateway:probeComfyUI', () => probeComfyUI(gateway.getConfig().comfyuiEndpoint))
   ipcMain.handle('gateway:probeSeedance', (_event, apiKeyOverride?: string) => probeSeedance(apiKeyOverride))
+  ipcMain.handle('gateway:probeGflow', () => probeGflow())
   ipcMain.handle('gateway:saveSeedanceKey', (_event, apiKey: string) => {
     saveLocalSeedanceKey(apiKey)
     return true

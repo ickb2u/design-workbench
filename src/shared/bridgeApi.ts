@@ -11,6 +11,7 @@ import type {
 } from './sceneContract'
 import type { DxfParseResult } from './geometry/dxfParser'
 import type {
+  GflowProbeResult,
   SeedanceProbeResult,
   WalkthroughAssembleRequest,
   WalkthroughAssembleResult,
@@ -20,6 +21,7 @@ import type {
 } from './video/walkthroughTypes'
 
 export type {
+  GflowProbeResult,
   SeedanceProbeResult,
   WalkthroughAssembleRequest,
   WalkthroughAssembleResult,
@@ -412,6 +414,7 @@ export interface WorkbenchBridgeApi {
     testMagpieImage: (prompt: string) => Promise<MagpieImageTestResult>
     probeComfyUI: () => Promise<ComfyProbeResult>
     probeSeedance: (apiKeyOverride?: string) => Promise<SeedanceProbeResult>
+    probeGflow: () => Promise<GflowProbeResult>
     saveSeedanceKey: (apiKey: string) => Promise<boolean>
     generateImages: {
       (request: LegacyGenerateImagesRequest): Promise<GeneratedImage[]>

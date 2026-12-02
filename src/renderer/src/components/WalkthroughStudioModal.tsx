@@ -22,9 +22,11 @@ import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import {
   checkWaypointCornerWarning,
   syncSegmentsFromWaypoints,
+  type GflowProbeResult,
   type SeedanceProbeResult,
   type WalkthroughAssembleResult,
   type WalkthroughSegment,
+  type WalkthroughVideoProvider,
   type WalkthroughWaypoint
 } from '../../../shared/video/walkthroughTypes'
 
@@ -204,9 +206,12 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   )
 
   const [engineMode, setEngineMode] = useState<'l2-seedance' | 'l1-offline'>('l2-seedance')
+  const [videoProvider, setVideoProvider] = useState<WalkthroughVideoProvider>('gflow')
+  const [gflowProbe, setGflowProbe] = useState<GflowProbeResult | null>(null)
+  const [gflowProfile, setGflowProfile] = useState<string>('')
   const [seedanceProbe, setSeedanceProbe] = useState<SeedanceProbeResult | null>(null)
   const [probing, setProbing] = useState(false)
-  const [selectedModel, setSelectedModel] = useState('Seedance_2.5_flash')
+  const [selectedModel, setSelectedModel] = useState('omni-1.2-flash')
   const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>('720p')
 
   const [includeMinimap, setIncludeMinimap] = useState(true)
@@ -229,27 +234,43 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     setSegments((prev) => syncSegmentsFromWaypoints(waypoints, prev))
   }, [waypoints])
 
-  // 自动拉取项目首张平面图 & 探测小云雀 Seedance 连接与余额
-  const runProbeSeedance = async () => {
-    if (!window.workbenchApi?.gateway?.probeSeedance) return
+  // 探测 Google Flow (Omni 1.2 Flash) 与小云雀 Seedance 连接状态
+  const runProbeProviders = async () => {
     setProbing(true)
     try {
-      const res = await window.workbenchApi.gateway.probeSeedance()
-      setSeedanceProbe(res)
-      if (res.available && res.models.length > 0) {
-        const keys = res.models.map((m) => m.key)
-        if (!keys.includes(selectedModel)) {
-          setSelectedModel(keys.includes('Seedance_2.5_flash') ? 'Seedance_2.5_flash' : keys[0])
+      const [gf, sd] = await Promise.all([
+        window.workbenchApi?.gateway?.probeGflow?.().catch(() => null),
+        window.workbenchApi?.gateway?.probeSeedance?.().catch(() => null)
+      ])
+      if (gf) {
+        setGflowProbe(gf)
+        if (gf.available && gf.authenticated && !gflowProfile) {
+          setGflowProfile(gf.defaultProfile)
         }
+      }
+      if (sd) {
+        setSeedanceProbe(sd)
       }
     } finally {
       setProbing(false)
     }
   }
 
+  const handleSwitchProvider = (next: WalkthroughVideoProvider) => {
+    setVideoProvider(next)
+    setEngineMode('l2-seedance')
+    if (next === 'gflow') {
+      setSelectedModel('omni-1.2-flash')
+      if (resolution === '1080p') setResolution('720p')
+    } else {
+      const keys = seedanceProbe?.available ? seedanceProbe.models.map((m) => m.key) : []
+      setSelectedModel(keys.includes('Seedance_2.5_flash') ? 'Seedance_2.5_flash' : keys[0] || 'Seedance_2.5_flash')
+    }
+  }
+
   useEffect(() => {
     if (!open) return
-    runProbeSeedance()
+    runProbeProviders()
     if (!floorplanUrl) {
       const fp = assets.find((a) => a.category === 'floorplans' && a.previewUrl)
       if (fp?.previewUrl) setFloorplanUrl(fp.previewUrl)
@@ -399,6 +420,8 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
         prompt: seg.prompt,
         startImageSource: wpA.imageUrl,
         endImageSource: wpB.imageUrl,
+        provider: videoProvider,
+        gflowProfile: videoProvider === 'gflow' ? gflowProfile || undefined : undefined,
         model: selectedModel,
         resolution,
         durationSec: seg.durationSec
@@ -425,7 +448,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     )
 
     // 刷新最新余额
-    runProbeSeedance()
+    runProbeProviders()
   }
 
   const handleBatchRenderAllSeedance = async () => {
@@ -525,30 +548,42 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                 className="hidden xl:inline-block text-[10px] px-2 py-0.5 rounded font-normal"
                 style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
               >
-                小云雀 Seedance 首尾帧一镜到底 · 实时平面小地图
+                Google Flow (Omni 1.2 Flash) / 小云雀 Seedance 首尾帧一镜到底 · 实时小地图
               </span>
             </div>
             <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-              在平面图点出房主行走动线 → 首尾帧分段生成（可单段重跑）→ 自动拼接 + 右下角实时红点小地图 + 微信直发版 &amp; 剪映草稿
+              在平面图点出房主行走动线 → 首尾帧分段生成（优先 Omni 1.2 Flash 省成本，支持单段重跑）→ 自动拼接 + 实时红点小地图 + 微信版
             </div>
           </div>
         </div>
 
         <div className="app-no-drag shrink-0 flex items-center gap-2">
-          {/* 小云雀实时连接与积分状态 */}
+          {/* 实时引擎连接状态 */}
           <button
-            onClick={runProbeSeedance}
+            onClick={runProbeProviders}
             disabled={probing}
             className="wb-btn-secondary h-[30px] px-2.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer"
-            title="点击刷新小云雀 Seedance 登录状态与可用积分"
+            title="点击刷新 Google Flow 与小云雀连接状态"
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                seedanceProbe?.available && seedanceProbe.loggedIn ? 'bg-emerald-400' : 'bg-amber-400'
+                videoProvider === 'gflow'
+                  ? gflowProbe?.available && gflowProbe.authenticated
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
+                  : seedanceProbe?.available && seedanceProbe.loggedIn
+                    ? 'bg-emerald-400'
+                    : 'bg-amber-400'
               }`}
             />
             {probing ? (
               <span>检测中...</span>
+            ) : videoProvider === 'gflow' ? (
+              gflowProbe?.available && gflowProbe.authenticated ? (
+                <span>gflow 在线 · {gflowProfile || gflowProbe.defaultProfile}</span>
+              ) : (
+                <span>gflow 未登录</span>
+              )
             ) : seedanceProbe?.available && seedanceProbe.loggedIn ? (
               <span className="tabular-nums">
                 小云雀在线 · <strong>{seedanceProbe.creditBalance ?? '--'}</strong> 积分
@@ -559,15 +594,24 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
             <RefreshCw className={`w-3 h-3 opacity-60 ${probing ? 'animate-spin' : ''}`} />
           </button>
 
-          {/* 引擎档位切换 */}
+          {/* 3 档引擎切换（Google Flow Omni 1.2 Flash 省成本首选 / 小云雀 Seedance / L1 本地 0 积分） */}
           <div className="wb-seg-track flex items-center p-[2px] rounded-full">
             <button
-              onClick={() => setEngineMode('l2-seedance')}
+              onClick={() => handleSwitchProvider('gflow')}
               className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer ${
-                engineMode === 'l2-seedance' ? 'wb-btn-primary' : 'opacity-75 hover:opacity-100'
+                engineMode === 'l2-seedance' && videoProvider === 'gflow' ? 'wb-btn-primary' : 'opacity-75 hover:opacity-100'
+              }`}
+              title="优先调用本地 Google Flow Omni 1.2 Flash，大幅节省小云雀积分"
+            >
+              gflow · Omni 1.2 Flash
+            </button>
+            <button
+              onClick={() => handleSwitchProvider('seedance')}
+              className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer ${
+                engineMode === 'l2-seedance' && videoProvider === 'seedance' ? 'wb-btn-primary' : 'opacity-75 hover:opacity-100'
               }`}
             >
-              L2 · Seedance 实景漫游
+              小云雀 · Seedance
             </button>
             <button
               onClick={() => setEngineMode('l1-offline')}
@@ -575,7 +619,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                 engineMode === 'l1-offline' ? 'wb-btn-primary' : 'opacity-75 hover:opacity-100'
               }`}
             >
-              L1 · 本地 2.5D 预演 (0积分)
+              L1 本地预演
             </button>
           </div>
 
@@ -586,7 +630,14 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                 onChange={(e) => setSelectedModel(e.target.value)}
                 className="apple-input h-[30px] rounded-[9px] px-2 text-[11px]"
               >
-                {seedanceProbe?.available && seedanceProbe.models.length > 0 ? (
+                {videoProvider === 'gflow' ? (
+                  <>
+                    <option value="omni-1.2-flash">Omni 1.2 Flash（推荐）</option>
+                    <option value="omni-flash">Omni Flash</option>
+                    <option value="veo-lite">Veo 3.1 Lite</option>
+                    <option value="veo-fast">Veo 3.1 Fast</option>
+                  </>
+                ) : seedanceProbe?.available && seedanceProbe.models.length > 0 ? (
                   seedanceProbe.models.map((m) => (
                     <option key={m.key} value={m.key}>
                       {m.name}
@@ -601,14 +652,28 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                   </>
                 )}
               </select>
+              {videoProvider === 'gflow' && gflowProbe?.available && gflowProbe.profiles.length > 1 && (
+                <select
+                  value={gflowProfile}
+                  onChange={(e) => setGflowProfile(e.target.value)}
+                  className="apple-input h-[30px] rounded-[9px] px-2 text-[11px]"
+                  title="选择 Google Flow 账号"
+                >
+                  {gflowProbe.profiles.map((p) => (
+                    <option key={p.name} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <select
                 value={resolution}
                 onChange={(e) => setResolution(e.target.value as '480p' | '720p' | '1080p')}
                 className="apple-input h-[30px] rounded-[9px] px-2 text-[11px]"
               >
-                <option value="480p">480p 极速</option>
+                <option value="480p">{videoProvider === 'gflow' ? '360p 极速' : '480p 极速'}</option>
                 <option value="720p">720p 标准</option>
-                <option value="1080p">1080p 高清</option>
+                {videoProvider === 'seedance' && <option value="1080p">1080p 高清</option>}
               </select>
             </>
           )}
@@ -1179,8 +1244,8 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                   {batchRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
                   <span>
                     {batchRunning
-                      ? '正在调用小云雀 Seedance 批量生成首尾帧...'
-                      : `① 批量生成全部未完成首尾帧（小云雀 ${selectedModel}）`}
+                      ? `正在调用 ${videoProvider === 'gflow' ? 'Google Flow' : '小云雀 Seedance'} 批量生成首尾帧...`
+                      : `① 批量生成全部未完成首尾帧（${videoProvider === 'gflow' ? 'gflow' : '小云雀'} · ${selectedModel}）`}
                   </span>
                 </button>
               ) : (

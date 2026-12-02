@@ -58,12 +58,30 @@ export type SeedanceProbeResult =
       error: string
     }
 
+export type WalkthroughVideoProvider = 'gflow' | 'seedance'
+
+export type GflowProbeResult =
+  | {
+      available: true
+      cliPath: string
+      authenticated: boolean
+      defaultProfile: string
+      profiles: Array<{ name: string; email?: string; isDefault: boolean }>
+      models: SeedanceModelItem[]
+    }
+  | {
+      available: false
+      error: string
+    }
+
 export interface WalkthroughSegmentRenderRequest {
   segmentId: string
   title: string
   prompt: string
   startImageSource: string
   endImageSource: string
+  provider?: WalkthroughVideoProvider
+  gflowProfile?: string
   model: string
   resolution?: '480p' | '720p' | '1080p'
   durationSec: number
