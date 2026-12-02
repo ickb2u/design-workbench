@@ -9,6 +9,8 @@ files:
 extraResources:
   - from: scripts/blender_build_scene.py
     to: blender/blender_build_scene.py
+  - from: resources/audio/showroom_lounge_bgm.mp3
+    to: audio/showroom_lounge_bgm.mp3
 mac:
   category: public.app-category.graphics-design
   icon: build/icon.icns

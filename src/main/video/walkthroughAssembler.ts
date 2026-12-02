@@ -309,12 +309,48 @@ async function renderL1OfflineSegment(
   )
 }
 
+function resolveBundledShowroomBgm(): string | null {
+  const candidates = [
+    join(__dirname, '../../resources/audio/showroom_lounge_bgm.mp3'),
+    join(process.resourcesPath || '', 'audio/showroom_lounge_bgm.mp3'),
+    join(process.cwd(), 'resources/audio/showroom_lounge_bgm.mp3')
+  ]
+  for (const p of candidates) {
+    if (existsSync(p)) return p
+  }
+  return null
+}
+
 /**
- * 生成一段温暖舒缓的室内漫游背景氛围音（纯 FFmpeg 音频合成，零外部素材依赖）
+ * 准备高端房地产样板间实录轻音乐 BGM（去前奏 0.0s 直接入场 + 自动循环 + 尾部优雅淡出）
  */
 async function generateAmbientBgm(outWav: string, durationSec: number): Promise<void> {
-  const dur = Math.max(2, durationSec + 1)
-  const fadeOutStart = Math.max(0.5, dur - 2.2)
+  const dur = Math.max(2, durationSec)
+  const fadeOutStart = Math.max(0.5, dur - 1.8)
+  const bundled = resolveBundledShowroomBgm()
+  if (bundled) {
+    await execFileAsync(
+      resolveBin('ffmpeg'),
+      [
+        '-y',
+        '-stream_loop',
+        '-1',
+        '-i',
+        bundled,
+        '-t',
+        dur.toFixed(2),
+        '-af',
+        `afade=t=in:st=0:d=0.05,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.8`,
+        '-c:a',
+        'pcm_s16le',
+        outWav
+      ],
+      { timeout: 30_000 }
+    )
+    return
+  }
+
+  // 若资源文件缺失时的兜底回退
   await execFileAsync(
     resolveBin('ffmpeg'),
     [
@@ -322,9 +358,9 @@ async function generateAmbientBgm(outWav: string, durationSec: number): Promise<
       '-f',
       'lavfi',
       '-i',
-      `aevalsrc=0.055*sin(2*PI*220*t)+0.04*sin(2*PI*277.18*t)+0.035*sin(2*PI*329.63*t)+0.025*sin(2*PI*440*t)*(0.5+0.5*sin(2*PI*0.18*t)):s=44100:d=${dur}`,
+      `aevalsrc=0.045*sin(2*PI*220*t)+0.032*sin(2*PI*277.18*t)+0.028*sin(2*PI*329.63*t):s=44100:d=${dur.toFixed(2)}`,
       '-af',
-      `lowpass=f=900,afade=t=in:st=0:d=1.5,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=2.0`,
+      `lowpass=f=850,afade=t=in:st=0:d=0.1,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.8`,
       outWav
     ],
     { timeout: 30_000 }
