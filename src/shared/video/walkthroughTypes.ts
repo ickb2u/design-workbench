@@ -79,7 +79,8 @@ export interface WalkthroughSegmentRenderRequest {
   title: string
   prompt: string
   startImageSource: string
-  endImageSource: string
+  /** 尾帧图片；留空时自动切换为单房间多视角漫游（Omni 1.2 Flash 支持最长 15s） */
+  endImageSource?: string
   provider?: WalkthroughVideoProvider
   gflowProfile?: string
   model: string

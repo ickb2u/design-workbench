@@ -122,10 +122,11 @@ export async function generateGflowFirstLastSegment(
   mkdirSync(outDir, { recursive: true })
 
   try {
+    const hasEndFrame = Boolean(request.endImageSource && request.endImageSource.trim())
     options.onProgress?.({
       segmentId: request.segmentId,
       phase: 'prepare',
-      message: `准备「${request.title}」首尾帧关键图...`
+      message: hasEndFrame ? `准备「${request.title}」首尾帧关键图...` : `准备「${request.title}」单房间多视角关键图...`
     })
 
     const startPath = await materializeImageSourceToFile(
@@ -133,15 +134,18 @@ export async function generateGflowFirstLastSegment(
       join(framesDir, 'start'),
       options.resolveProtocolBytes
     )
-    const endPath = await materializeImageSourceToFile(
-      request.endImageSource,
-      join(framesDir, 'end'),
-      options.resolveProtocolBytes
-    )
+    const endPath = hasEndFrame
+      ? await materializeImageSourceToFile(
+          request.endImageSource!,
+          join(framesDir, 'end'),
+          options.resolveProtocolBytes
+        )
+      : null
 
     const rawModel = (request.model || 'omni-1.2-flash').trim()
     const cliModel = rawModel === 'omni_1_2_flash' ? 'omni-1.2-flash' : rawModel
-    const duration = Math.max(3, Math.min(10, Math.round(request.durationSec || 5)))
+    const maxDur = endPath ? 10 : cliModel === 'omni-1.2-flash' ? 15 : 10
+    const duration = Math.max(3, Math.min(maxDur, Math.round(request.durationSec || 6)))
     const resOption = request.resolution === '480p' ? '360p' : '720p'
     const outFile = join(outDir, `${request.segmentId}.mp4`)
 
@@ -150,8 +154,7 @@ export async function generateGflowFirstLastSegment(
       'i2v',
       '--initial-frame',
       startPath,
-      '--end-frame',
-      endPath,
+      ...(endPath ? ['--end-frame', endPath] : []),
       '--model',
       cliModel,
       '--aspect',

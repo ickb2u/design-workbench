@@ -267,19 +267,22 @@ export async function generateSeedanceFirstLastSegment(
       join(framesDir, 'start'),
       options.resolveProtocolBytes
     )
-    const endPath = await materializeImageSourceToFile(
-      request.endImageSource,
-      join(framesDir, 'end'),
-      options.resolveProtocolBytes
-    )
+    const endPath =
+      request.endImageSource && request.endImageSource.trim()
+        ? await materializeImageSourceToFile(
+            request.endImageSource,
+            join(framesDir, 'end'),
+            options.resolveProtocolBytes
+          )
+        : null
 
     const modelKey = request.model.trim() || 'Seedance_2.5_flash'
     const duration = Math.max(4, Math.min(15, Math.round(request.durationSec || 5)))
 
-    // 严格遵守 xyq-skill generate-video.md 首尾帧契约：
-    // 1) 按首帧、尾帧顺序传两次 --image
+    // 严格遵守 xyq-skill generate-video.md 契约：
+    // 1) 有尾帧时按首帧、尾帧顺序传两次 --image；单图探索传一次 --image
     // 2) 固定 --generate-type 1，不传 --task-type
-    // 3) 首尾帧模式比例固定传 adaptive
+    // 3) 图生视频比例固定传 adaptive
     const args: string[] = [
       'generate-video',
       '--model',
@@ -288,8 +291,7 @@ export async function generateSeedanceFirstLastSegment(
       request.prompt.trim(),
       '--image',
       startPath,
-      '--image',
-      endPath,
+      ...(endPath ? ['--image', endPath] : []),
       '--generate-type',
       '1',
       '--duration',

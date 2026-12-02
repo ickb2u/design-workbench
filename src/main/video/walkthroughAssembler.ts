@@ -322,25 +322,50 @@ function resolveBundledShowroomBgm(): string | null {
 }
 
 /**
- * 准备高端房地产样板间实录轻音乐 BGM（去前奏 0.0s 直接入场 + 自动循环 + 尾部优雅淡出）
+ * 准备高端房地产样板间实录轻音乐 BGM（去前奏 0.0s 直接入场 + 长视频平滑叠化循环 + 尾部优雅淡出）
  */
 async function generateAmbientBgm(outWav: string, durationSec: number): Promise<void> {
   const dur = Math.max(2, durationSec)
-  const fadeOutStart = Math.max(0.5, dur - 1.8)
+  const fadeOutDur = dur >= 45 ? 2.4 : 1.8
+  const fadeOutStart = Math.max(0.5, dur - fadeOutDur)
   const bundled = resolveBundledShowroomBgm()
   if (bundled) {
+    // 若成片超过单曲 62s，则采用 3 秒三角叠化无缝衔接循环，确保 90s~180s 全屋长漫游零断层
+    if (dur > 62) {
+      const repeats = Math.min(6, Math.ceil((dur + 6) / 59))
+      const inputs: string[] = []
+      const parts: string[] = []
+      for (let i = 0; i < repeats; i++) {
+        inputs.push('-i', bundled)
+        parts.push(`[${i}:a]atrim=0:62,asetpts=PTS-STARTPTS[a${i}]`)
+      }
+      let prev = '[a0]'
+      for (let i = 1; i < repeats; i++) {
+        const next = i === repeats - 1 ? '[alooped]' : `[ax${i}]`
+        parts.push(`${prev}[a${i}]acrossfade=d=3.0:c1=tri:c2=tri${next}`)
+        prev = next
+      }
+      parts.push(
+        `[alooped]atrim=0:${dur.toFixed(2)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=${fadeOutDur.toFixed(1)},aresample=48000[aout]`
+      )
+      await execFileAsync(
+        resolveBin('ffmpeg'),
+        ['-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[aout]', '-c:a', 'pcm_s16le', outWav],
+        { timeout: 60_000 }
+      )
+      return
+    }
+
     await execFileAsync(
       resolveBin('ffmpeg'),
       [
         '-y',
-        '-stream_loop',
-        '-1',
         '-i',
         bundled,
         '-t',
         dur.toFixed(2),
         '-af',
-        `afade=t=in:st=0:d=0.05,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=1.8`,
+        `afade=t=in:st=0:d=0.05,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=${fadeOutDur.toFixed(1)},aresample=48000`,
         '-c:a',
         'pcm_s16le',
         outWav
