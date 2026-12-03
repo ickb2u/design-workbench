@@ -18,6 +18,7 @@ import { OnboardingGuideModal } from './components/OnboardingGuideModal'
 import { WalkthroughStudioModal } from './components/WalkthroughStudioModal'
 import { InpaintMaskModal } from './components/InpaintMaskModal'
 import { ImageCompareLightboxModal } from './components/ImageCompareLightboxModal'
+import { DeliveryExportModal } from './components/DeliveryExportModal'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
 
@@ -42,13 +43,10 @@ export const App: React.FC = () => {
     compareLightbox,
     openCompareLightbox,
     closeCompareLightbox,
-    initWorkspace,
-    projectName,
-    projectSession,
-    assets
+    initWorkspace
   } = useWorkbenchStore()
   const { session, logout } = useAuthStore()
-  const [exportingDeck, setExportingDeck] = useState(false)
+  const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [integratedOpen, setIntegratedOpen] = useState(false)
   const [walkthroughOpen, setWalkthroughOpen] = useState(false)
   const [outputsOpen, setOutputsOpen] = useState(false)
@@ -101,6 +99,8 @@ export const App: React.FC = () => {
         setSettingsOpen(false)
       } else if (userMgmtOpen) {
         setUserMgmtOpen(false)
+      } else if (deliveryOpen) {
+        setDeliveryOpen(false)
       } else if (assetPackOpen) {
         setAssetPackOpen(false)
       } else if (walkthroughOpen) {
@@ -115,7 +115,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
+  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, deliveryOpen, assetPackOpen, walkthroughOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
 
   // 窗口缩放时自动重算换肤弹出菜单锚点
   useEffect(() => {
@@ -135,31 +135,6 @@ export const App: React.FC = () => {
 
   if (!session) {
     return <LoginScreen />
-  }
-
-  const handleExportDeck = async () => {
-    if (!window.workbenchApi || !projectSession) return
-    setExportingDeck(true)
-    try {
-      const floorplan = assets.find((a) => a.category === 'floorplans' && a.previewUrl)
-      const renders = assets
-        .filter((a) => a.category === 'renders' && a.previewUrl)
-        .slice(0, 8)
-        .map((a) => ({ title: a.name.replace(/\.png$/i, ''), url: a.previewUrl! }))
-
-      await window.workbenchApi.workspace.exportPresentationHtml(
-        {
-          title: `${projectName} · 空间设计提案`,
-          subtitle: 'QUIET IS NOT EMPTY · 全链路 AI 辅助空间表现与 3D 结构交付',
-          floorplanUrl: floorplan?.previewUrl,
-          renders,
-          openInBrowser: true
-        },
-        projectSession
-      )
-    } finally {
-      setExportingDeck(false)
-    }
   }
 
   return (
@@ -249,13 +224,12 @@ export const App: React.FC = () => {
               <span>成果库</span>
             </button>
             <button
-              onClick={handleExportDeck}
-              disabled={exportingDeck}
-              className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer disabled:opacity-50"
-              title="导出暗黑画廊交互式提案"
+              onClick={() => setDeliveryOpen(true)}
+              className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer"
+              title="客户交付中心：一键导出可编辑 PPTX / 带公式 Excel 报价单 / 离线 720° VR 全景漫游"
             >
               <Presentation className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
-              <span>{exportingDeck ? '生成中...' : '提案 PPT'}</span>
+              <span>交付中心</span>
             </button>
           </div>
 
@@ -388,6 +362,7 @@ export const App: React.FC = () => {
       <ImageCompareLightboxModal />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} initialTab={assetHubTab} onClose={() => setAssetPackOpen(false)} />
+      <DeliveryExportModal open={deliveryOpen} onClose={() => setDeliveryOpen(false)} />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />
       <OnboardingGuideModal
         open={guideOpen}

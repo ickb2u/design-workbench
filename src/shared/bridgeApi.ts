@@ -329,6 +329,66 @@ export interface PresentationExportResult {
   title: string
 }
 
+export interface PptxDeckExportRequest {
+  projectTitle: string
+  subtitle?: string
+  theme?: 'obsidian' | 'ivory'
+  areaM2?: number
+  styleBibleId?: string
+  renders: Array<{
+    title: string
+    url: string
+    roomTag?: string
+    notes?: string
+  }>
+}
+
+export interface PptxDeckExportResult {
+  pptxPath: string
+  slideCount: number
+  bytes: number
+  theme: 'obsidian' | 'ivory'
+}
+
+export interface ExcelQuoteExportRequest {
+  projectTitle: string
+  areaM2: number
+  styleName?: string
+  scene?: FloorplanSceneIR
+}
+
+export interface ExcelQuoteExportResult {
+  xlsxPath: string
+  bytes: number
+  areaM2: number
+  totalsCny: {
+    economic: number
+    luxury: number
+    bespoke: number
+  }
+  sheetNames: string[]
+}
+
+export interface PanoramaTourExportRequest {
+  projectTitle: string
+  floorplanUrl?: string
+  scenes: Array<{
+    id?: string
+    name: string
+    subtitle?: string
+    url: string
+    x?: number
+    y?: number
+  }>
+  openInBrowser?: boolean
+}
+
+export interface PanoramaTourExportResult {
+  htmlPath: string
+  sceneCount: number
+  bytes: number
+}
+
 export type ComfyProbeResult =
   | { available: true; endpoint: string; version: string; deviceName: string }
   | { available: false; endpoint: string; error: string }
@@ -415,6 +475,9 @@ export interface WorkbenchBridgeApi {
     readRenderChannel: (ref: RenderBundleRef, type: RenderChannelType, session: ProjectSession) => Promise<AssetPreview | null>
     exportJianyingDraft: (request: JianyingDraftExportRequest, session: ProjectSession) => Promise<JianyingDraftExportResult>
     exportPresentationHtml: (request: PresentationExportRequest, session: ProjectSession) => Promise<PresentationExportResult>
+    exportEditablePptx: (request: PptxDeckExportRequest, session: ProjectSession) => Promise<PptxDeckExportResult>
+    exportExcelQuote: (request: ExcelQuoteExportRequest, session: ProjectSession) => Promise<ExcelQuoteExportResult>
+    exportPanoramaTour: (request: PanoramaTourExportRequest, session: ProjectSession) => Promise<PanoramaTourExportResult>
     probeDraftSeal: () => Promise<DraftSealProbeResult>
     exportDraftSealCad: (
       scene: FloorplanSceneIR,

@@ -2,10 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } fro
 import { existsSync, openSync, readSync, closeSync, statSync } from 'fs'
 import { join, resolve } from 'path'
 import type {
-  AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
-  InpaintRegionRequest, JianyingDraftExportRequest, OpenAssetSearchRequest, PresentationExportRequest,
-  ProjectSession, RenderChannelPayload, RenderChannelType, SaveInspirationRequest,
-  WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
+  AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, ExcelQuoteExportRequest, GatewayConfig,
+  GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, OpenAssetSearchRequest,
+  PanoramaTourExportRequest, PptxDeckExportRequest, PresentationExportRequest, ProjectSession,
+  RenderChannelPayload, RenderChannelType, SaveInspirationRequest, WalkthroughAssembleRequest,
+  WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
@@ -23,6 +24,9 @@ import {
   searchOpenAssetLibrary
 } from './assets/openAssetClient'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
+import { exportEditablePptxDeck } from './presentation/pptxDeckBuilder'
+import { exportOfflinePanoramaTour } from './presentation/panoramaTourBuilder'
+import { exportExcelQuotationAndBom } from './cad/excelQuoteBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
 import { generateFloorplanFromPrompt } from '../shared/geometry/nlSceneGenerator'
@@ -294,6 +298,34 @@ function registerIpcHandlers(): void {
     if (request.openInBrowser !== false) {
       await shell.openPath(res.filePath)
     }
+    return res
+  })
+  ipcMain.handle('workspace:exportEditablePptx', async (_event, request: PptxDeckExportRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const res = await exportEditablePptxDeck(request, projectDir, {
+      resolveProtocolBytes: resolveAssetProtocolBytes
+    })
+    shell.showItemInFolder(res.pptxPath)
+    return res
+  })
+  ipcMain.handle('workspace:exportExcelQuote', async (_event, request: ExcelQuoteExportRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const res = await exportExcelQuotationAndBom(request, projectDir)
+    shell.showItemInFolder(res.xlsxPath)
+    return res
+  })
+  ipcMain.handle('workspace:exportPanoramaTour', async (_event, request: PanoramaTourExportRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const res = await exportOfflinePanoramaTour(request, projectDir, {
+      resolveProtocolBytes: resolveAssetProtocolBytes
+    })
+    if (request.openInBrowser !== false) {
+      await shell.openPath(res.htmlPath)
+    }
+    shell.showItemInFolder(res.htmlPath)
     return res
   })
   ipcMain.handle('workspace:probeDraftSeal', () => probeDraftSeal())

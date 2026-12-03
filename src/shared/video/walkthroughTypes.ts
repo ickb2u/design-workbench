@@ -2,6 +2,8 @@ export interface WalkthroughWaypoint {
   id: string
   index: number
   roomName: string
+  /** 可选楼层标签（如 1F / 2F / 3F / B1 / B2 / 庭院） */
+  floorLabel?: string
   /** 平面图归一化坐标 (0..1) */
   x: number
   y: number
@@ -27,6 +29,8 @@ export interface WalkthroughSegment {
   title: string
   prompt: string
   durationSec: number
+  /** 勾选后省略尾帧，由 Omni 1.2 Flash 单图驱动 5-15s 单房间多视角环视探索 */
+  singleRoomExplore?: boolean
   status: WalkthroughSegmentStatus
   progressMessage?: string
   videoPath?: string
@@ -157,6 +161,13 @@ export function buildHomeownerTransitionPrompt(
   eyeHeightMm = 1550
 ): string {
   return `房主第一视角实拍漫游，相机保持成人站立眼高约${eyeHeightMm}mm、24mm建筑广角稳定器运镜：从「${fromRoom}」平稳向前迈步并自然转向过渡至「${toRoom}」；保持墙体门洞、家具尺度、木饰面与石材纹理高度连贯稳定，自然天光与室内暖光柔和过渡，微幅呼吸步态，电影级实拍质感，严禁穿墙、严禁结构扭曲或凭空增删门窗，无文字无水印。`
+}
+
+/**
+ * 建筑装修「毛坯/白模 → 精装成品」同机位延时生长蜕变提示词
+ */
+export function buildGrowthTimelapsePrompt(roomName = '室内主空间'): string {
+  return `固定机位建筑装修延时生长动画（Time-lapse Architectural Growth），镜头完全静止三脚架锁定拍摄「${roomName}」：从首帧毛坯水泥/白模空间开始，地面微水泥与实木地板自下而上无缝铺展，吊顶无主灯槽与木饰面顺畅闭合，定制柜体、核心沙发茶几与艺术主吊灯优雅生长落位，最后暖色灯带与自然天光渐次点亮，呈现电影级高端豪宅精装交付成品；严禁镜头晃动或门窗结构偏移，无文字无水印。`
 }
 
 /**

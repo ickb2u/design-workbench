@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { GradientEquirectTexture, WebGLPathTracer } from 'three-gpu-pathtracer'
 import {
   X,
   Box,
@@ -123,10 +124,12 @@ export const Studio3DModal: React.FC = () => {
   const [activeFurnCategory, setActiveFurnCategory] = useState<FurnitureCategory>('客厅')
   const [selectedFurnitureId, setSelectedFurnitureId] = useState<string | null>(null)
   const [wallSnapEnabled, setWallSnapEnabled] = useState(true)
-  // Phase 2: 第一人称漫游 + 门扇开关 + 日照/夜景
+  // Phase 2: 第一人称漫游 + 门扇开关 + 日照/夜景 + GPU 实时路径追踪
   const [viewMode, setViewMode] = useState<View3DMode>('locked')
   const [sunHour, setSunHour] = useState(10.5)
   const [isNight, setIsNight] = useState(false)
+  const [pathTraceEnabled, setPathTraceEnabled] = useState(false)
+  const [pathTraceSamples, setPathTraceSamples] = useState(0)
   const [openDoorIds, setOpenDoorIds] = useState<Set<string>>(() => new Set())
   const [statusMsg, setStatusMsg] = useState<string>('')
   const [errorMsg, setErrorMsg] = useState<string>('')
@@ -173,6 +176,10 @@ export const Studio3DModal: React.FC = () => {
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null)
   const nightLightsRef = useRef<THREE.PointLight[]>([])
   const gridRef = useRef<THREE.GridHelper | null>(null)
+  const pathTracerRef = useRef<WebGLPathTracer | null>(null)
+  const ptEnvRef = useRef<GradientEquirectTexture | null>(null)
+  const ptRafRef = useRef<number | null>(null)
+  const kickPtLoopRef = useRef<() => void>(() => {})
   const renderOnceRef = useRef<() => void>(() => {})
   const orbitRef = useRef({ yaw: 0.75, pitch: 0.45, dist: 9.5, dragging: false, lastX: 0, lastY: 0, movedPx: 0 })
   const walkRef = useRef<{ eyeMm: Vec3; yawRad: number; pitchRad: number }>({
@@ -391,7 +398,13 @@ export const Studio3DModal: React.FC = () => {
       cam.lookAt(cx, cy, cz)
       cam.updateProjectionMatrix()
     }
-    renderer.render(threeScene, cam)
+    if (pathTracerRef.current) {
+      pathTracerRef.current.updateCamera()
+      setPathTraceSamples(0)
+      kickPtLoopRef.current()
+    } else {
+      renderer.render(threeScene, cam)
+    }
   }, [activeCameraIdx, cameras, viewMode, sceneBounds, scene.walls])
 
   renderOnceRef.current = renderOnce
@@ -467,6 +480,20 @@ export const Studio3DModal: React.FC = () => {
     return () => {
       window.removeEventListener('resize', handleResize)
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost)
+      if (ptRafRef.current !== null) {
+        cancelAnimationFrame(ptRafRef.current)
+        ptRafRef.current = null
+      }
+      if (pathTracerRef.current) {
+        pathTracerRef.current.dispose()
+        pathTracerRef.current = null
+      }
+      if (ptEnvRef.current) {
+        ptEnvRef.current.dispose()
+        ptEnvRef.current = null
+      }
+      setPathTraceEnabled(false)
+      setPathTraceSamples(0)
       if (meshGroupRef.current) {
         meshGroupRef.current.traverse((obj) => {
           if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
@@ -528,8 +555,147 @@ export const Studio3DModal: React.FC = () => {
       sunHour,
       isNight
     )
-    renderOnce()
+    if (pathTracerRef.current && ptEnvRef.current) {
+      const env = ptEnvRef.current
+      if (isNight) {
+        env.topColor.set(0x10182b)
+        env.bottomColor.set(0x1d1610)
+      } else {
+        const daylightFactor = Math.max(0.25, Math.min(1, 1 - Math.abs(sunHour - 12.5) / 8))
+        env.topColor.set(daylightFactor > 0.6 ? 0xdbeafe : 0xfde68a)
+        env.bottomColor.set(0xebe3d5)
+      }
+      env.update()
+      pathTracerRef.current.updateEnvironment()
+      pathTracerRef.current.updateLights()
+      setPathTraceSamples(0)
+      kickPtLoopRef.current()
+    } else {
+      renderOnce()
+    }
   }, [sunHour, isNight, renderOnce])
+
+  // GPU 实时物理路径追踪（three-gpu-pathtracer + three-mesh-bvh）：支持渐进收敛 0→96 SPP，收敛后自动停帧零空转
+  useEffect(() => {
+    const renderer = rendererRef.current
+    const threeScene = threeSceneRef.current
+    const cam = cameraRef.current
+    if (!renderer || !threeScene || !cam) return
+
+    if (!pathTraceEnabled) {
+      if (ptRafRef.current !== null) {
+        cancelAnimationFrame(ptRafRef.current)
+        ptRafRef.current = null
+      }
+      if (pathTracerRef.current) {
+        pathTracerRef.current.dispose()
+        pathTracerRef.current = null
+      }
+      if (ptEnvRef.current) {
+        ptEnvRef.current.dispose()
+        ptEnvRef.current = null
+      }
+      threeScene.environment = null
+      if (gridRef.current) gridRef.current.visible = true
+      if (sunLightRef.current && hemiLightRef.current) {
+        applyDaylightAndNight(
+          sunLightRef.current,
+          hemiLightRef.current,
+          nightLightsRef.current,
+          renderer,
+          threeScene,
+          sunHour,
+          isNight
+        )
+      }
+      setPathTraceSamples(0)
+      renderOnceRef.current()
+      return
+    }
+
+    let cancelled = false
+    try {
+      if (gridRef.current) gridRef.current.visible = false
+      const env = new GradientEquirectTexture(256)
+      env.topColor.set(isNight ? 0x10182b : 0xdbeafe)
+      env.bottomColor.set(isNight ? 0x1d1610 : 0xebe3d5)
+      env.update()
+      ptEnvRef.current = env
+      threeScene.environment = env
+      threeScene.background = env
+
+      const pt = new WebGLPathTracer(renderer)
+      pt.bounces = 3
+      pt.filterGlossyFactor = 0.5
+      pt.renderScale = 0.75
+      pt.multipleImportanceSampling = true
+      pt.tiles.set(2, 2)
+      pt.setScene(threeScene, cam)
+      pathTracerRef.current = pt
+      setPathTraceSamples(0)
+      setStatusMsg('已启用 GPU 实时路径追踪（three-gpu-pathtracer · 目标 96 SPP 渐进降噪，拖动视角自动重采样）')
+
+      const MAX_SPP = 96
+      let lastReported = -1
+
+      const loop = () => {
+        if (cancelled || !pathTracerRef.current) {
+          ptRafRef.current = null
+          return
+        }
+        try {
+          pathTracerRef.current.renderSample()
+          const spp = Math.floor(pathTracerRef.current.samples)
+          if (spp !== lastReported) {
+            lastReported = spp
+            setPathTraceSamples(spp)
+          }
+          if (spp < MAX_SPP) {
+            ptRafRef.current = requestAnimationFrame(loop)
+          } else {
+            ptRafRef.current = null
+          }
+        } catch (err) {
+          ptRafRef.current = null
+          setPathTraceEnabled(false)
+          setErrorMsg(`GPU 实时光追已自动回退至光栅渲染：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+
+      kickPtLoopRef.current = () => {
+        if (cancelled || !pathTracerRef.current) return
+        if (ptRafRef.current === null) {
+          lastReported = -1
+          ptRafRef.current = requestAnimationFrame(loop)
+        }
+      }
+      kickPtLoopRef.current()
+    } catch (err) {
+      setPathTraceEnabled(false)
+      setErrorMsg(`当前显卡不支持 WebGL2 浮点光追，已保持标准 3D 渲染：${err instanceof Error ? err.message : String(err)}`)
+    }
+
+    return () => {
+      cancelled = true
+      kickPtLoopRef.current = () => {}
+      if (ptRafRef.current !== null) {
+        cancelAnimationFrame(ptRafRef.current)
+        ptRafRef.current = null
+      }
+      if (pathTracerRef.current) {
+        pathTracerRef.current.dispose()
+        pathTracerRef.current = null
+      }
+      if (ptEnvRef.current) {
+        ptEnvRef.current.dispose()
+        ptEnvRef.current = null
+      }
+      if (threeSceneRef.current) {
+        threeSceneRef.current.environment = null
+      }
+      if (gridRef.current) gridRef.current.visible = true
+    }
+  }, [pathTraceEnabled])
 
   const shortcutHandlersRef = useRef<{
     undo: () => void
@@ -639,7 +805,17 @@ export const Studio3DModal: React.FC = () => {
       threeScene.add(group)
       meshGroupRef.current = group
       setErrorMsg('')
-      renderOnce()
+      if (pathTracerRef.current && cameraRef.current) {
+        try {
+          pathTracerRef.current.setScene(threeScene, cameraRef.current)
+          setPathTraceSamples(0)
+          kickPtLoopRef.current()
+        } catch {
+          setPathTraceEnabled(false)
+        }
+      } else {
+        renderOnce()
+      }
     } catch (err) {
       setErrorMsg(`几何编译校验失败：${err instanceof Error ? err.message : String(err)}`)
     }
@@ -1861,6 +2037,18 @@ export const Studio3DModal: React.FC = () => {
                 <BookmarkPlus className="w-3.5 h-3.5" /> 存为 AI 机位
               </button>
             )}
+            <button
+              onClick={() => setPathTraceEnabled((v) => !v)}
+              title="启用 three-gpu-pathtracer 浏览器端物理实时路径追踪（全局光照 GI + 软阴影 + 96 SPP 自动收敛）"
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 ${
+                pathTraceEnabled
+                  ? 'bg-[#d4b483] text-[#09090b] font-semibold shadow-sm'
+                  : 'bg-[#d4b483]/15 text-[#e4c99b] border border-[#d4b483]/35 hover:bg-[#d4b483]/25'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {pathTraceEnabled ? `实时光追 · ${pathTraceSamples}/96 SPP` : 'GPU 实时光追'}
+            </button>
             <button
               onClick={() => setShowRedOverlay((v) => !v)}
               className={`px-2 py-1 rounded-lg flex items-center gap-1 ${

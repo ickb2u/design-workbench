@@ -1,0 +1,476 @@
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import PptxGenJS from 'pptxgenjs'
+import { STYLE_BIBLE_PRESETS } from '../../shared/assets/fixtureStyleCatalog'
+import type { PptxDeckExportRequest, PptxDeckExportResult } from '../../shared/bridgeApi'
+
+function safeFileName(raw: string): string {
+  return (
+    (raw || '全案设计提案')
+      .replace(/[^\w\u4e00-\u9fa5-]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 32) || '全案设计提案'
+  )
+}
+
+async function resolveImageToPptxData(
+  rawUrl: string,
+  resolveProtocolBytes?: (url: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>
+): Promise<string | null> {
+  const src = (rawUrl || '').trim()
+  if (!src) return null
+  if (src.startsWith('data:image/')) {
+    return src
+  }
+  if (resolveProtocolBytes && /^[a-z0-9-]+:\/\//i.test(src)) {
+    const upgraded = src.replace(/\/thumbnail(\?.*)?$/, '/preview$1')
+    const fetched = await resolveProtocolBytes(upgraded)
+    if (fetched && fetched.bytes.length > 0) {
+      const mime = fetched.mimeType.includes('jpeg') ? 'image/jpeg' : 'image/png'
+      return `data:${mime};base64,${Buffer.from(fetched.bytes).toString('base64')}`
+    }
+  }
+  if (existsSync(src)) {
+    const mime = /\.jpe?g$/i.test(src) ? 'image/jpeg' : 'image/png'
+    return `data:${mime};base64,${readFileSync(src).toString('base64')}`
+  }
+  return null
+}
+
+/**
+ * 导出真正可二次编辑的原生 PowerPoint (.pptx) 建筑/室内全案提案演示稿（基于 PptxGenJS，零外部软件依赖）
+ */
+export async function exportEditablePptxDeck(
+  request: PptxDeckExportRequest,
+  projectDir: string,
+  options?: {
+    resolveProtocolBytes?: (url: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>
+  }
+): Promise<PptxDeckExportResult> {
+  const pres = new PptxGenJS()
+  pres.layout = 'LAYOUT_WIDE' // 13.333 x 7.5 in (16:9)
+  pres.author = '造境工作台 · Design Workbench'
+  pres.company = 'Design Workbench Studio'
+  pres.title = request.projectTitle || '全屋空间设计概念提案'
+
+  const isLight = request.theme === 'ivory'
+  const bgHex = isLight ? 'F7F5F0' : '111216'
+  const cardHex = isLight ? 'FFFFFF' : '1A1C22'
+  const fgHex = isLight ? '1A1B1E' : 'F6F2E9'
+  const mutedHex = isLight ? '6A6D75' : '9DA3AE'
+  const brassHex = 'C8A45E'
+  const borderHex = isLight ? 'E2DDD2' : '2D303A'
+
+  const areaM2 = Math.max(30, Number(request.areaM2 || 160))
+  const styleBible =
+    (request.styleBibleId && STYLE_BIBLE_PRESETS.find((b) => b.id === request.styleBibleId)) ||
+    STYLE_BIBLE_PRESETS[0]
+
+  // 预解析所有效果图数据
+  const resolvedRenders: Array<{ title: string; roomTag: string; notes: string; data: string }> = []
+  for (const r of request.renders || []) {
+    const data = await resolveImageToPptxData(r.url, options?.resolveProtocolBytes)
+    if (data) {
+      resolvedRenders.push({
+        title: r.title || '空间效果图',
+        roomTag: r.roomTag || '空间方案',
+        notes: r.notes || '严格锁定原始建筑结构与自然光影关系，材质与灯光色温保持全屋统一。',
+        data
+      })
+    }
+  }
+
+  let slideCount = 0
+
+  // -------------------------------------------------------------------------
+  // Slide 1: 封面页（支持全幅头图 + 可编辑标题与项目概况）
+  // -------------------------------------------------------------------------
+  {
+    const s = pres.addSlide()
+    slideCount++
+    s.background = { color: bgHex }
+
+    if (resolvedRenders[0]) {
+      s.addImage({
+        data: resolvedRenders[0].data,
+        x: 5.7,
+        y: 0.55,
+        w: 7.1,
+        h: 6.4,
+        sizing: { type: 'cover', w: 7.1, h: 6.4 }
+      })
+      s.addShape(pres.ShapeType.rect, {
+        x: 5.7,
+        y: 0.55,
+        w: 7.1,
+        h: 6.4,
+        line: { color: brassHex, width: 1 }
+      })
+    }
+
+    s.addShape(pres.ShapeType.rect, { x: 0.7, y: 1.25, w: 0.65, h: 0.06, fill: { color: brassHex } })
+    s.addText('ARCHITECTURAL CONCEPT PROPOSAL · 全案设计提案', {
+      x: 0.7,
+      y: 1.48,
+      w: 4.8,
+      h: 0.35,
+      fontSize: 10,
+      color: brassHex,
+      bold: true,
+      charSpacing: 1.5
+    })
+    s.addText(request.projectTitle || '全屋空间设计概念提案', {
+      x: 0.7,
+      y: 1.95,
+      w: 4.75,
+      h: 1.4,
+      fontSize: 30,
+      bold: true,
+      color: fgHex,
+      valign: 'top'
+    })
+    s.addText(
+      request.subtitle || `${styleBible.nameZh}  ·  约 ${areaM2} ㎡全屋空间规划与实景效果提案`,
+      {
+        x: 0.7,
+        y: 3.45,
+        w: 4.7,
+        h: 0.75,
+        fontSize: 13,
+        color: mutedHex
+      }
+    )
+
+    // 关键项目指标卡
+    const metaRows = [
+      ['设计风格体系', styleBible.nameZh],
+      ['预估套内面积', `${areaM2} ㎡`],
+      ['空间效果图数量', `${resolvedRenders.length} 视角方案`],
+      ['提案日期', new Date().toISOString().slice(0, 10)]
+    ]
+    metaRows.forEach(([k, v], idx) => {
+      const y = 4.6 + idx * 0.46
+      s.addText(k, { x: 0.7, y, w: 1.6, h: 0.35, fontSize: 10, color: mutedHex })
+      s.addText(v, { x: 2.35, y, w: 3.1, h: 0.35, fontSize: 11, bold: true, color: fgHex })
+      s.addShape(pres.ShapeType.line, { x: 0.7, y: y + 0.36, w: 4.6, h: 0, line: { color: borderHex, width: 0.5 } })
+    })
+
+    s.addText('Generated by 造境工作台 · 原生可编辑 PowerPoint 汇报稿', {
+      x: 0.7,
+      y: 6.85,
+      w: 4.8,
+      h: 0.3,
+      fontSize: 9,
+      color: mutedHex
+    })
+  }
+
+  // -------------------------------------------------------------------------
+  // Slide 2: 全屋风格圣经 & CMF 主材色板页
+  // -------------------------------------------------------------------------
+  {
+    const s = pres.addSlide()
+    slideCount++
+    s.background = { color: bgHex }
+
+    s.addText('01 / STYLE BIBLE & CMF MATERIAL BOARD', {
+      x: 0.7,
+      y: 0.5,
+      w: 8,
+      h: 0.3,
+      fontSize: 10,
+      color: brassHex,
+      bold: true,
+      charSpacing: 1.4
+    })
+    s.addText(`全屋风格圣经 · ${styleBible.nameZh}`, {
+      x: 0.7,
+      y: 0.85,
+      w: 11.8,
+      h: 0.55,
+      fontSize: 24,
+      bold: true,
+      color: fgHex
+    })
+    s.addText(styleBible.subtitle, {
+      x: 0.7,
+      y: 1.42,
+      w: 11.8,
+      h: 0.35,
+      fontSize: 12,
+      color: mutedHex
+    })
+
+    // 4 色块主调色板
+    styleBible.swatches.forEach((hex, idx) => {
+      const x = 0.7 + idx * 3.05
+      const cleanHex = hex.replace('#', '')
+      s.addShape(pres.ShapeType.roundRect, {
+        x,
+        y: 2.05,
+        w: 2.8,
+        h: 1.6,
+        fill: { color: cleanHex },
+        line: { color: borderHex, width: 1 },
+        rectRadius: 0.08
+      })
+      s.addText(`主色调 #${idx + 1}  ·  ${hex.toUpperCase()}`, {
+        x,
+        y: 3.74,
+        w: 2.8,
+        h: 0.3,
+        fontSize: 10,
+        bold: true,
+        color: fgHex
+      })
+    })
+
+    // 5 维 CMF 规范卡片
+    const specs: Array<[string, string]> = [
+      ['主木饰面与地板', styleBible.primaryWood],
+      ['主石材与墙面体系', styleBible.primaryStone],
+      ['五金与金属收口', styleBible.metalAccent],
+      ['灯光色温与氛围策略', styleBible.lightingKelvin],
+      ['落地避坑红线（禁忌项）', styleBible.forbidden]
+    ]
+    specs.forEach(([label, val], idx) => {
+      const col = idx < 3 ? 0 : 1
+      const row = idx < 3 ? idx : idx - 3
+      const x = col === 0 ? 0.7 : 6.8
+      const y = 4.35 + row * 0.92
+      const w = col === 0 ? 5.8 : 5.8
+      s.addShape(pres.ShapeType.roundRect, {
+        x,
+        y,
+        w,
+        h: 0.78,
+        fill: { color: cardHex },
+        line: { color: borderHex, width: 0.75 },
+        rectRadius: 0.06
+      })
+      s.addText(label, { x: x + 0.18, y: y + 0.1, w: w - 0.36, h: 0.24, fontSize: 10, bold: true, color: brassHex })
+      s.addText(val, { x: x + 0.18, y: y + 0.36, w: w - 0.36, h: 0.34, fontSize: 11, color: fgHex })
+    })
+  }
+
+  // -------------------------------------------------------------------------
+  // Slide 3..N: 逐空间大图展示页（可编辑标题、空间亮点与材质说明）
+  // -------------------------------------------------------------------------
+  resolvedRenders.forEach((render, idx) => {
+    const s = pres.addSlide()
+    slideCount++
+    s.background = { color: bgHex }
+
+    const num = String(idx + 1).padStart(2, '0')
+    s.addText(`VIEW ${num} / ${String(resolvedRenders.length).padStart(2, '0')}  ·  ${render.roomTag}`, {
+      x: 0.65,
+      y: 0.36,
+      w: 8.0,
+      h: 0.28,
+      fontSize: 10,
+      bold: true,
+      color: brassHex,
+      charSpacing: 1.2
+    })
+    s.addText(render.title, {
+      x: 0.65,
+      y: 0.64,
+      w: 11.8,
+      h: 0.44,
+      fontSize: 20,
+      bold: true,
+      color: fgHex
+    })
+
+    // 主视觉大画框（16:9 标准无变形）
+    s.addImage({
+      data: render.data,
+      x: 0.65,
+      y: 1.18,
+      w: 9.4,
+      h: 5.29,
+      sizing: { type: 'contain', w: 9.4, h: 5.29 }
+    })
+    s.addShape(pres.ShapeType.rect, {
+      x: 0.65,
+      y: 1.18,
+      w: 9.4,
+      h: 5.29,
+      line: { color: borderHex, width: 0.8 }
+    })
+
+    // 右侧可编辑设计说明栏
+    s.addShape(pres.ShapeType.roundRect, {
+      x: 10.25,
+      y: 1.18,
+      w: 2.45,
+      h: 5.29,
+      fill: { color: cardHex },
+      line: { color: borderHex, width: 0.8 },
+      rectRadius: 0.06
+    })
+    s.addText('空间设计要点', {
+      x: 10.42,
+      y: 1.38,
+      w: 2.1,
+      h: 0.3,
+      fontSize: 11,
+      bold: true,
+      color: brassHex
+    })
+    s.addText(render.notes, {
+      x: 10.42,
+      y: 1.75,
+      w: 2.1,
+      h: 2.6,
+      fontSize: 10.5,
+      color: fgHex,
+      valign: 'top'
+    })
+    s.addShape(pres.ShapeType.line, {
+      x: 10.42,
+      y: 4.55,
+      w: 2.1,
+      h: 0,
+      line: { color: borderHex, width: 0.5 }
+    })
+    s.addText('统一材质约束', {
+      x: 10.42,
+      y: 4.7,
+      w: 2.1,
+      h: 0.25,
+      fontSize: 9.5,
+      bold: true,
+      color: mutedHex
+    })
+    s.addText(`• ${styleBible.primaryWood}\n• ${styleBible.primaryStone}\n• ${styleBible.lightingKelvin}`, {
+      x: 10.42,
+      y: 5.0,
+      w: 2.1,
+      h: 1.3,
+      fontSize: 9.5,
+      color: mutedHex,
+      valign: 'top'
+    })
+
+    s.addText(`${request.projectTitle}  |  页码 ${slideCount}`, {
+      x: 0.65,
+      y: 6.9,
+      w: 12.0,
+      h: 0.28,
+      fontSize: 9,
+      color: mutedHex,
+      align: 'right'
+    })
+  })
+
+  // -------------------------------------------------------------------------
+  // Final Slide: 三档初装预算概览与下一步交付里程碑
+  // -------------------------------------------------------------------------
+  {
+    const s = pres.addSlide()
+    slideCount++
+    s.background = { color: bgHex }
+
+    s.addText('BUDGET OVERVIEW & NEXT STEPS', {
+      x: 0.7,
+      y: 0.5,
+      w: 8,
+      h: 0.3,
+      fontSize: 10,
+      bold: true,
+      color: brassHex,
+      charSpacing: 1.4
+    })
+    s.addText(`全屋三档造价初估参考（按套内 ${areaM2} ㎡测算）`, {
+      x: 0.7,
+      y: 0.85,
+      w: 11.8,
+      h: 0.5,
+      fontSize: 22,
+      bold: true,
+      color: fgHex
+    })
+
+    const econTotal = Math.round((areaM2 * 2200) / 1000) / 10
+    const luxTotal = Math.round((areaM2 * 3800) / 1000) / 10
+    const bespokeTotal = Math.round((areaM2 * 6200) / 1000) / 10
+
+    const tiers = [
+      {
+        name: '经济轻装档',
+        unit: '¥2,200 / ㎡',
+        total: `约 ¥${econTotal} 万`,
+        desc: '环保乳胶漆 + 实木复合地板 + 成品基础灯具与常规板式定制柜体，高性价比落地。'
+      },
+      {
+        name: '意式轻奢档（推荐）',
+        unit: '¥3,800 / ㎡',
+        total: `约 ¥${luxTotal} 万`,
+        desc: '烟熏橡木饰面 + 天然岩板/大理石背景 + 全屋无主灯线性光 + 高定肤感/茶玻定制柜体。'
+      },
+      {
+        name: '顶豪高定档',
+        unit: '¥6,200 / ㎡',
+        total: `约 ¥${bespokeTotal} 万`,
+        desc: '对纹天然奢石大板 + 进口鱼骨拼实木 + 全屋智能调光系统 + 设计师款原创家具灯具。'
+      }
+    ]
+
+    tiers.forEach((tier, i) => {
+      const x = 0.7 + i * 4.05
+      const isRec = i === 1
+      s.addShape(pres.ShapeType.roundRect, {
+        x,
+        y: 1.65,
+        w: 3.8,
+        h: 3.3,
+        fill: { color: cardHex },
+        line: { color: isRec ? brassHex : borderHex, width: isRec ? 1.8 : 0.8 },
+        rectRadius: 0.08
+      })
+      s.addText(tier.name, { x: x + 0.22, y: 1.9, w: 3.35, h: 0.38, fontSize: 15, bold: true, color: isRec ? brassHex : fgHex })
+      s.addText(tier.total, { x: x + 0.22, y: 2.38, w: 3.35, h: 0.55, fontSize: 26, bold: true, color: fgHex })
+      s.addText(`折合综合单价 ${tier.unit}`, { x: x + 0.22, y: 2.98, w: 3.35, h: 0.3, fontSize: 10.5, color: brassHex })
+      s.addText(tier.desc, { x: x + 0.22, y: 3.4, w: 3.35, h: 1.3, fontSize: 10.5, color: mutedHex, valign: 'top' })
+    })
+
+    s.addText(
+      '注：详细分项单价、12区家具 BOM 尺寸及水电点位表请见配套导出的《全屋三档造价与BOM清单.xlsx》；本 PPT 全部文字、色板与图片均可在 PowerPoint / Keynote / WPS 中自由二次编辑。',
+      {
+        x: 0.7,
+        y: 5.35,
+        w: 11.9,
+        h: 0.7,
+        fontSize: 10.5,
+        color: mutedHex
+      }
+    )
+
+    s.addText('THANK YOU · 期待共筑理想居所', {
+      x: 0.7,
+      y: 6.45,
+      w: 11.9,
+      h: 0.45,
+      fontSize: 14,
+      bold: true,
+      color: brassHex,
+      align: 'center',
+      charSpacing: 2.0
+    })
+  }
+
+  const outDir = join(projectDir, 'presentations')
+  mkdirSync(outDir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+  const fileName = `${safeFileName(request.projectTitle)}_可编辑提案_${stamp}.pptx`
+  const pptxPath = join(outDir, fileName)
+  await pres.writeFile({ fileName: pptxPath })
+
+  return {
+    pptxPath,
+    slideCount,
+    bytes: statSync(pptxPath).size,
+    theme: request.theme || 'obsidian'
+  }
+}

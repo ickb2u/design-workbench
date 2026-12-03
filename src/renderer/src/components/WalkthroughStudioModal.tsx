@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import {
+  buildGrowthTimelapsePrompt,
   checkWaypointCornerWarning,
   syncSegmentsFromWaypoints,
   type GflowProbeResult,
@@ -36,13 +37,14 @@ interface Props {
 }
 
 const DEFAULT_ROOM_NAMES = ['入户玄关', '客厅主视角', '开放餐厨岛台', '走廊转角', '主卧套房', '南向庭院阳台', '茶室书房', '主卫spa']
+const FLOOR_OPTIONS = ['1F', '2F', '3F', 'B1', 'B2', '室外庭院']
 
 function createInitialWaypoints(): WalkthroughWaypoint[] {
   return [
-    { id: 'wp-1', index: 1, roomName: '入户玄关', x: 0.16, y: 0.72, lookX: 0.42, lookY: 0.56, eyeHeightMm: 1550 },
-    { id: 'wp-2', index: 2, roomName: '客厅主视角', x: 0.42, y: 0.56, lookX: 0.72, lookY: 0.50, eyeHeightMm: 1550 },
-    { id: 'wp-3', index: 3, roomName: '开放餐厨岛台', x: 0.72, y: 0.50, lookX: 0.68, lookY: 0.24, eyeHeightMm: 1550 },
-    { id: 'wp-4', index: 4, roomName: '主卧套房', x: 0.68, y: 0.24, lookX: 0.85, lookY: 0.22, eyeHeightMm: 1550 }
+    { id: 'wp-1', index: 1, roomName: '入户玄关', floorLabel: '1F', x: 0.16, y: 0.72, lookX: 0.42, lookY: 0.56, eyeHeightMm: 1550 },
+    { id: 'wp-2', index: 2, roomName: '客厅主视角', floorLabel: '1F', x: 0.42, y: 0.56, lookX: 0.72, lookY: 0.50, eyeHeightMm: 1550 },
+    { id: 'wp-3', index: 3, roomName: '开放餐厨岛台', floorLabel: '1F', x: 0.72, y: 0.50, lookX: 0.68, lookY: 0.24, eyeHeightMm: 1550 },
+    { id: 'wp-4', index: 4, roomName: '主卧套房', floorLabel: '2F', x: 0.68, y: 0.24, lookX: 0.85, lookY: 0.22, eyeHeightMm: 1550 }
   ]
 }
 
@@ -380,6 +382,55 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     )
   }
 
+  const handleApplyGrowthPreset = () => {
+    const renders = assets.filter((a) => a.category === 'renders' && a.previewUrl)
+    const startImg = renders[0]?.previewUrl
+    const endImg = renders[1]?.previewUrl ?? renders[0]?.previewUrl
+    const wp1: WalkthroughWaypoint = {
+      id: `wp-growth-1-${Date.now()}`,
+      index: 1,
+      roomName: '毛坯/白模基准',
+      floorLabel: '1F',
+      x: 0.45,
+      y: 0.52,
+      lookX: 0.65,
+      lookY: 0.48,
+      eyeHeightMm: 1550,
+      imageUrl: startImg,
+      imageName: renders[0]?.name
+    }
+    const wp2: WalkthroughWaypoint = {
+      id: `wp-growth-2-${Date.now()}`,
+      index: 2,
+      roomName: '精装成品蜕变',
+      floorLabel: '1F',
+      x: 0.56,
+      y: 0.52,
+      lookX: 0.72,
+      lookY: 0.48,
+      eyeHeightMm: 1550,
+      imageUrl: endImg,
+      imageName: renders[1]?.name ?? renders[0]?.name
+    }
+    setWaypoints([wp1, wp2])
+    setSelectedWpId(wp1.id)
+    setSegments([
+      {
+        id: `seg_${wp1.id}_${wp2.id}`,
+        index: 1,
+        fromWaypointId: wp1.id,
+        toWaypointId: wp2.id,
+        fromRoom: wp1.roomName,
+        toRoom: wp2.roomName,
+        title: '01 · 毛坯/白模 → 精装施工生长蜕变',
+        prompt: buildGrowthTimelapsePrompt('客厅主空间'),
+        durationSec: 6,
+        singleRoomExplore: false,
+        status: 'idle'
+      }
+    ])
+  }
+
   const handleRemoveWaypoint = (id: string) => {
     setWaypoints((prev) => {
       const filtered = prev.filter((w) => w.id !== id).map((w, i) => ({ ...w, index: i + 1 }))
@@ -394,11 +445,18 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     if (!window.workbenchApi?.workspace?.renderWalkthroughSegment || !projectSession) return
     const wpA = waypoints.find((w) => w.id === seg.fromWaypointId)
     const wpB = waypoints.find((w) => w.id === seg.toWaypointId)
-    if (!wpA?.imageUrl || !wpB?.imageUrl) {
+    const omitEndFrame = Boolean(seg.singleRoomExplore)
+    if (!wpA?.imageUrl || (!omitEndFrame && !wpB?.imageUrl)) {
       setSegments((prev) =>
         prev.map((s) =>
           s.id === seg.id
-            ? { ...s, status: 'failed', error: `请先为「${seg.fromRoom}」和「${seg.toRoom}」上传/绑定关键帧效果图` }
+            ? {
+                ...s,
+                status: 'failed',
+                error: omitEndFrame
+                  ? `请先为「${seg.fromRoom}」上传/绑定首帧关键帧效果图`
+                  : `请先为「${seg.fromRoom}」和「${seg.toRoom}」上传/绑定关键帧效果图`
+              }
             : s
         )
       )
@@ -408,7 +466,12 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     setSegments((prev) =>
       prev.map((s) =>
         s.id === seg.id
-          ? { ...s, status: 'running', progressMessage: '正在初始化首尾帧任务...', error: undefined }
+          ? {
+              ...s,
+              status: 'running',
+              progressMessage: omitEndFrame ? '正在初始化单房多视角探索任务...' : '正在初始化首尾帧任务...',
+              error: undefined
+            }
           : s
       )
     )
@@ -419,7 +482,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
         title: seg.title,
         prompt: seg.prompt,
         startImageSource: wpA.imageUrl,
-        endImageSource: wpB.imageUrl,
+        endImageSource: omitEndFrame ? undefined : wpB?.imageUrl,
         provider: videoProvider,
         gflowProfile: videoProvider === 'gflow' ? gflowProfile || undefined : undefined,
         model: selectedModel,
@@ -717,6 +780,14 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                 </button>
               )}
               <button
+                onClick={handleApplyGrowthPreset}
+                className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[11px] flex items-center gap-1 cursor-pointer"
+                style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
+                title="一键切换同机位「毛坯/白模 → 精装成品」施工生长延时动画模板"
+              >
+                <Sparkles className="w-3 h-3" /> 毛坯→精装生长
+              </button>
+              <button
                 onClick={() => {
                   const init = createInitialWaypoints()
                   setWaypoints(init)
@@ -849,7 +920,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2 text-[11px]">
+              <div className="grid grid-cols-4 gap-2 text-[11px]">
                 <label className="col-span-2 space-y-1">
                   <span style={{ color: 'var(--text-muted)' }}>房间 / 视角名称</span>
                   <input
@@ -863,7 +934,25 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                   />
                 </label>
                 <label className="space-y-1">
-                  <span style={{ color: 'var(--text-muted)' }}>房主眼高 (mm)</span>
+                  <span style={{ color: 'var(--text-muted)' }}>所属楼层</span>
+                  <select
+                    value={selectedWp.floorLabel || '1F'}
+                    onChange={(e) =>
+                      setWaypoints((prev) =>
+                        prev.map((w) => (w.id === selectedWp.id ? { ...w, floorLabel: e.target.value } : w))
+                      )
+                    }
+                    className="apple-input w-full rounded-lg px-2 py-1.5 font-mono"
+                  >
+                    {FLOOR_OPTIONS.map((fl) => (
+                      <option key={fl} value={fl}>
+                        {fl}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span style={{ color: 'var(--text-muted)' }}>眼高 (mm)</span>
                   <input
                     type="number"
                     min={1100}
@@ -962,7 +1051,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                   )}
                 </div>
                 <div className="text-[10px] font-medium truncate">
-                  P{w.index} · {w.roomName}
+                  {w.floorLabel ? `[${w.floorLabel}] ` : ''}P{w.index} · {w.roomName}
                 </div>
               </button>
             ))}
@@ -972,7 +1061,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
         {/* 右侧：首尾帧分段生成轨 + 最终一镜到底合成与播放器 */}
         <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="text-[12.5px] font-semibold flex items-center gap-2">
                 <Film className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
                 <span>
@@ -980,9 +1069,22 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                 </span>
               </div>
               {engineMode === 'l2-seedance' && (
-                <span className="text-[11px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                  已就绪 {readySeedanceCount} / {segments.length} 段
-                </span>
+                <div className="flex items-center gap-2 text-[11px] font-mono">
+                  <span
+                    className="px-2 py-0.5 rounded-full text-[10px]"
+                    style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
+                    title={
+                      videoProvider === 'gflow'
+                        ? 'Google Flow Omni 1.2 Flash 约 15 积分/段（支持单房无尾帧最长 15s）'
+                        : '小云雀 Seedance 约 75 积分/段'
+                    }
+                  >
+                    预计 ~{segments.length * (videoProvider === 'gflow' ? 15 : 75)} 积分
+                  </span>
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    已就绪 {readySeedanceCount} / {segments.length} 段
+                  </span>
+                </div>
               )}
             </div>
 
@@ -995,7 +1097,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                   className="rounded-[14px] p-3.5 space-y-2.5"
                   style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className="px-2 py-0.5 rounded font-mono text-[10.5px] shrink-0"
@@ -1008,7 +1110,30 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                       {seg.status === 'running' && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: 'var(--accent-brass)' }} />}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <label
+                        className="inline-flex items-center gap-1 text-[10.5px] px-2 py-1 rounded-lg cursor-pointer select-none"
+                        style={{
+                          background: seg.singleRoomExplore ? 'var(--accent-brass-soft)' : 'var(--bg-canvas)',
+                          border: `1px solid ${seg.singleRoomExplore ? 'var(--accent-brass-border)' : 'var(--border-default)'}`,
+                          color: seg.singleRoomExplore ? 'var(--accent-brass)' : 'var(--text-secondary)'
+                        }}
+                        title="省略尾帧：适合单房间多视角环视探索（Omni 1.2 Flash 支持 5–15 秒长镜头）"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={Boolean(seg.singleRoomExplore)}
+                          onChange={(e) =>
+                            setSegments((prev) =>
+                              prev.map((s) =>
+                                s.id === seg.id ? { ...s, singleRoomExplore: e.target.checked } : s
+                              )
+                            )
+                          }
+                          className="accent-[#d4b483] cursor-pointer"
+                        />
+                        <span>单房无尾帧</span>
+                      </label>
                       <select
                         value={seg.durationSec}
                         onChange={(e) =>
@@ -1023,6 +1148,8 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                         <option value={6}>6 秒</option>
                         <option value={8}>8 秒</option>
                         <option value={10}>10 秒</option>
+                        <option value={12}>12 秒</option>
+                        <option value={15}>15 秒</option>
                       </select>
 
                       {engineMode === 'l2-seedance' && (
@@ -1064,9 +1191,19 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                       <span className="text-xs font-bold opacity-60">→</span>
                       <div
                         className="flex-1 h-20 rounded-[9px] overflow-hidden relative flex items-center justify-center"
-                        style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-default)' }}
+                        style={{
+                          background: 'var(--bg-canvas)',
+                          border: `1px ${seg.singleRoomExplore ? 'dashed' : 'solid'} var(--border-default)`,
+                          opacity: seg.singleRoomExplore ? 0.55 : 1
+                        }}
                       >
-                        {wpB?.imageUrl ? (
+                        {seg.singleRoomExplore ? (
+                          <span className="text-[9.5px] text-center px-2" style={{ color: 'var(--accent-brass)' }}>
+                            AI 自由多视角环视
+                            <br />
+                            (无尾帧约束)
+                          </span>
+                        ) : wpB?.imageUrl ? (
                           <img src={wpB.imageUrl} alt={seg.toRoom} className="w-full h-full object-cover" />
                         ) : (
                           <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
@@ -1074,7 +1211,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                           </span>
                         )}
                         <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-[9px] text-white">
-                          尾帧 · {seg.toRoom}
+                          {seg.singleRoomExplore ? '单房探索' : `尾帧 · ${seg.toRoom}`}
                         </span>
                       </div>
                     </div>

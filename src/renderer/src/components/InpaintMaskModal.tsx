@@ -46,7 +46,7 @@ import type {
   OpenAssetSource
 } from '../../../shared/bridgeApi'
 
-type BrushTool = 'brush' | 'rect' | 'eraser'
+type BrushTool = 'brush' | 'wand' | 'rect' | 'eraser'
 type RightTab = 'fixtures' | 'materials' | 'cloud' | 'intents'
 
 const FIXTURE_CATS: Array<'全部' | FixtureCategory> = [
@@ -108,9 +108,10 @@ export const InpaintMaskModal: React.FC = () => {
   const [undoCount, setUndoCount] = useState(0)
   const [hasMaskStroke, setHasMaskStroke] = useState(false)
 
-  // 画笔状态
+  // 画笔与智能魔棒状态
   const [tool, setTool] = useState<BrushTool>('brush')
   const [brushSize, setBrushSize] = useState(48)
+  const [wandTolerance, setWandTolerance] = useState(32)
   const [isDrawing, setIsDrawing] = useState(false)
   const lastPtRef = useRef<{ x: number; y: number } | null>(null)
   const rectStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -429,12 +430,116 @@ export const InpaintMaskModal: React.FC = () => {
     ctx.restore()
   }
 
+  /**
+   * 毫秒级感知色差魔棒点选（自动贴合建筑墙面、大理石、地板、沙发或灯具轮廓生成干净蒙版）
+   * 采用加权 RGB 感知距离连通泛洪 + 1 轮膨胀闭运算平滑空洞
+   */
+  const runMagicWandAt = useCallback(
+    (px: number, py: number) => {
+      const mask = maskCanvasRef.current
+      const img = imgElementRef.current
+      if (!mask || !img) return
+      const w = mask.width
+      const h = mask.height
+      const sx = Math.max(0, Math.min(w - 1, Math.round(px)))
+      const sy = Math.max(0, Math.min(h - 1, Math.round(py)))
+
+      const srcCanvas = document.createElement('canvas')
+      srcCanvas.width = w
+      srcCanvas.height = h
+      const sctx = srcCanvas.getContext('2d')
+      const mctx = mask.getContext('2d')
+      if (!sctx || !mctx) return
+
+      sctx.drawImage(img, 0, 0, w, h)
+      const srcData = sctx.getImageData(0, 0, w, h).data
+      const maskImg = mctx.getImageData(0, 0, w, h)
+      const mData = maskImg.data
+
+      const seedIdx = (sy * w + sx) * 4
+      const sr = srcData[seedIdx]
+      const sg = srcData[seedIdx + 1]
+      const sb = srcData[seedIdx + 2]
+
+      // 感知加权欧氏色差阈值（Redmean 公式，更贴近人眼对石材/木纹/吊灯亮度的区分）
+      const tolSq = (wandTolerance * 2.35) ** 2
+      const visited = new Uint8Array(w * h)
+      const selected = new Uint8Array(w * h)
+      const queue = new Int32Array(w * h)
+      let head = 0
+      let tail = 0
+
+      const startPos = sy * w + sx
+      visited[startPos] = 1
+      selected[startPos] = 1
+      queue[tail++] = startPos
+
+      while (head < tail) {
+        const cur = queue[head++]
+        const cx = cur % w
+        const cy = (cur - cx) / w
+
+        const neighbors = [
+          cx > 0 ? cur - 1 : -1,
+          cx < w - 1 ? cur + 1 : -1,
+          cy > 0 ? cur - w : -1,
+          cy < h - 1 ? cur + w : -1
+        ]
+        for (let k = 0; k < 4; k++) {
+          const n = neighbors[k]
+          if (n < 0 || visited[n]) continue
+          visited[n] = 1
+          const ni = n * 4
+          const dr = srcData[ni] - sr
+          const dg = srcData[ni + 1] - sg
+          const db = srcData[ni + 2] - sb
+          const rMean = (srcData[ni] + sr) * 0.5
+          const distSq = (2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db
+          if (distSq <= tolSq) {
+            selected[n] = 1
+            queue[tail++] = n
+          }
+        }
+      }
+
+      // 1 轮轻微 3x3 膨胀平滑锯齿与孤立噪点，并叠加写入现有蒙版（支持连续点选多个灯球/色块！）
+      for (let y = 1; y < h - 1; y++) {
+        const rowOff = y * w
+        for (let x = 1; x < w - 1; x++) {
+          const idx = rowOff + x
+          if (
+            selected[idx] ||
+            selected[idx - 1] ||
+            selected[idx + 1] ||
+            selected[idx - w] ||
+            selected[idx + w]
+          ) {
+            const p = idx * 4
+            mData[p] = 255
+            mData[p + 1] = 255
+            mData[p + 2] = 255
+            mData[p + 3] = 255
+          }
+        }
+      }
+
+      mctx.putImageData(maskImg, 0, 0)
+      setHasMaskStroke(true)
+      redrawDisplayCanvas()
+    },
+    [wandTolerance, redrawDisplayCanvas]
+  )
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!sourceUrl || result) return
     const pt = getCanvasPoint(e)
     if (!pt) return
-    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
     pushUndoSnapshot()
+    if (tool === 'wand') {
+      runMagicWandAt(pt.x, pt.y)
+      return
+    }
+    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
     setIsDrawing(true)
     if (tool === 'rect') {
       rectStartRef.current = { x: pt.x, y: pt.y }
@@ -782,6 +887,7 @@ export const InpaintMaskModal: React.FC = () => {
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {[
                       { id: 'brush' as const, label: '涂抹画笔', icon: <Paintbrush className="w-3.5 h-3.5" /> },
+                      { id: 'wand' as const, label: '魔棒点选', icon: <Wand2 className="w-3.5 h-3.5" /> },
                       { id: 'rect' as const, label: '矩形框选', icon: <Square className="w-3.5 h-3.5" /> },
                       { id: 'eraser' as const, label: '橡皮擦', icon: <Eraser className="w-3.5 h-3.5" /> }
                     ].map((t) => (
@@ -797,22 +903,41 @@ export const InpaintMaskModal: React.FC = () => {
                       </button>
                     ))}
 
-                    <div className="flex items-center gap-2 ml-2 pl-2" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
-                      <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
-                        笔刷
-                      </span>
-                      <input
-                        type="range"
-                        min={14}
-                        max={130}
-                        value={brushSize}
-                        onChange={(e) => setBrushSize(Number(e.target.value))}
-                        className="w-24 accent-[#c8a567] cursor-pointer"
-                      />
-                      <span className="text-[10.5px] font-mono w-7 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                        {brushSize}
-                      </span>
-                    </div>
+                    {tool === 'wand' ? (
+                      <div className="flex items-center gap-2 ml-2 pl-2" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
+                        <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                          容差
+                        </span>
+                        <input
+                          type="range"
+                          min={10}
+                          max={68}
+                          value={wandTolerance}
+                          onChange={(e) => setWandTolerance(Number(e.target.value))}
+                          className="w-24 accent-[#c8a567] cursor-pointer"
+                        />
+                        <span className="text-[10.5px] font-mono w-7 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                          {wandTolerance}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-2 ml-2 pl-2" style={{ borderLeft: '1px solid var(--border-subtle)' }}>
+                        <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                          笔刷
+                        </span>
+                        <input
+                          type="range"
+                          min={14}
+                          max={130}
+                          value={brushSize}
+                          onChange={(e) => setBrushSize(Number(e.target.value))}
+                          className="w-24 accent-[#c8a567] cursor-pointer"
+                        />
+                        <span className="text-[10.5px] font-mono w-7 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                          {brushSize}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -960,10 +1085,10 @@ export const InpaintMaskModal: React.FC = () => {
                     onPointerUp={onPointerUp}
                     onPointerLeave={() => setCursorPreview((c) => ({ ...c, visible: false }))}
                     className="max-w-full max-h-[calc(92vh-215px)] w-auto h-auto rounded-[10px] shadow-lg touch-none"
-                    style={{ cursor: tool === 'rect' ? 'crosshair' : 'none' }}
+                    style={{ cursor: tool === 'rect' || tool === 'wand' ? 'crosshair' : 'none' }}
                   />
                   {/* 动态圆环画笔光标 */}
-                  {cursorPreview.visible && tool !== 'rect' && (
+                  {cursorPreview.visible && tool !== 'rect' && tool !== 'wand' && (
                     <div
                       className="pointer-events-none absolute rounded-full border-2"
                       style={{
@@ -979,9 +1104,11 @@ export const InpaintMaskModal: React.FC = () => {
                     />
                   )}
                   <div className="pointer-events-none absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-black/70 text-[10px] text-white/90">
-                    {hasMaskStroke
-                      ? '已涂抹红色编辑区（未涂抹区将被锁定） · 点击右下角生成'
-                      : '请按住鼠标左键在图上涂抹需要替换的灯具 / 墙面 / 家具'}
+                    {tool === 'wand'
+                      ? '魔棒模式：直接点击地板、大理石墙或吊灯色块一键抠选（可连续点击累加区域）'
+                      : hasMaskStroke
+                        ? '已涂抹红色编辑区（未涂抹区将被锁定） · 点击右下角生成'
+                        : '请按住鼠标左键涂抹，或切换「魔棒点选」一键吸附替换区域'}
                   </div>
                 </div>
               ) : (
