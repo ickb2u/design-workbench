@@ -20,7 +20,8 @@ import {
   ShieldCheck,
   Image as ImageIcon,
   Search,
-  RefreshCw
+  RefreshCw,
+  Globe
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import {
@@ -40,11 +41,13 @@ import type {
   InpaintBlendMode,
   InpaintEngineProvider,
   InpaintRegionResult,
-  InpaintTaskMode
+  InpaintTaskMode,
+  OpenAssetItem,
+  OpenAssetSource
 } from '../../../shared/bridgeApi'
 
 type BrushTool = 'brush' | 'rect' | 'eraser'
-type RightTab = 'fixtures' | 'materials' | 'intents'
+type RightTab = 'fixtures' | 'materials' | 'cloud' | 'intents'
 
 const FIXTURE_CATS: Array<'全部' | FixtureCategory> = [
   '全部',
@@ -127,6 +130,13 @@ export const InpaintMaskModal: React.FC = () => {
   const [refItemUrl, setRefItemUrl] = useState<string>('')
   const [refItemName, setRefItemName] = useState<string>('')
 
+  // 内置云端 CC0 实拍图直搜（木地板 / 大理石 / 洞石 / 吊灯 / 沙发）
+  const [cloudQuery, setCloudQuery] = useState('大理石')
+  const [cloudSource, setCloudSource] = useState<OpenAssetSource>('all')
+  const [cloudItems, setCloudItems] = useState<OpenAssetItem[]>([])
+  const [cloudLoading, setCloudLoading] = useState(false)
+  const [resolvingCloudId, setResolvingCloudId] = useState<string | null>(null)
+
   const [taskMode, setTaskMode] = useState<InpaintTaskMode>('fixture-swap')
   const [blendMode, setBlendMode] = useState<InpaintBlendMode>('light-blend')
   const [provider, setProvider] = useState<InpaintEngineProvider>('gflow-nano2')
@@ -170,6 +180,13 @@ export const InpaintMaskModal: React.FC = () => {
     }
     if (inpaintModal.initialPrompt) {
       setPrompt(inpaintModal.initialPrompt)
+    }
+    if (inpaintModal.initialRefItemUrl) {
+      setRefItemUrl(inpaintModal.initialRefItemUrl)
+      setRefItemName(inpaintModal.initialRefItemName || '云端 CC0 实拍参考图')
+      setRightTab('fixtures')
+      setTaskMode('fixture-swap')
+      setBlendMode('light-blend')
     }
     if (inpaintModal.initialFixtureId) {
       const f = FIXTURE_STYLE_CATALOG.find((x) => x.id === inpaintModal.initialFixtureId)
@@ -510,6 +527,54 @@ export const InpaintMaskModal: React.FC = () => {
     setTaskMode('fixture-swap')
     setBlendMode(f.recommendedBlend)
     setPrompt(`将涂抹区域替换为「${f.nameZh}」（${f.summary}），自然匹配原有空间的透视比例与真实灯光光晕，其余未涂抹区域严格保持不变。`)
+  }
+
+  const handleSearchCloudInModal = useCallback(async (q: string, src: OpenAssetSource) => {
+    if (!window.workbenchApi?.workspace?.searchOpenAssetLibrary) return
+    setCloudLoading(true)
+    try {
+      const res = await window.workbenchApi.workspace.searchOpenAssetLibrary({
+        query: q,
+        source: src,
+        limit: 16
+      })
+      setCloudItems(res.items)
+    } catch {
+      // ignore
+    } finally {
+      setCloudLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (open && rightTab === 'cloud' && cloudItems.length === 0 && !cloudLoading) {
+      handleSearchCloudInModal(cloudQuery, cloudSource)
+    }
+  }, [open, rightTab, cloudItems.length, cloudLoading, cloudQuery, cloudSource, handleSearchCloudInModal])
+
+  const handleAttachCloudAsset = async (item: OpenAssetItem) => {
+    setResolvingCloudId(item.id)
+    setErrorMsg(null)
+    try {
+      const dataUrl = window.workbenchApi?.workspace?.resolveOpenAssetImage
+        ? await window.workbenchApi.workspace.resolveOpenAssetImage(item.highResPreviewUrl)
+        : item.highResPreviewUrl
+      setRefItemUrl(dataUrl)
+      setRefItemName(`${item.title} (${item.source})`)
+      if (item.kind === 'model') {
+        setTaskMode('fixture-swap')
+        setBlendMode('light-blend')
+        setPrompt(`将涂抹区域的灯具/家具替换为参考图中的「${item.title}」（${item.promptSnippet}），保持房间其余部分完全不变并自然融合光影。`)
+      } else {
+        setTaskMode('material-swap')
+        setBlendMode('strict-lock')
+        setPrompt(`仅将涂抹区域的表面材质替换为参考图中的「${item.title}」（${item.promptSnippet}），严格锁定周边墙体与家具透视不变。`)
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '加载云端参考图失败')
+    } finally {
+      setResolvingCloudId(null)
+    }
   }
 
   const handlePickMaterial = (m: PbrMaterialSpec) => {
@@ -1030,16 +1095,17 @@ export const InpaintMaskModal: React.FC = () => {
           >
             {/* 模式切换 Tabs */}
             <div className="p-3 pb-2 space-y-2 shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-4 gap-1">
                 {[
-                  { id: 'fixtures' as const, label: '换灯/款式 (28)', icon: <Lamp className="w-3.5 h-3.5" /> },
-                  { id: 'materials' as const, label: '换材质 (48)', icon: <Palette className="w-3.5 h-3.5" /> },
-                  { id: 'intents' as const, label: '快捷意图', icon: <Wand2 className="w-3.5 h-3.5" /> }
+                  { id: 'fixtures' as const, label: '灯具(28)', icon: <Lamp className="w-3 h-3" /> },
+                  { id: 'materials' as const, label: '材质(48)', icon: <Palette className="w-3 h-3" /> },
+                  { id: 'cloud' as const, label: '云端真图', icon: <Globe className="w-3 h-3" /> },
+                  { id: 'intents' as const, label: '意图', icon: <Wand2 className="w-3 h-3" /> }
                 ].map((t) => (
                   <button
                     key={t.id}
                     onClick={() => setRightTab(t.id)}
-                    className={`py-1.5 rounded-[8px] text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer ${
+                    className={`py-1.5 rounded-[8px] text-[10.5px] font-medium flex items-center justify-center gap-1 cursor-pointer ${
                       rightTab === t.id ? 'wb-btn-primary' : 'wb-btn-secondary'
                     }`}
                   >
@@ -1049,7 +1115,7 @@ export const InpaintMaskModal: React.FC = () => {
                 ))}
               </div>
 
-              {rightTab !== 'intents' && (
+              {(rightTab === 'fixtures' || rightTab === 'materials') && (
                 <div className="apple-input flex items-center gap-2 rounded-[9px] px-2.5 py-1.5">
                   <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                   <input
@@ -1231,6 +1297,113 @@ export const InpaintMaskModal: React.FC = () => {
                     })}
                   </div>
                 </>
+              )}
+
+              {/* 云端 CC0 实拍图直搜（实时搜 ambientCG 地板/大理石 + Poly Haven 吊灯/家具，点一下直接挂进参考图！） */}
+              {rightTab === 'cloud' && (
+                <div className="space-y-2.5">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      handleSearchCloudInModal(cloudQuery, cloudSource)
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <div className="apple-input flex-1 flex items-center gap-1.5 rounded-[8px] px-2 py-1.5">
+                      <Search className="w-3 h-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                      <input
+                        value={cloudQuery}
+                        onChange={(e) => setCloudQuery(e.target.value)}
+                        placeholder="搜大理石/木地板/洞石/吊灯/沙发..."
+                        className="flex-1 bg-transparent text-[11px] outline-none"
+                        style={{ color: 'var(--text-primary)' }}
+                      />
+                    </div>
+                    <button type="submit" className="wb-btn-primary px-2.5 py-1.5 rounded-[8px] text-[10.5px] cursor-pointer">
+                      搜真图
+                    </button>
+                  </form>
+
+                  <div className="flex flex-wrap gap-1">
+                    {[
+                      { label: '🪵 木地板', q: '木地板', s: 'all' as OpenAssetSource },
+                      { label: '🪨 大理石', q: '大理石', s: 'ambientcg' as OpenAssetSource },
+                      { label: '🏛 洞石', q: '洞石', s: 'ambientcg' as OpenAssetSource },
+                      { label: '🧱 微水泥', q: '微水泥', s: 'all' as OpenAssetSource },
+                      { label: '💡 吊灯', q: '吊灯', s: 'polyhaven-models' as OpenAssetSource },
+                      { label: '🛋 沙发单椅', q: '沙发', s: 'polyhaven-models' as OpenAssetSource }
+                    ].map((c) => (
+                      <button
+                        key={c.label}
+                        onClick={() => {
+                          setCloudQuery(c.q)
+                          setCloudSource(c.s)
+                          handleSearchCloudInModal(c.q, c.s)
+                        }}
+                        className={`px-2 py-0.5 rounded-full text-[9.5px] cursor-pointer ${
+                          cloudQuery === c.q && cloudSource === c.s ? 'wb-btn-primary' : 'wb-btn-secondary'
+                        }`}
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {refItemUrl && (
+                    <div
+                      className="rounded-[9px] p-2 flex items-center gap-2"
+                      style={{ background: 'var(--accent-brass-soft)', border: '1px solid var(--accent-brass)' }}
+                    >
+                      <img src={refItemUrl} alt="已挂载" className="w-10 h-10 rounded-[6px] object-cover shrink-0" />
+                      <div className="min-w-0 flex-1 text-[10px]">
+                        <div className="font-semibold truncate">已挂载实拍参考：{refItemName}</div>
+                        <div style={{ color: 'var(--text-muted)' }}>点下方生成即可移植此材质/款式</div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          setRefItemUrl('')
+                          setRefItemName('')
+                        }}
+                        className="text-[10px] text-red-400 cursor-pointer shrink-0"
+                      >
+                        移除
+                      </button>
+                    </div>
+                  )}
+
+                  {cloudLoading ? (
+                    <div className="py-10 flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      <Loader2 className="w-4 h-4 animate-spin" /> 实时拉取全球 CC0 实拍图...
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {cloudItems.map((item) => (
+                        <button
+                          key={item.id}
+                          onClick={() => handleAttachCloudAsset(item)}
+                          disabled={resolvingCloudId === item.id}
+                          className="text-left rounded-[10px] overflow-hidden cursor-pointer transition-all"
+                          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
+                        >
+                          <div className="relative h-24 bg-black/20 overflow-hidden">
+                            <img src={item.thumbnailUrl} alt={item.title} loading="lazy" className="w-full h-full object-cover" />
+                            {resolvingCloudId === item.id && (
+                              <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                                <Loader2 className="w-4 h-4 animate-spin text-white" />
+                              </div>
+                            )}
+                          </div>
+                          <div className="p-1.5">
+                            <div className="text-[10.5px] font-semibold truncate">{item.title}</div>
+                            <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
+                              点选设为替换参考图
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               {/* 快捷意图胶囊 */}

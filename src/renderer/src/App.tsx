@@ -11,7 +11,7 @@ import { SettingsModal } from './components/SettingsModal'
 import { Studio3DModal } from './components/studio3d/Studio3DModal'
 import { IntegratedWorkflowModal } from './components/IntegratedWorkflowModal'
 import { OutputsDrawer } from './components/OutputsDrawer'
-import { AssetPackAndBomModal } from './components/AssetPackAndBomModal'
+import { AssetPackAndBomModal, type AssetHubTab } from './components/AssetPackAndBomModal'
 import { LoginScreen } from './components/LoginScreen'
 import { UserManagementModal } from './components/UserManagementModal'
 import { OnboardingGuideModal } from './components/OnboardingGuideModal'
@@ -53,6 +53,7 @@ export const App: React.FC = () => {
   const [walkthroughOpen, setWalkthroughOpen] = useState(false)
   const [outputsOpen, setOutputsOpen] = useState(false)
   const [assetPackOpen, setAssetPackOpen] = useState(false)
+  const [assetHubTab, setAssetHubTab] = useState<AssetHubTab>('inspiration')
   const [userMgmtOpen, setUserMgmtOpen] = useState(false)
   const [autoShowGuide, setAutoShowGuide] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true
@@ -232,9 +233,16 @@ export const App: React.FC = () => {
               <Footprints className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
               <span>漫游视频</span>
             </button>
-            <button onClick={() => setAssetPackOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="48种CMF材质 / 28款高定灯具家具 / 12区BOM">
+            <button
+              onClick={() => {
+                setAssetHubTab('inspiration')
+                setAssetPackOpen(true)
+              }}
+              className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer"
+              title="精选成片方案灵感库（地板/大理石/吊灯/风格一键做同款）"
+            >
               <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
-              <span>材质灯具库</span>
+              <span>灵感&amp;材质库</span>
             </button>
             <button onClick={() => setOutputsOpen((v) => !v)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="成果库 / 生成历史">
               <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
@@ -379,7 +387,7 @@ export const App: React.FC = () => {
       <InpaintMaskModal />
       <ImageCompareLightboxModal />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
-      <AssetPackAndBomModal open={assetPackOpen} onClose={() => setAssetPackOpen(false)} />
+      <AssetPackAndBomModal open={assetPackOpen} initialTab={assetHubTab} onClose={() => setAssetPackOpen(false)} />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />
       <OnboardingGuideModal
         open={guideOpen}

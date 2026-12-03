@@ -47,6 +47,10 @@ const api: WorkbenchBridgeApi = {
     },
     assembleWalkthrough: (request, session) => ipcRenderer.invoke('workspace:assembleWalkthrough', request, session),
     inpaintRegion: (request, session) => ipcRenderer.invoke('workspace:inpaintRegion', request, session),
+    searchOpenAssetLibrary: (request) => ipcRenderer.invoke('assets:searchOpenLibrary', request),
+    resolveOpenAssetImage: (remoteUrl) => ipcRenderer.invoke('assets:resolveOpenAssetImage', remoteUrl),
+    listInspirationGallery: () => ipcRenderer.invoke('assets:listInspirationGallery'),
+    saveToInspirationGallery: (request) => ipcRenderer.invoke('assets:saveToInspirationGallery', request),
     revealInFinder: (filePath) => ipcRenderer.invoke('workspace:revealInFinder', filePath)
   },
   gateway: {

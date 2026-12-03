@@ -130,6 +130,8 @@ interface WorkbenchState {
     initialPrompt?: string
     initialFixtureId?: string
     initialMaterialId?: string
+    initialRefItemUrl?: string
+    initialRefItemName?: string
   }
   /** 全屏审图灯箱 + 拉杆对比 + 钉点批注状态 */
   compareLightbox: {
@@ -151,6 +153,8 @@ interface WorkbenchState {
     initialPrompt?: string
     initialFixtureId?: string
     initialMaterialId?: string
+    initialRefItemUrl?: string
+    initialRefItemName?: string
   }) => void
   closeInpaintStudio: () => void
   openCompareLightbox: (payload?: {
@@ -319,7 +323,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         title: payload?.title,
         initialPrompt: payload?.initialPrompt,
         initialFixtureId: payload?.initialFixtureId,
-        initialMaterialId: payload?.initialMaterialId
+        initialMaterialId: payload?.initialMaterialId,
+        initialRefItemUrl: payload?.initialRefItemUrl,
+        initialRefItemName: payload?.initialRefItemName
       }
     }),
 

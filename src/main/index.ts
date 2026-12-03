@@ -3,8 +3,9 @@ import { existsSync, openSync, readSync, closeSync, statSync } from 'fs'
 import { join, resolve } from 'path'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
-  InpaintRegionRequest, JianyingDraftExportRequest, PresentationExportRequest, ProjectSession, RenderChannelPayload,
-  RenderChannelType, WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
+  InpaintRegionRequest, JianyingDraftExportRequest, OpenAssetSearchRequest, PresentationExportRequest,
+  ProjectSession, RenderChannelPayload, RenderChannelType, SaveInspirationRequest,
+  WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
@@ -15,6 +16,12 @@ import { generateSeedanceFirstLastSegment, probeSeedance, saveLocalSeedanceKey }
 import { generateGflowFirstLastSegment, probeGflow } from './video/gflowClient'
 import { assembleHomeownerWalkthrough } from './video/walkthroughAssembler'
 import { executeInpaintRegion } from './inpaint/inpaintEngine'
+import {
+  listInspirationGallery,
+  resolveOpenAssetImageDataUrl,
+  saveToInspirationGallery,
+  searchOpenAssetLibrary
+} from './assets/openAssetClient'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
@@ -347,6 +354,18 @@ function registerIpcHandlers(): void {
         return imported[0]
       }
     })
+  })
+  ipcMain.handle('assets:searchOpenLibrary', async (_event, request: OpenAssetSearchRequest) => {
+    return searchOpenAssetLibrary(request)
+  })
+  ipcMain.handle('assets:resolveOpenAssetImage', async (_event, remoteUrl: string) => {
+    return resolveOpenAssetImageDataUrl(remoteUrl, app.getPath('userData'))
+  })
+  ipcMain.handle('assets:listInspirationGallery', () => {
+    return listInspirationGallery(app.getPath('userData'))
+  })
+  ipcMain.handle('assets:saveToInspirationGallery', async (_event, request: SaveInspirationRequest) => {
+    return saveToInspirationGallery(request, app.getPath('userData'), resolveAssetProtocolBytes)
   })
   ipcMain.handle('workspace:revealInFinder', (_event, filePath: string) => {
     if (!filePath || !existsSync(filePath)) return false

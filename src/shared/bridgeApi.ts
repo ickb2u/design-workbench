@@ -26,6 +26,16 @@ import type {
   InpaintRegionResult,
   InpaintTaskMode
 } from './inpaint/inpaintTypes'
+import type {
+  InspirationCaseSpec,
+  InspirationGalleryItem,
+  InspirationRoomCategory,
+  OpenAssetItem,
+  OpenAssetSearchRequest,
+  OpenAssetSearchResult,
+  OpenAssetSource,
+  SaveInspirationRequest
+} from './assets/openAssetTypes'
 
 export type {
   GflowProbeResult,
@@ -39,7 +49,15 @@ export type {
   InpaintEngineProvider,
   InpaintRegionRequest,
   InpaintRegionResult,
-  InpaintTaskMode
+  InpaintTaskMode,
+  InspirationCaseSpec,
+  InspirationGalleryItem,
+  InspirationRoomCategory,
+  OpenAssetItem,
+  OpenAssetSearchRequest,
+  OpenAssetSearchResult,
+  OpenAssetSource,
+  SaveInspirationRequest
 }
 
 export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
@@ -418,6 +436,10 @@ export interface WorkbenchBridgeApi {
       request: InpaintRegionRequest,
       session: ProjectSession
     ) => Promise<InpaintRegionResult>
+    searchOpenAssetLibrary: (request: OpenAssetSearchRequest) => Promise<OpenAssetSearchResult>
+    resolveOpenAssetImage: (remoteUrl: string) => Promise<string>
+    listInspirationGallery: () => Promise<InspirationGalleryItem[]>
+    saveToInspirationGallery: (request: SaveInspirationRequest) => Promise<InspirationGalleryItem>
     revealInFinder: (filePath: string) => Promise<boolean>
   }
   gateway: {

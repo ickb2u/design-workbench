@@ -11,6 +11,8 @@ extraResources:
     to: blender/blender_build_scene.py
   - from: resources/audio/showroom_lounge_bgm.mp3
     to: audio/showroom_lounge_bgm.mp3
+  - from: resources/inspiration
+    to: inspiration
 mac:
   category: public.app-category.graphics-design
   icon: build/icon.icns
