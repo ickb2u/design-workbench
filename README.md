@@ -1,7 +1,7 @@
-# 造境工作台 · Design Workbench `v0.2.0`
+# 造境工作台 · Design Workbench `v0.3.0`
 
 [![CI](https://github.com/ickb2u/design-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/ickb2u/design-workbench/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.2.0-d4b483)
+![Version](https://img.shields.io/badge/version-0.3.0-d4b483)
 ![Electron](https://img.shields.io/badge/Electron-33-47848f)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6)
 ![License](https://img.shields.io/badge/license-MIT-6ee7b7)
@@ -10,7 +10,7 @@
 
 ---
 
-## 核心旗舰能力（v0.2.0）
+## 核心旗舰能力（v0.3.0）
 
 ### 1. 双引擎协同工作流 & 1-Click 样板别墅开箱引导
 - **Code 模式智能体**：场景快捷卡片、Skills 技能路由、多视角一致性自检报告、并发效果图墙、一键同步至无限画布。
@@ -27,10 +27,10 @@
 3. **零外链离线 720° VR 看房展厅（单文件 HTML）**
    - 自动识别 2:1 真全景图（360°×180° WebGL 球面环视）与 16:9 建筑效果图（沉浸式弧幕投影），内置右下角户型雷达热点跳转、自动巡航、滚轮缩放与移动端触控。
    - WebGL 不可用时自动优雅降级为 **2D 平移/缩放兼容环视舞台**，全链路纯 DOM 构造杜绝 `.innerHTML` XSS 风险。
-4. **局部重绘工作室（画笔 / 魔棒 / 缩放平移）**
-   - 支持滚轮缩放与画布平移的精细局部涂抹/魔棒选区重绘，内置 **48 款 CMF 材质库**、**28 款灯具与家具款式**、全屋风格圣经锁定，以及交互式卷帘前后对比灯箱。
-5. **GPU 路径追踪 3D 工作室 & 首尾帧漫游视频引擎**
-   - 基于 `three` + `three-gpu-pathtracer` + `three-mesh-bvh` 的实时交互路径追踪，配合 60 项离线程序化家装模型、贴墙吸附、自然语言一键生成闭合毫米户型（`FloorplanSceneIR`）与 Blender / GLB / SketchUp 导出。
+4. **多区分色局部重绘工作室（`A 红 / B 蓝 / C 绿` 三区联动 + 迭代版本树）**
+   - 支持滚轮缩放与画布平移的画笔 / 魔棒精细选区重绘，**`v0.3.0` 新增三区分色联动指令（`A 红 / B 蓝 / C 绿` 同时独立替换吊灯、地板、背景墙并自动剔除蒙版角标）** 与 **迭代版本历史树（`v0 → v1 → v2` 版本对比与分支精修）**；内置 **48 款 CMF 材质库**、**28 款灯具与家具款式**、全屋风格圣经锁定，以及交互式卷帘前后对比灯箱。
+5. **GPU 路径追踪 3D 工作室（真实 PBR 建筑表面库 + 多楼层管理）& 首尾帧漫游视频引擎**
+   - 基于 `three` + `three-gpu-pathtracer`（原生 `WebGLPathTracer`）+ `three-mesh-bvh` 的实时交互路径追踪，**`v0.3.0` 新增真实 PBR 建筑表面材质库（18 套高精 512×512 程序化 PBR 材质 + 实时直连 `ambientCG` / `Poly Haven` 贴图一键赋予墙面/地面/家具）** 与 **多楼层管理器（`1F / 2F / 3F / B1 / B2` 标高追踪与楼层平面一键复制）**；配套 60 项离线程序化家装模型、贴墙吸附、自然语言一键生成闭合毫米户型（`FloorplanSceneIR`）与 Blender / GLB / SketchUp 导出。
    - 内置 **Google Flow (gflow)** 与 **小云雀 Seedance** 首尾帧漫游视频渲染引擎、实景生长动效、画中画平面雷达小地图与无接缝循环展示厅 BGM 合成，以及本地剪映草稿（`pyJianYingDraft`）导出。
 
 ### 3. 云端 CC0 开源素材中心 & 18 场景视觉灵感库
@@ -100,7 +100,7 @@ npm run dev
 ### 常用工程命令
 
 ```bash
-# 运行永久自动化 QA 回归测试套件（零网络依赖，覆盖安全/导出/翻译/场景契约 8 大模块）
+# 运行永久自动化 QA 回归测试套件（零网络依赖，覆盖安全/导出/翻译/场景契约/多区重绘 9 大模块）
 npm test
 
 # 全仓 TypeScript 严格类型检查
@@ -135,7 +135,7 @@ node scripts/verify-draftseal.mjs
 
 - **SSRF & 文件头安全回归**：验证 18 个高危 SSRF 向量（含 `[::ffff:127.0.0.1]`、`::1`、`169.254.169.254`、`10.0.0.1`、`http://`、`:8443`）、PNG/JPEG/WebP/SVG vs `.txt` Magic Bytes 识别，以及本机存在 `ffmpeg` 时的实时 WebP→PNG 无损转码。
 - **商业交付物契约回归**：验证 PPTX 双主题/横竖图原始纵横比/异常面积归一化/中文标题零 `undefined`；验证 Excel 四表结构、`=SUM`/`=IF` 与跨表公式联动且零 `_bom_cache` 残留；验证 HTML 提案协议图内联与 `.txt` 拦截；验证 720° VR 全景零 `.innerHTML`、完整字符转义、热点坐标钳位及 Node VM 无 WebGL 2D 降级零异常执行。
-- **核心引擎回归**：验证 BOM 空间归类优先级、中文开源素材检索 5 次重复翻译幂等性，以及 `WorkspaceManager` 参数化场景保存、Patch 提交与位图资产 ID 冲突拦截。
+- **核心引擎回归**：验证 BOM 空间归类优先级、中文开源素材检索 5 次重复翻译幂等性、`WorkspaceManager` 参数化场景保存 / Patch 提交与位图资产 ID 冲突拦截，以及 `inpaintEngine` 多区分色（`A 红 / B 蓝 / C 绿`）局部重绘指令编排、空白区过滤与单区向后兼容。
 
 ---
 

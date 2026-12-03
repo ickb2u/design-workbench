@@ -17,12 +17,23 @@ export type InpaintTaskMode =
   | 'add-item'
   | 'free-edit'
 
+export type InpaintZoneId = 'A' | 'B' | 'C'
+
+export interface InpaintZoneInstruction {
+  zone: InpaintZoneId
+  colorName: 'red' | 'blue' | 'green'
+  labelZh: string
+  prompt: string
+  promptEnHint?: string
+  targetTag?: string
+}
+
 export interface InpaintRegionRequest {
   /** 原图（支持 data:image/...、workbench-asset://...、file:// 或本机路径） */
   sourceImageUrl: string
   /** 黑底白字涂抹蒙版 PNG（白色=要修改区域，黑色=锁定原图区域，与原图同宽高） */
   maskDataUrl: string
-  /** 原图叠加半透明红色涂抹指示图 PNG，帮助多模态模型精准定位替换边界 */
+  /** 原图叠加半透明涂抹指示图 PNG（单区为红色，多区为红A/蓝B/绿C分色叠加与字母角标），帮助多模态模型精准定位替换边界 */
   highlightOverlayDataUrl: string
   /** 可选：用户上传的真实灯具/家具/材质参考图片 */
   referenceItemImageUrl?: string
@@ -30,6 +41,8 @@ export interface InpaintRegionRequest {
   prompt: string
   /** 英文精准架构增强词（由款式库/材质库自动补充） */
   promptEnHint?: string
+  /** 可选：多区分色联动局部修改指令（A红 / B蓝 / C绿，最多 3 区独立指定修改内容） */
+  zoneInstructions?: InpaintZoneInstruction[]
   /** 局部修改类型 */
   mode: InpaintTaskMode
   /** 融合锁定模式 */

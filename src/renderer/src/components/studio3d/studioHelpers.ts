@@ -24,6 +24,11 @@ import {
   rasterizeDepthMm
 } from '../../../../shared/geometry/cameraMath'
 import { buildInteractiveDoorsGroup, buildProceduralFurnitureMesh } from './furnitureMeshBuilder'
+import {
+  createStudioSurfaceMaterial,
+  getStudioPbrPreset,
+  type StudioSurfaceMaterials
+} from './pbrThreeMaterials'
 
 export const STUDIO_RENDER_PROFILE: RenderProfile = {
   profileId: 'studio-whitebox-16x9',
@@ -57,13 +62,13 @@ export function lookAtQuaternionScene(eyeMm: Vec3, targetMm: Vec3): QuaternionXy
   return [q.x, q.y, q.z, q.w]
 }
 
-export function createDefaultCameras(): CameraSpec[] {
+export function createDefaultCameras(elevationMm = 0): CameraSpec[] {
   return [
     {
       cameraId: 'camera-a',
       cameraRevision: 1,
-      positionMm: [900, 900, 1550],
-      orientationXyzw: lookAtQuaternionScene([900, 900, 1550], [4200, 3800, 1250]),
+      positionMm: [900, 900, elevationMm + 1550],
+      orientationXyzw: lookAtQuaternionScene([900, 900, elevationMm + 1550], [4200, 3800, elevationMm + 1250]),
       projection: 'perspective',
       verticalFovDeg: 52,
       nearMm: 100,
@@ -72,8 +77,8 @@ export function createDefaultCameras(): CameraSpec[] {
     {
       cameraId: 'camera-b',
       cameraRevision: 1,
-      positionMm: [5400, 950, 1600],
-      orientationXyzw: lookAtQuaternionScene([5400, 950, 1600], [1800, 3900, 1200]),
+      positionMm: [5400, 950, elevationMm + 1600],
+      orientationXyzw: lookAtQuaternionScene([5400, 950, elevationMm + 1600], [1800, 3900, elevationMm + 1200]),
       projection: 'perspective',
       verticalFovDeg: 52,
       nearMm: 100,
@@ -86,15 +91,17 @@ export function createStarterFloorplanScene(
   sceneId: string,
   sourceAssetId: string,
   calibrationRevision: number,
-  wallHeightMm = 2800
+  wallHeightMm = 2800,
+  level: { levelId: string; elevationMm: number } = { levelId: 'level-1f', elevationMm: 0 }
 ): FloorplanSceneIR {
+  const elev = level.elevationMm
   return {
     schemaVersion: SCENE_SCHEMA_VERSION,
     sceneId,
     revision: 1,
     coordinates: SCENE_COORDINATES,
     source: { assetId: sourceAssetId, calibrationRevision },
-    level: { levelId: 'level-1f', elevationMm: 0 },
+    level: { levelId: level.levelId, elevationMm: elev },
     vertices: [
       { vertexId: 'v1', xMm: 0, yMm: 0 },
       { vertexId: 'v2', xMm: 6400, yMm: 0 },
@@ -135,32 +142,185 @@ export function createStarterFloorplanScene(
       {
         furnitureId: 'furn-sofa',
         name: '意式双人沙发',
-        positionMm: [2100, 3400, 420],
+        positionMm: [2100, 3400, elev + 420],
         sizeMm: [2200, 950, 840],
         orientationXyzw: [0, 0, 0, 1]
       },
       {
         furnitureId: 'furn-island',
         name: '开放式岛台',
-        positionMm: [4900, 3600, 460],
+        positionMm: [4900, 3600, elev + 460],
         sizeMm: [1800, 850, 920],
         orientationXyzw: [0, 0, 0, 1]
       },
       {
         furnitureId: 'furn-table',
         name: '圆角茶几',
-        positionMm: [2100, 2250, 220],
+        positionMm: [2100, 2250, elev + 220],
         sizeMm: [1100, 650, 440],
         orientationXyzw: [0, 0, 0, 1]
       }
     ],
-    cameras: createDefaultCameras()
+    cameras: createDefaultCameras(elev)
+  }
+}
+
+export function createBlankFloorScene(
+  sceneId: string,
+  sourceAssetId: string,
+  calibrationRevision: number,
+  level: { levelId: string; elevationMm: number },
+  wallHeightMm = 3000
+): FloorplanSceneIR {
+  const elev = level.elevationMm
+  const safeWallH = Math.max(2200, Math.min(6500, Math.round(wallHeightMm)))
+  const winTop = Math.min(2300, safeWallH - 200)
+  const doorTop = Math.min(2150, safeWallH - 200)
+  return {
+    schemaVersion: SCENE_SCHEMA_VERSION,
+    sceneId,
+    revision: 1,
+    coordinates: SCENE_COORDINATES,
+    source: { assetId: sourceAssetId, calibrationRevision },
+    level: { levelId: level.levelId, elevationMm: elev },
+    vertices: [
+      { vertexId: 'v1', xMm: 0, yMm: 0 },
+      { vertexId: 'v2', xMm: 6400, yMm: 0 },
+      { vertexId: 'v3', xMm: 6400, yMm: 5200 },
+      { vertexId: 'v4', xMm: 0, yMm: 5200 }
+    ],
+    walls: [
+      { wallId: 'w-south', startVertexId: 'v1', endVertexId: 'v2', thicknessMm: 240, heightMm: safeWallH },
+      { wallId: 'w-east', startVertexId: 'v2', endVertexId: 'v3', thicknessMm: 240, heightMm: safeWallH },
+      { wallId: 'w-north', startVertexId: 'v3', endVertexId: 'v4', thicknessMm: 240, heightMm: safeWallH },
+      { wallId: 'w-west', startVertexId: 'v4', endVertexId: 'v1', thicknessMm: 240, heightMm: safeWallH }
+    ],
+    openings: [
+      {
+        openingId: 'win-main',
+        wallId: 'w-north',
+        kind: 'window',
+        startMm: 2000,
+        endMm: 4400,
+        bottomMm: 850,
+        topMm: winTop
+      },
+      {
+        openingId: 'door-entry',
+        wallId: 'w-west',
+        kind: 'door',
+        startMm: 3400,
+        endMm: 4400,
+        bottomMm: 0,
+        topMm: doorTop
+      }
+    ],
+    furnitureBoxes: [],
+    cameras: createDefaultCameras(elev)
   }
 }
 
 export interface BuildThreeSceneOptions {
   selectedFurnitureId?: string | null
   openDoorIds?: Set<string>
+  surfaceMaterials?: StudioSurfaceMaterials
+  onTextureLoaded?: () => void
+}
+
+function buildWindowGlazingGroup(scene: FloorplanSceneIR): THREE.Group {
+  const glazingGroup = new THREE.Group()
+  glazingGroup.name = 'window-glazing'
+  const vMap = new Map(scene.vertices.map((v) => [v.vertexId, v]))
+  const windowOpenings = scene.openings.filter((o) => o.kind === 'window')
+  if (windowOpenings.length === 0) return glazingGroup
+
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdceeff,
+    roughness: 0.06,
+    metalness: 0.05,
+    transmission: 0.78,
+    ior: 1.48,
+    transparent: true,
+    opacity: 0.26,
+    depthWrite: false
+  })
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x2b2f36,
+    roughness: 0.34,
+    metalness: 0.68
+  })
+
+  for (const op of windowOpenings) {
+    const wall = scene.walls.find((w) => w.wallId === op.wallId)
+    if (!wall) continue
+    const a = vMap.get(wall.startVertexId)
+    const b = vMap.get(wall.endVertexId)
+    if (!a || !b) continue
+
+    const lenMm = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm)
+    if (lenMm < 100) continue
+    const ux = (b.xMm - a.xMm) / lenMm
+    const uy = (b.yMm - a.yMm) / lenMm
+
+    const winW = Math.max(0.2, (op.endMm - op.startMm) / 1000)
+    const winH = Math.max(0.2, (op.topMm - op.bottomMm) / 1000)
+    const midMm = (op.startMm + op.endMm) / 2
+    const centerMm: Vec3 = [
+      a.xMm + ux * midMm,
+      a.yMm + uy * midMm,
+      scene.level.elevationMm + (op.bottomMm + op.topMm) / 2
+    ]
+    const [cx, cy, cz] = toThreeGlTFPosition(centerMm)
+    const wallAngleThree = Math.atan2(-uy, ux)
+
+    const winGroup = new THREE.Group()
+    winGroup.position.set(cx, cy, cz)
+    winGroup.rotation.y = -wallAngleThree
+
+    const frameT = 0.036
+    const frameDepth = Math.min(0.12, Math.max(0.05, (wall.thicknessMm / 1000) * 0.45))
+
+    const topBar = new THREE.Mesh(new THREE.BoxGeometry(winW, frameT, frameDepth), frameMat)
+    topBar.position.set(0, winH / 2 - frameT / 2, 0)
+    const botBar = new THREE.Mesh(new THREE.BoxGeometry(winW, frameT, frameDepth), frameMat)
+    botBar.position.set(0, -winH / 2 + frameT / 2, 0)
+    const leftBar = new THREE.Mesh(new THREE.BoxGeometry(frameT, Math.max(0.04, winH - frameT * 2), frameDepth), frameMat)
+    leftBar.position.set(-winW / 2 + frameT / 2, 0, 0)
+    const rightBar = new THREE.Mesh(new THREE.BoxGeometry(frameT, Math.max(0.04, winH - frameT * 2), frameDepth), frameMat)
+    rightBar.position.set(winW / 2 - frameT / 2, 0, 0)
+    for (const bar of [topBar, botBar, leftBar, rightBar]) {
+      bar.castShadow = true
+      bar.receiveShadow = true
+      winGroup.add(bar)
+    }
+
+    const paneW = Math.max(0.05, winW - frameT * 2)
+    const paneH = Math.max(0.05, winH - frameT * 2)
+    const pane = new THREE.Mesh(new THREE.BoxGeometry(paneW, paneH, 0.012), glassMat)
+    pane.castShadow = false
+    pane.receiveShadow = false
+    winGroup.add(pane)
+
+    glazingGroup.add(winGroup)
+  }
+
+  if (glazingGroup.children.length === 0) {
+    glassMat.dispose()
+    frameMat.dispose()
+  }
+
+  return glazingGroup
+}
+
+function disposeMaterialWithTextures(mat: THREE.Material): void {
+  const rec = mat as unknown as Record<string, unknown>
+  for (const key of ['map', 'bumpMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+    const tex = rec[key]
+    if (tex instanceof THREE.Texture) {
+      tex.dispose()
+    }
+  }
+  mat.dispose()
 }
 
 export function buildThreeSceneFromCompiled(
@@ -169,34 +329,174 @@ export function buildThreeSceneFromCompiled(
   options: BuildThreeSceneOptions = {}
 ): THREE.Group {
   const group = new THREE.Group()
-  const buckets = new Map<string, number[]>()
   const useProceduralFurniture = Boolean(floorplan)
+  const elevM = (floorplan?.level.elevationMm ?? 0) / 1000
+
+  // 1. 预计算地面真实尺寸（米）与墙体特征尺度，保证 PBR 纹理物理比例自然不拉伸
+  let floorMinX = Infinity
+  let floorMaxX = -Infinity
+  let floorMinZ = Infinity
+  let floorMaxZ = -Infinity
+  let floorMinY = Infinity
+
+  for (const tri of compiled.triangles) {
+    if (tri.faceTag !== 'slab') continue
+    for (const v of tri.verticesMm) {
+      const [tx, ty, tz] = toThreeGlTFPosition(v)
+      if (tx < floorMinX) floorMinX = tx
+      if (tx > floorMaxX) floorMaxX = tx
+      if (tz < floorMinZ) floorMinZ = tz
+      if (tz > floorMaxZ) floorMaxZ = tz
+      if (ty < floorMinY) floorMinY = ty
+    }
+  }
+  if (!Number.isFinite(floorMinX)) {
+    floorMinX = 0
+    floorMaxX = 6.4
+    floorMinZ = -5.2
+    floorMaxZ = 0
+    floorMinY = elevM - 0.15
+  }
+  const floorWidthM = Math.max(1, floorMaxX - floorMinX)
+  const floorDepthM = Math.max(1, floorMaxZ - floorMinZ)
+
+  let wallRefSpanM = 4.0
+  if (floorplan && floorplan.walls.length > 0) {
+    const vMap = new Map(floorplan.vertices.map((v) => [v.vertexId, v]))
+    let sumLenM = 0
+    let count = 0
+    for (const w of floorplan.walls) {
+      const a = vMap.get(w.startVertexId)
+      const b = vMap.get(w.endVertexId)
+      if (!a || !b) continue
+      sumLenM += Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm) / 1000
+      count++
+    }
+    if (count > 0) {
+      wallRefSpanM = Math.max(2.0, Math.min(12.0, sumLenM / count))
+    }
+  }
+  const wallRefHeightM = Math.max(2.0, Math.min(6.5, (floorplan?.walls[0]?.heightMm ?? 2800) / 1000))
+
+  // 2. 分桶收集位置与物理米制 UV 坐标
+  const posBuckets = new Map<string, number[]>()
+  const uvBuckets = new Map<string, number[]>()
 
   for (const tri of compiled.triangles) {
     if (useProceduralFurniture && tri.faceTag === 'furniture') continue
     const key = tri.faceTag === 'slab' ? 'slab' : tri.faceTag === 'furniture' ? 'furniture' : 'wall'
-    let list = buckets.get(key)
-    if (!list) {
-      list = []
-      buckets.set(key, list)
+    let posList = posBuckets.get(key)
+    let uvList = uvBuckets.get(key)
+    if (!posList || !uvList) {
+      posList = []
+      uvList = []
+      posBuckets.set(key, posList)
+      uvBuckets.set(key, uvList)
     }
-    for (const v of tri.verticesMm) {
-      const [tx, ty, tz] = toThreeGlTFPosition(v)
-      list.push(tx, ty, tz)
+
+    const p0 = toThreeGlTFPosition(tri.verticesMm[0])
+    const p1 = toThreeGlTFPosition(tri.verticesMm[1])
+    const p2 = toThreeGlTFPosition(tri.verticesMm[2])
+
+    const e1x = p1[0] - p0[0]
+    const e1y = p1[1] - p0[1]
+    const e1z = p1[2] - p0[2]
+    const e2x = p2[0] - p0[0]
+    const e2y = p2[1] - p0[1]
+    const e2z = p2[2] - p0[2]
+    let nx = e1y * e2z - e1z * e2y
+    let ny = e1z * e2x - e1x * e2z
+    let nz = e1x * e2y - e1y * e2x
+    const nLen = Math.hypot(nx, ny, nz) || 1
+    nx /= nLen
+    ny /= nLen
+    nz /= nLen
+
+    const horizLen = Math.hypot(nx, nz) || 1
+    const hx = -nz / horizLen
+    const hz = nx / horizLen
+
+    for (const [tx, ty, tz] of [p0, p1, p2]) {
+      posList.push(tx, ty, tz)
+      if (key === 'slab') {
+        if (Math.abs(ny) >= 0.5) {
+          uvList.push((tx - floorMinX) / floorWidthM, (tz - floorMinZ) / floorDepthM)
+        } else {
+          const horiz = Math.abs(nx) > Math.abs(nz) ? tz - floorMinZ : tx - floorMinX
+          uvList.push(horiz / floorWidthM, (ty - floorMinY) / floorDepthM)
+        }
+      } else if (key === 'wall') {
+        if (Math.abs(ny) < 0.7) {
+          const alongWallM = tx * hx + tz * hz
+          uvList.push(alongWallM / wallRefSpanM, (ty - elevM) / wallRefHeightM)
+        } else {
+          uvList.push(tx / wallRefSpanM, tz / wallRefHeightM)
+        }
+      } else {
+        if (Math.abs(ny) >= 0.7) {
+          uvList.push(tx, tz)
+        } else if (Math.abs(nx) >= 0.7) {
+          uvList.push(tz, ty - elevM)
+        } else {
+          uvList.push(tx, ty - elevM)
+        }
+      }
     }
   }
 
-  const materials: Record<string, THREE.MeshStandardMaterial> = {
-    wall: new THREE.MeshStandardMaterial({ color: 0xe8e4dc, roughness: 0.86, metalness: 0.03 }),
-    slab: new THREE.MeshStandardMaterial({ color: 0x3b3834, roughness: 0.9, metalness: 0.02 }),
-    furniture: new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.65, metalness: 0.08 })
+  // 3. 构建材质（传入 surfaceMaterials 时启用真实 PBR 贴图，省略时保持 100% 向后兼容白模）
+  const surf = options.surfaceMaterials
+  const tileScale = Math.max(0.5, Math.min(2.5, surf?.tileScale ?? 1))
+  const floorPreset = surf ? getStudioPbrPreset(surf.floorId, 'floor') : null
+  const wallPreset = surf ? getStudioPbrPreset(surf.wallId, 'wall') : null
+  const furnPreset = surf ? getStudioPbrPreset(surf.furnitureId, 'furniture') : null
+
+  const materials: Record<string, THREE.MeshStandardMaterial> = {}
+  if (posBuckets.has('wall')) {
+    materials.wall =
+      surf && wallPreset
+        ? createStudioSurfaceMaterial(
+            wallPreset,
+            (wallRefSpanM / wallPreset.tileSizeM) * tileScale,
+            (wallRefHeightM / wallPreset.tileSizeM) * tileScale,
+            surf.customWallDataUrl,
+            options.onTextureLoaded
+          )
+        : new THREE.MeshStandardMaterial({ color: 0xe8e4dc, roughness: 0.86, metalness: 0.03 })
+  }
+  if (posBuckets.has('slab')) {
+    materials.slab =
+      surf && floorPreset
+        ? createStudioSurfaceMaterial(
+            floorPreset,
+            (floorWidthM / floorPreset.tileSizeM) * tileScale,
+            (floorDepthM / floorPreset.tileSizeM) * tileScale,
+            surf.customFloorDataUrl,
+            options.onTextureLoaded
+          )
+        : new THREE.MeshStandardMaterial({ color: 0x3b3834, roughness: 0.9, metalness: 0.02 })
+  }
+  if (posBuckets.has('furniture')) {
+    materials.furniture =
+      surf && furnPreset
+        ? createStudioSurfaceMaterial(
+            furnPreset,
+            (1.2 / furnPreset.tileSizeM) * tileScale,
+            (1.2 / furnPreset.tileSizeM) * tileScale
+          )
+        : new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 0.65, metalness: 0.08 })
   }
 
-  for (const [key, coords] of buckets.entries()) {
+  for (const [key, coords] of posBuckets.entries()) {
     const geom = new THREE.BufferGeometry()
     geom.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3))
+    const uvs = uvBuckets.get(key)
+    if (uvs) {
+      geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2))
+    }
     geom.computeVertexNormals()
-    const mesh = new THREE.Mesh(geom, materials[key] ?? materials.wall)
+    const mat = materials[key] ?? materials.wall
+    const mesh = new THREE.Mesh(geom, mat)
     mesh.castShadow = key !== 'slab'
     mesh.receiveShadow = true
     group.add(mesh)
@@ -205,11 +505,87 @@ export function buildThreeSceneFromCompiled(
   if (floorplan) {
     const furnRoot = new THREE.Group()
     furnRoot.name = 'procedural-furniture'
-    for (const box of floorplan.furnitureBoxes) {
-      furnRoot.add(buildProceduralFurnitureMesh(box, options.selectedFurnitureId === box.furnitureId))
+
+    let furnPbrMat: THREE.MeshStandardMaterial | null = null
+    let selectedFurnPbrMat: THREE.MeshStandardMaterial | null = null
+    let furnPbrMatUsed = false
+    let selectedFurnPbrMatUsed = false
+
+    const ensureFurnPbrMat = (isSelected: boolean): THREE.MeshStandardMaterial | null => {
+      if (!surf || !furnPreset) return null
+      const rep = (1.2 / furnPreset.tileSizeM) * tileScale
+      if (isSelected) {
+        if (!selectedFurnPbrMat) {
+          selectedFurnPbrMat = createStudioSurfaceMaterial(furnPreset, rep, rep)
+          selectedFurnPbrMat.emissive = new THREE.Color(0xd4b483)
+          selectedFurnPbrMat.emissiveIntensity = 0.14
+        }
+        selectedFurnPbrMatUsed = true
+        return selectedFurnPbrMat
+      }
+      if (!furnPbrMat) {
+        furnPbrMat = createStudioSurfaceMaterial(furnPreset, rep, rep)
+      }
+      furnPbrMatUsed = true
+      return furnPbrMat
     }
+
+    for (const box of floorplan.furnitureBoxes) {
+      const isSelected = options.selectedFurnitureId === box.furnitureId
+      const furnGroup = buildProceduralFurnitureMesh(box, isSelected)
+
+      if (surf && furnPreset) {
+        const replacedCandidates = new Set<THREE.Material>()
+        const stillReferenced = new Set<THREE.Material>()
+
+        furnGroup.traverse((child) => {
+          if (!(child instanceof THREE.Mesh)) return
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => stillReferenced.add(m))
+            return
+          }
+          const mat = child.material
+          if (!(mat instanceof THREE.MeshStandardMaterial)) {
+            stillReferenced.add(mat)
+            return
+          }
+          const hex = mat.color.getHex()
+          const isKeepSpecial =
+            mat.transparent ||
+            mat.emissiveIntensity > 0 ||
+            mat.metalness >= 0.45 ||
+            hex === 0xf8fafc ||
+            hex === 0xf1eee8 ||
+            hex === 0xdbeafe
+          if (isKeepSpecial) {
+            stillReferenced.add(mat)
+            return
+          }
+          const pbrMat = ensureFurnPbrMat(isSelected)
+          if (pbrMat) {
+            replacedCandidates.add(mat)
+            child.material = pbrMat
+          } else {
+            stillReferenced.add(mat)
+          }
+        })
+
+        replacedCandidates.forEach((oldMat) => {
+          if (!stillReferenced.has(oldMat)) {
+            oldMat.dispose()
+          }
+        })
+      }
+
+      furnRoot.add(furnGroup)
+    }
+
+    if (furnPbrMat && !furnPbrMatUsed) disposeMaterialWithTextures(furnPbrMat)
+    if (selectedFurnPbrMat && !selectedFurnPbrMatUsed) disposeMaterialWithTextures(selectedFurnPbrMat)
+
     group.add(furnRoot)
     group.add(buildInteractiveDoorsGroup(floorplan, options.openDoorIds ?? new Set()))
+    group.add(buildWindowGlazingGroup(floorplan))
   }
 
   return group
@@ -261,7 +637,8 @@ export function applyDaylightAndNight(
   renderer: THREE.WebGLRenderer,
   threeScene: THREE.Scene,
   sunHour: number,
-  isNight: boolean
+  isNight: boolean,
+  elevationM = 0
 ): void {
   const clamped = Math.max(7, Math.min(18, sunHour))
   const t = (clamped - 6) / 12
@@ -271,7 +648,7 @@ export function applyDaylightAndNight(
 
   sunLight.position.set(
     3.2 + Math.cos(az) * 14,
-    Math.sin(el) * 16 + 2.5,
+    elevationM + Math.sin(el) * 16 + 2.5,
     -2.6 - Math.sin(az) * 10 + 4
   )
   sunLight.color.setHSL(0.09, 0.45 + warm * 0.4, 0.92 - warm * 0.14)

@@ -28,7 +28,16 @@ import {
   BookmarkPlus,
   Square,
   Sparkles,
-  CheckCheck
+  CheckCheck,
+  Palette,
+  Building2,
+  Plus,
+  ChevronDown,
+  Cloud,
+  Search,
+  Loader2,
+  RotateCcw,
+  Copy
 } from 'lucide-react'
 import {
   applyScenePatch,
@@ -43,7 +52,12 @@ import { detectWallProposalsFromLuma } from '../../../../shared/geometry/wallDet
 import { computeCameraImpactDiff, type CameraImpactDiff } from '../../../../shared/geometry/diffImpact'
 import { filterDxfWallProposals, type DxfParseResult } from '../../../../shared/geometry/dxfParser'
 import { buildSceneFromSegments } from '../../../../shared/geometry/dxfToSceneBuilder'
-import type { BlenderProbeResult, DraftSealProbeResult } from '../../../../shared/bridgeApi'
+import type {
+  BlenderProbeResult,
+  DraftSealProbeResult,
+  OpenAssetItem,
+  OpenAssetSource
+} from '../../../../shared/bridgeApi'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import { resolveUpstreamRef } from '../../utils/portRegistry'
 import {
@@ -52,10 +66,18 @@ import {
   applyDaylightAndNight,
   buildThreeSceneFromCompiled,
   cameraSpecFromWalkState,
+  createBlankFloorScene,
   createDefaultCameras,
   createStarterFloorplanScene,
   exportCameraRenderBundle
 } from './studioHelpers'
+import {
+  DEFAULT_SURFACE_MATERIALS,
+  STUDIO_PBR_PRESETS,
+  disposeObject3DResources,
+  getStudioPbrPreset,
+  type StudioSurfaceMaterials
+} from './pbrThreeMaterials'
 import {
   FURNITURE_CATALOG,
   FURNITURE_CATEGORIES,
@@ -69,6 +91,151 @@ import {
 
 type ToolMode = 'select' | 'drawWall' | 'eraser' | 'windowStamp' | 'doorStamp' | 'calibrate'
 type View3DMode = 'locked' | 'orbit' | 'walk'
+type MaterialPanelTab = 'floor' | 'wall' | 'furniture' | 'cloud'
+type FloorCreateMode = 'clone-walls' | 'blank'
+
+interface VillaLevelSpec {
+  levelId: string
+  shortCode: 'B2' | 'B1' | '1F' | '2F' | '3F'
+  label: string
+  elevationMm: number
+  defaultWallHeightMm: number
+}
+
+const VILLA_LEVEL_SPECS: VillaLevelSpec[] = [
+  { levelId: 'level-b2', shortCode: 'B2', label: 'B2 地下二层', elevationMm: -6200, defaultWallHeightMm: 3100 },
+  { levelId: 'level-b1', shortCode: 'B1', label: 'B1 地下一层', elevationMm: -3100, defaultWallHeightMm: 3100 },
+  { levelId: 'level-1f', shortCode: '1F', label: '1F 首层', elevationMm: 0, defaultWallHeightMm: 2800 },
+  { levelId: 'level-2f', shortCode: '2F', label: '2F 二层', elevationMm: 3200, defaultWallHeightMm: 3000 },
+  { levelId: 'level-3f', shortCode: '3F', label: '3F 顶层', elevationMm: 6400, defaultWallHeightMm: 3000 }
+]
+
+interface FloorRecord {
+  levelId: string
+  label: string
+  elevationMm: number
+  scene: FloorplanSceneIR
+  cameras: CameraSpec[]
+  surfaceMaterials: StudioSurfaceMaterials
+  undoStack: FloorplanSceneIR[]
+  openDoorIds: Set<string>
+}
+
+interface PersistedFloorRecord {
+  levelId: string
+  label: string
+  elevationMm: number
+  scene: FloorplanSceneIR
+  cameras: CameraSpec[]
+  surfaceMaterials: StudioSurfaceMaterials
+  openDoorIds: string[]
+}
+
+const CLOUD_QUICK_QUERIES: Array<{ label: string; query: string }> = [
+  { label: '大理石', query: 'marble' },
+  { label: '木地板', query: 'wood' },
+  { label: '洞石', query: 'travertine' },
+  { label: '微水泥', query: 'concrete' },
+  { label: '石材', query: 'stone' },
+  { label: '布艺', query: 'fabric' }
+]
+
+function formatElevationM(elevationMm: number): string {
+  if (elevationMm === 0) return '0.0m'
+  const meters = (elevationMm / 1000).toFixed(1)
+  return elevationMm > 0 ? `+${meters}m` : `${meters}m`
+}
+
+function getLevelLabel(levelId: string, elevationMm?: number): string {
+  const matched = VILLA_LEVEL_SPECS.find((s) => s.levelId === levelId)
+  if (matched) return matched.label
+  if (typeof elevationMm === 'number' && Number.isFinite(elevationMm)) {
+    return `${levelId} (${formatElevationM(elevationMm)})`
+  }
+  return levelId
+}
+
+function cloneSurfaceMaterials(raw?: Partial<StudioSurfaceMaterials> | null): StudioSurfaceMaterials {
+  return {
+    floorId: typeof raw?.floorId === 'string' && raw.floorId ? raw.floorId : DEFAULT_SURFACE_MATERIALS.floorId,
+    wallId: typeof raw?.wallId === 'string' && raw.wallId ? raw.wallId : DEFAULT_SURFACE_MATERIALS.wallId,
+    furnitureId:
+      typeof raw?.furnitureId === 'string' && raw.furnitureId
+        ? raw.furnitureId
+        : DEFAULT_SURFACE_MATERIALS.furnitureId,
+    customFloorDataUrl:
+      typeof raw?.customFloorDataUrl === 'string' && raw.customFloorDataUrl ? raw.customFloorDataUrl : undefined,
+    customFloorName:
+      typeof raw?.customFloorName === 'string' && raw.customFloorName ? raw.customFloorName : undefined,
+    customWallDataUrl:
+      typeof raw?.customWallDataUrl === 'string' && raw.customWallDataUrl ? raw.customWallDataUrl : undefined,
+    customWallName:
+      typeof raw?.customWallName === 'string' && raw.customWallName ? raw.customWallName : undefined,
+    tileScale:
+      typeof raw?.tileScale === 'number' && Number.isFinite(raw.tileScale)
+        ? Math.max(0.5, Math.min(2.5, Number(raw.tileScale.toFixed(2))))
+        : 1
+  }
+}
+
+function sanitizeSceneId(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, '_').replace(/_+/g, '_').slice(0, 64)
+  return cleaned || 'scene_floor'
+}
+
+function serializeFloorsForNodeData(map: Record<string, FloorRecord>): Record<string, PersistedFloorRecord> {
+  const out: Record<string, PersistedFloorRecord> = {}
+  for (const [k, rec] of Object.entries(map)) {
+    out[k] = {
+      levelId: rec.levelId,
+      label: rec.label,
+      elevationMm: rec.elevationMm,
+      scene: rec.scene,
+      cameras: rec.cameras,
+      surfaceMaterials: cloneSurfaceMaterials(rec.surfaceMaterials),
+      openDoorIds: Array.from(rec.openDoorIds)
+    }
+  }
+  return out
+}
+
+function hydrateFloorsFromNodeData(raw: unknown): Record<string, FloorRecord> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const entries = Object.entries(raw as Record<string, unknown>)
+  if (entries.length === 0) return null
+  const out: Record<string, FloorRecord> = {}
+  for (const [key, value] of entries) {
+    if (!value || typeof value !== 'object') continue
+    const rec = value as Partial<PersistedFloorRecord>
+    if (!rec.scene || typeof rec.scene !== 'object' || !Array.isArray(rec.scene.walls) || !Array.isArray(rec.scene.vertices)) {
+      continue
+    }
+    const levelId = typeof rec.levelId === 'string' && rec.levelId ? rec.levelId : rec.scene.level?.levelId || key
+    const elevationMm =
+      typeof rec.elevationMm === 'number' && Number.isFinite(rec.elevationMm)
+        ? rec.elevationMm
+        : rec.scene.level?.elevationMm ?? 0
+    const label = typeof rec.label === 'string' && rec.label ? rec.label : getLevelLabel(levelId, elevationMm)
+    const cameras =
+      Array.isArray(rec.cameras) && rec.cameras.length > 0
+        ? rec.cameras
+        : rec.scene.cameras.length > 0
+          ? rec.scene.cameras
+          : createDefaultCameras(elevationMm)
+    const openDoorIds = new Set<string>(Array.isArray(rec.openDoorIds) ? rec.openDoorIds.filter((s): s is string => typeof s === 'string') : [])
+    out[levelId] = {
+      levelId,
+      label,
+      elevationMm,
+      scene: rec.scene,
+      cameras,
+      surfaceMaterials: cloneSurfaceMaterials(rec.surfaceMaterials),
+      undoStack: [],
+      openDoorIds
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null
+}
 
 const DXF_UNIT_TO_MM: Record<string, number> = {
   mm: 1,
@@ -91,7 +258,8 @@ export const Studio3DModal: React.FC = () => {
     assets,
     projectSession,
     updateNodeData,
-    refreshProjectSnapshot
+    refreshProjectSnapshot,
+    pushToast
   } = useWorkbenchStore()
 
   const activeNode = useMemo(
@@ -134,6 +302,22 @@ export const Studio3DModal: React.FC = () => {
   const [pathTraceEnabled, setPathTraceEnabled] = useState(false)
   const [pathTraceSamples, setPathTraceSamples] = useState(0)
   const [openDoorIds, setOpenDoorIds] = useState<Set<string>>(() => new Set())
+  // v0.3.0: 多楼层管理 (1F/2F/3F/B1/B2) + 真实 PBR 材质库 (18 预设 + 云端 CC0 贴图)
+  const [floorsMap, setFloorsMap] = useState<Record<string, FloorRecord>>({})
+  const [activeLevelId, setActiveLevelId] = useState<string>('level-1f')
+  const [showAddFloorMenu, setShowAddFloorMenu] = useState(false)
+  const [floorCreateMode, setFloorCreateMode] = useState<FloorCreateMode>('clone-walls')
+  const [surfaceMaterials, setSurfaceMaterials] = useState<StudioSurfaceMaterials>(() => ({
+    ...DEFAULT_SURFACE_MATERIALS
+  }))
+  const [showMaterialDrawer, setShowMaterialDrawer] = useState(false)
+  const [materialTab, setMaterialTab] = useState<MaterialPanelTab>('floor')
+  const [cloudQuery, setCloudQuery] = useState('marble')
+  const [cloudSource, setCloudSource] = useState<OpenAssetSource>('ambientcg')
+  const [cloudItems, setCloudItems] = useState<OpenAssetItem[]>([])
+  const [cloudLoading, setCloudLoading] = useState(false)
+  const [cloudError, setCloudError] = useState('')
+  const [cloudApplyingKey, setCloudApplyingKey] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string>('')
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [exporting, setExporting] = useState(false)
@@ -187,11 +371,18 @@ export const Studio3DModal: React.FC = () => {
   const ptExportPausedRef = useRef(false)
   const kickPtLoopRef = useRef<() => void>(() => {})
   const renderOnceRef = useRef<() => void>(() => {})
+  const syncThreeCameraRef = useRef<() => void>(() => {})
+  const onTextureLoadedRef = useRef<() => void>(() => {})
+  const closeWithPersistRef = useRef<() => void>(() => {})
+  const addFloorMenuRef = useRef<HTMLDivElement>(null)
+  const cloudFetchedRef = useRef(false)
   const calibratedMmPerPxRef = useRef<number | null>(null)
   const skipWallHeightCommitRef = useRef(false)
   const wallHeightInputRef = useRef<HTMLInputElement>(null)
   const globalWallHeightMmRef = useRef(globalWallHeightMm)
   globalWallHeightMmRef.current = globalWallHeightMm
+  const sceneElevationMmRef = useRef(scene.level.elevationMm)
+  sceneElevationMmRef.current = scene.level.elevationMm
   const orbitRef = useRef({ yaw: 0.75, pitch: 0.45, dist: 9.5, dragging: false, lastX: 0, lastY: 0, movedPx: 0 })
   const walkRef = useRef<{ eyeMm: Vec3; yawRad: number; pitchRad: number }>({
     eyeMm: [1400, 1400, 1600],
@@ -219,6 +410,8 @@ export const Studio3DModal: React.FC = () => {
   const isNightRef = useRef(isNight)
   isNightRef.current = isNight
   const escapeStateRef = useRef({
+    showAddFloorMenu: false,
+    showMaterialDrawer: false,
     drawStartMm: null as [number, number] | null,
     calibCount: 0,
     selectedFurnitureId: null as string | null,
@@ -226,6 +419,8 @@ export const Studio3DModal: React.FC = () => {
     hasSnapshotCompare: false
   })
   escapeStateRef.current = {
+    showAddFloorMenu,
+    showMaterialDrawer,
     drawStartMm,
     calibCount: calibPts.length,
     selectedFurnitureId,
@@ -285,7 +480,7 @@ export const Studio3DModal: React.FC = () => {
     }
   }, [scene.vertices, scene.furnitureBoxes, proposals])
 
-  // 加载已有场景（优先回读已保存 sceneRef）或初始化新场景
+  // 加载已有场景（优先回读多楼层 floorsByLevel / 已保存 sceneRef）或初始化新场景
   useEffect(() => {
     if (!activeStudioNodeId || !activeNode) return
     let cancelled = false
@@ -305,19 +500,46 @@ export const Studio3DModal: React.FC = () => {
           }
         : null
 
+    const savedNodeMats = cloneSurfaceMaterials(
+      activeNode.data?.surfaceMaterials as Partial<StudioSurfaceMaterials> | undefined
+    )
+
+    const seedSingleFloor = (floorScene: FloorplanSceneIR, mats: StudioSurfaceMaterials, msg: string) => {
+      const lvlId = floorScene.level?.levelId || 'level-1f'
+      const elevMm = floorScene.level?.elevationMm ?? 0
+      const loadedH = floorScene.walls[0]?.heightMm ?? wallHeight
+      const cams = floorScene.cameras.length > 0 ? floorScene.cameras : createDefaultCameras(elevMm)
+      const record: FloorRecord = {
+        levelId: lvlId,
+        label: getLevelLabel(lvlId, elevMm),
+        elevationMm: elevMm,
+        scene: floorScene,
+        cameras: cams,
+        surfaceMaterials: cloneSurfaceMaterials(mats),
+        undoStack: [],
+        openDoorIds: new Set()
+      }
+      setFloorsMap({ [lvlId]: record })
+      setActiveLevelId(lvlId)
+      setScene(floorScene)
+      setGlobalWallHeightMm(loadedH)
+      setWallHeightDraft(String(loadedH))
+      setCameras(cams)
+      setActiveCameraIdx(0)
+      setSurfaceMaterials(cloneSurfaceMaterials(mats))
+      setOpenDoorIds(new Set())
+      walkRef.current.eyeMm = [1400, 1400, elevMm + 1600]
+      setStatusMsg(msg)
+    }
+
     const initStarter = () => {
       const starter = createStarterFloorplanScene(
-        validSceneRef?.sceneId ?? `scene_${activeStudioNodeId}`,
+        validSceneRef?.sceneId ?? sanitizeSceneId(`scene_${activeStudioNodeId}`),
         sourceAssetId,
         calRev,
         wallHeight
       )
-      setScene(starter)
-      setGlobalWallHeightMm(wallHeight)
-      setWallHeightDraft(String(wallHeight))
-      setCameras(starter.cameras.length > 0 ? starter.cameras : createDefaultCameras())
-      setActiveCameraIdx(0)
-      setStatusMsg('单实例 3D 工作室已就绪（按需渲染，离线可用）')
+      seedSingleFloor(starter, savedNodeMats, '单实例 3D 工作室已就绪（按需渲染，支持多楼层与真实 PBR 材质）')
     }
 
     setUndoStack([])
@@ -332,25 +554,46 @@ export const Studio3DModal: React.FC = () => {
     setSnapshotCompare(null)
     setLastExportPreviews([])
     setOpenDoorIds(new Set())
+    setShowAddFloorMenu(false)
+    setShowMaterialDrawer(false)
+    setCloudError('')
+    cloudFetchedRef.current = false
     setCalibPts([])
     calibratedMmPerPxRef.current = null
     ptExportPausedRef.current = false
     setView2d({ zoom: 1, panXMm: 0, panYMm: 0 })
     setErrorMsg('')
 
-    if (validSceneRef && window.workbenchApi && projectSession) {
+    const hydratedFloors = hydrateFloorsFromNodeData(activeNode.data?.floorsByLevel)
+    if (hydratedFloors) {
+      const requestedId =
+        typeof activeNode.data?.activeLevelId === 'string' && hydratedFloors[activeNode.data.activeLevelId]
+          ? activeNode.data.activeLevelId
+          : hydratedFloors['level-1f']
+            ? 'level-1f'
+            : Object.keys(hydratedFloors)[0]
+      const target = hydratedFloors[requestedId]
+      const loadedH = target.scene.walls[0]?.heightMm ?? wallHeight
+      setFloorsMap(hydratedFloors)
+      setActiveLevelId(requestedId)
+      setScene(target.scene)
+      setGlobalWallHeightMm(loadedH)
+      setWallHeightDraft(String(loadedH))
+      setCameras(target.cameras)
+      setActiveCameraIdx(0)
+      setSurfaceMaterials(cloneSurfaceMaterials(target.surfaceMaterials))
+      setOpenDoorIds(new Set(target.openDoorIds))
+      walkRef.current.eyeMm = [1400, 1400, target.elevationMm + 1600]
+      setStatusMsg(
+        `已恢复多楼层工程（共 ${Object.keys(hydratedFloors).length} 层 · 当前 ${target.label} ${formatElevationM(target.elevationMm)}）`
+      )
+    } else if (validSceneRef && window.workbenchApi && projectSession) {
       window.workbenchApi.workspace
         .readScene(validSceneRef, projectSession)
         .then((loaded) => {
           if (cancelled) return
           if (loaded) {
-            const loadedH = loaded.walls[0]?.heightMm ?? wallHeight
-            setScene(loaded)
-            setGlobalWallHeightMm(loadedH)
-            setWallHeightDraft(String(loadedH))
-            setCameras(loaded.cameras.length > 0 ? loaded.cameras : createDefaultCameras())
-            setActiveCameraIdx(0)
-            setStatusMsg(`已恢复已保存场景 ${loaded.sceneId}@${loaded.revision}`)
+            seedSingleFloor(loaded, savedNodeMats, `已恢复已保存场景 ${loaded.sceneId}@${loaded.revision}`)
           } else {
             initStarter()
           }
@@ -409,14 +652,13 @@ export const Studio3DModal: React.FC = () => {
     }
   }, [planPreviewUrl])
 
-  // 按需渲染单帧（支持锁定机位 / 轨道环绕 / 第一人称漫游三种模式）
-  const renderOnce = useCallback(() => {
-    const renderer = rendererRef.current
-    const threeScene = threeSceneRef.current
+  // 将当前锁定机位 / 漫游视角 / 轨道视角同步到 Three.js 相机（自动对齐当前楼层标高 elevationMm）
+  const syncThreeCamera = useCallback(() => {
     const cam = cameraRef.current
-    if (!renderer || !threeScene || !cam) return
+    if (!cam) return
     const w = mountRef.current?.clientWidth || 540
     const h = mountRef.current?.clientHeight || 420
+    const elevM = scene.level.elevationMm / 1000
 
     if (viewMode === 'locked') {
       const targetCam = cameras[activeCameraIdx] ?? cameras[0]
@@ -438,7 +680,7 @@ export const Studio3DModal: React.FC = () => {
     } else {
       const { yaw, pitch, dist } = orbitRef.current
       const cx = sceneBounds.centerX / 1000
-      const cy = Math.max(1.0, (scene.walls[0]?.heightMm ?? 2800) / 2200)
+      const cy = elevM + Math.max(1.0, (scene.walls[0]?.heightMm ?? 2800) / 2200)
       const cz = -sceneBounds.centerY / 1000
       cam.position.set(
         cx + Math.cos(yaw) * Math.cos(pitch) * dist,
@@ -449,6 +691,17 @@ export const Studio3DModal: React.FC = () => {
       cam.lookAt(cx, cy, cz)
       cam.updateProjectionMatrix()
     }
+  }, [activeCameraIdx, cameras, viewMode, sceneBounds, scene.walls, scene.level.elevationMm])
+
+  syncThreeCameraRef.current = syncThreeCamera
+
+  // 按需渲染单帧（支持锁定机位 / 轨道环绕 / 第一人称漫游三种模式）
+  const renderOnce = useCallback(() => {
+    const renderer = rendererRef.current
+    const threeScene = threeSceneRef.current
+    const cam = cameraRef.current
+    if (!renderer || !threeScene || !cam) return
+    syncThreeCamera()
     if (pathTracerRef.current) {
       pathTracerRef.current.updateCamera()
       setPathTraceSamples(0)
@@ -458,9 +711,26 @@ export const Studio3DModal: React.FC = () => {
     } else {
       renderer.render(threeScene, cam)
     }
-  }, [activeCameraIdx, cameras, viewMode, sceneBounds, scene.walls])
+  }, [syncThreeCamera])
 
   renderOnceRef.current = renderOnce
+
+  onTextureLoadedRef.current = () => {
+    const threeScene = threeSceneRef.current
+    const cam = cameraRef.current
+    if (pathTracerRef.current && threeScene && cam && !ptExportPausedRef.current) {
+      try {
+        syncThreeCameraRef.current()
+        pathTracerRef.current.setScene(threeScene, cam)
+        setPathTraceSamples(0)
+        kickPtLoopRef.current()
+      } catch {
+        renderOnceRef.current()
+      }
+    } else {
+      renderOnceRef.current()
+    }
+  }
 
   // 初始化单实例 Three.js 渲染器，并在卸载时彻底释放 GPU 资源
   useEffect(() => {
@@ -556,13 +826,7 @@ export const Studio3DModal: React.FC = () => {
       setPathTraceEnabled(false)
       setPathTraceSamples(0)
       if (meshGroupRef.current) {
-        meshGroupRef.current.traverse((obj) => {
-          if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-            obj.geometry.dispose()
-            if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose())
-            else obj.material.dispose()
-          }
-        })
+        disposeObject3DResources(meshGroupRef.current)
       }
       renderer.dispose()
       rendererRef.current = null
@@ -576,10 +840,11 @@ export const Studio3DModal: React.FC = () => {
     }
   }, [activeStudioNodeId])
 
-  // 3D 阴影盒 / 网格 / 夜景灯随场景包围盒动态适配
+  // 3D 阴影盒 / 网格 / 夜景灯随场景包围盒与楼层标高动态适配
   useEffect(() => {
     const cxM = sceneBounds.centerX / 1000
     const czM = -sceneBounds.centerY / 1000
+    const elevM = scene.level.elevationMm / 1000
     const spanM = Math.max(sceneBounds.width, sceneBounds.height) / 1000
     const halfShadow = Math.max(8, spanM * 0.85)
 
@@ -589,20 +854,20 @@ export const Studio3DModal: React.FC = () => {
       sunLightRef.current.shadow.camera.top = halfShadow
       sunLightRef.current.shadow.camera.bottom = -halfShadow
       sunLightRef.current.shadow.camera.updateProjectionMatrix()
-      sunLightRef.current.target.position.set(cxM, 0, czM)
+      sunLightRef.current.target.position.set(cxM, elevM, czM)
       sunLightRef.current.target.updateMatrixWorld()
     }
     if (gridRef.current) {
-      gridRef.current.position.set(cxM, -0.15, czM)
+      gridRef.current.position.set(cxM, elevM - 0.15, czM)
       const gridScale = Math.max(1, spanM / 12)
       gridRef.current.scale.set(gridScale, 1, gridScale)
     }
     if (nightLightsRef.current.length >= 2) {
       const offset = Math.max(1.2, spanM * 0.22)
-      nightLightsRef.current[0].position.set(cxM - offset, 2.45, czM)
-      nightLightsRef.current[1].position.set(cxM + offset, 2.45, czM)
+      nightLightsRef.current[0].position.set(cxM - offset, elevM + 2.45, czM)
+      nightLightsRef.current[1].position.set(cxM + offset, elevM + 2.45, czM)
     }
-  }, [sceneBounds])
+  }, [sceneBounds, scene.level.elevationMm])
 
   // 日照时段 & 夜景暖光实时联动（不依赖 renderOnce，避免切换机位重复触发）
   useEffect(() => {
@@ -615,7 +880,8 @@ export const Studio3DModal: React.FC = () => {
       rendererRef.current,
       threeScene,
       sunHour,
-      isNight
+      isNight,
+      scene.level.elevationMm / 1000
     )
     if (pathTracerRef.current) {
       const oldEnv = ptEnvRef.current
@@ -642,7 +908,7 @@ export const Studio3DModal: React.FC = () => {
     } else {
       renderOnceRef.current()
     }
-  }, [sunHour, isNight])
+  }, [sunHour, isNight, scene.level.elevationMm])
 
   // GPU 实时物理路径追踪（three-gpu-pathtracer + three-mesh-bvh）：支持渐进收敛 0→96 SPP，收敛后自动停帧零空转
   useEffect(() => {
@@ -675,7 +941,8 @@ export const Studio3DModal: React.FC = () => {
           renderer,
           threeScene,
           sunHourRef.current,
-          isNightRef.current
+          isNightRef.current,
+          sceneElevationMmRef.current / 1000
         )
       }
       setPathTraceSamples(0)
@@ -809,6 +1076,18 @@ export const Studio3DModal: React.FC = () => {
           return
         }
         const esc = escapeStateRef.current
+        if (esc.showAddFloorMenu) {
+          setShowAddFloorMenu(false)
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          return
+        }
+        if (esc.showMaterialDrawer) {
+          setShowMaterialDrawer(false)
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          return
+        }
         if (
           esc.drawStartMm ||
           esc.calibCount > 0 ||
@@ -827,7 +1106,7 @@ export const Studio3DModal: React.FC = () => {
         }
         e.preventDefault()
         e.stopImmediatePropagation()
-        closeStudio3D()
+        closeWithPersistRef.current()
         return
       }
 
@@ -856,6 +1135,7 @@ export const Studio3DModal: React.FC = () => {
       if (viewMode === 'walk') {
         const step = e.shiftKey ? 350 : 180
         const { yawRad, eyeMm } = walkRef.current
+        const baseElev = sceneElevationMmRef.current
         const fx = Math.cos(yawRad)
         const fy = Math.sin(yawRad)
         const rx = Math.sin(yawRad)
@@ -878,10 +1158,10 @@ export const Studio3DModal: React.FC = () => {
           eyeMm[1] -= ry * step
           moved = true
         } else if (key === 'e') {
-          eyeMm[2] = Math.min(2400, eyeMm[2] + 100)
+          eyeMm[2] = Math.min(baseElev + 2400, eyeMm[2] + 100)
           moved = true
         } else if (key === 'q') {
-          eyeMm[2] = Math.max(900, eyeMm[2] - 100)
+          eyeMm[2] = Math.max(baseElev + 900, eyeMm[2] - 100)
           moved = true
         }
         if (moved) {
@@ -895,19 +1175,58 @@ export const Studio3DModal: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [activeStudioNodeId, viewMode, selectedFurnitureId, closeStudio3D])
 
-  // 当 FloorplanSceneIR / 选中家具 / 门扇开关态变更时，重新编译确定性几何并刷新单帧（绝不依赖 renderOnce）
+  // 点击外部关闭“添加楼层”下拉菜单
+  useEffect(() => {
+    if (!showAddFloorMenu) return
+    const handleOutside = (e: MouseEvent) => {
+      if (addFloorMenuRef.current && !addFloorMenuRef.current.contains(e.target as Node)) {
+        setShowAddFloorMenu(false)
+      }
+    }
+    window.addEventListener('mousedown', handleOutside)
+    return () => window.removeEventListener('mousedown', handleOutside)
+  }, [showAddFloorMenu])
+
+  // 云端真实 PBR 贴图检索（ambientCG / Poly Haven）
+  const runCloudTextureSearch = useCallback(async (queryText: string, source: OpenAssetSource) => {
+    if (!window.workbenchApi?.workspace?.searchOpenAssetLibrary) {
+      setCloudError('云端贴图检索需在 Electron 桌面端运行')
+      return
+    }
+    setCloudLoading(true)
+    setCloudError('')
+    try {
+      const res = await window.workbenchApi.workspace.searchOpenAssetLibrary({
+        query: queryText.trim() || 'marble',
+        source,
+        limit: 12
+      })
+      setCloudItems(res.items)
+      if (res.errors?.length && res.items.length === 0) {
+        setCloudError(res.errors.join('；'))
+      }
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCloudLoading(false)
+    }
+  }, [])
+
+  // 首次打开“云端真实贴图”页签时自动加载默认材质列表
+  useEffect(() => {
+    if (showMaterialDrawer && materialTab === 'cloud' && !cloudFetchedRef.current) {
+      cloudFetchedRef.current = true
+      void runCloudTextureSearch(cloudQuery, cloudSource)
+    }
+  }, [showMaterialDrawer, materialTab, cloudQuery, cloudSource, runCloudTextureSearch])
+
+  // 当 FloorplanSceneIR / 选中家具 / 门扇开关态 / PBR 材质变更时，重新编译确定性几何并刷新单帧（彻底释放旧 GPU 纹理）
   useEffect(() => {
     const threeScene = threeSceneRef.current
     if (!threeScene) return
     if (meshGroupRef.current) {
       threeScene.remove(meshGroupRef.current)
-      meshGroupRef.current.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-          obj.geometry.dispose()
-          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose())
-          else obj.material.dispose()
-        }
-      })
+      disposeObject3DResources(meshGroupRef.current)
       meshGroupRef.current = null
     }
 
@@ -915,16 +1234,21 @@ export const Studio3DModal: React.FC = () => {
       const compiled = compileFloorplanScene(scene)
       const group = buildThreeSceneFromCompiled(compiled, scene, {
         selectedFurnitureId,
-        openDoorIds
+        openDoorIds,
+        surfaceMaterials,
+        onTextureLoaded: () => onTextureLoadedRef.current()
       })
       threeScene.add(group)
       meshGroupRef.current = group
       setErrorMsg('')
       if (pathTracerRef.current && cameraRef.current) {
         try {
+          syncThreeCameraRef.current()
           pathTracerRef.current.setScene(threeScene, cameraRef.current)
           setPathTraceSamples(0)
-          kickPtLoopRef.current()
+          if (!ptExportPausedRef.current) {
+            kickPtLoopRef.current()
+          }
         } catch {
           setPathTraceEnabled(false)
         }
@@ -934,7 +1258,7 @@ export const Studio3DModal: React.FC = () => {
     } catch (err) {
       setErrorMsg(`几何编译校验失败：${err instanceof Error ? err.message : String(err)}`)
     }
-  }, [scene, selectedFurnitureId, openDoorIds])
+  }, [scene, selectedFurnitureId, openDoorIds, surfaceMaterials])
 
   useEffect(() => {
     renderOnce()
@@ -1187,6 +1511,247 @@ export const Studio3DModal: React.FC = () => {
 
   if (!activeStudioNodeId || !activeNode) return null
 
+  const buildSnapshotFloorsMap = (
+    overrides?: Partial<Pick<FloorRecord, 'scene' | 'cameras' | 'surfaceMaterials' | 'undoStack' | 'openDoorIds'>>
+  ): Record<string, FloorRecord> => {
+    const activeScene = overrides?.scene ?? scene
+    const activeCams = overrides?.cameras ?? cameras
+    const activeMats = overrides?.surfaceMaterials ?? surfaceMaterials
+    const activeUndo = overrides?.undoStack ?? undoStack
+    const activeDoors = overrides?.openDoorIds ?? openDoorIds
+    const currentRecord: FloorRecord = {
+      levelId: activeLevelId,
+      label: floorsMap[activeLevelId]?.label ?? getLevelLabel(activeLevelId, activeScene.level.elevationMm),
+      elevationMm: activeScene.level.elevationMm,
+      scene: activeScene,
+      cameras: activeCams,
+      surfaceMaterials: cloneSurfaceMaterials(activeMats),
+      undoStack: activeUndo,
+      openDoorIds: new Set(activeDoors)
+    }
+    return { ...floorsMap, [activeLevelId]: currentRecord }
+  }
+
+  const persistFloorsToNode = (
+    map: Record<string, FloorRecord>,
+    targetLevelId: string,
+    targetScene: FloorplanSceneIR,
+    targetMats: StudioSurfaceMaterials
+  ) => {
+    updateNodeData(activeStudioNodeId, {
+      floorsByLevel: serializeFloorsForNodeData(map),
+      activeLevelId: targetLevelId,
+      surfaceMaterials: cloneSurfaceMaterials(targetMats),
+      wallHeight: targetScene.walls[0]?.heightMm ?? globalWallHeightMm,
+      boxes: targetScene.furnitureBoxes.map((f) => f.name)
+    })
+  }
+
+  const handleCloseStudio3D = () => {
+    const latestMap = buildSnapshotFloorsMap()
+    persistFloorsToNode(latestMap, activeLevelId, scene, surfaceMaterials)
+    closeStudio3D()
+  }
+  closeWithPersistRef.current = handleCloseStudio3D
+
+  // 多楼层切换（保存离场楼层状态 -> 载入目标楼层 -> 持久化至节点 -> 自动刷新 3D 与 GPU 光追）
+  const handleSwitchFloor = (targetLevelId: string) => {
+    setShowAddFloorMenu(false)
+    if (targetLevelId === activeLevelId) return
+    const snapshotMap = buildSnapshotFloorsMap()
+    const target = snapshotMap[targetLevelId]
+    if (!target) return
+
+    const targetCams =
+      target.cameras.length > 0 ? target.cameras : createDefaultCameras(target.elevationMm)
+    const targetMats = cloneSurfaceMaterials(target.surfaceMaterials)
+    const targetH = target.scene.walls[0]?.heightMm ?? 2800
+
+    setFloorsMap(snapshotMap)
+    setActiveLevelId(targetLevelId)
+    setScene(target.scene)
+    setCameras(targetCams)
+    setActiveCameraIdx(0)
+    setSurfaceMaterials(targetMats)
+    setUndoStack(target.undoStack)
+    setOpenDoorIds(new Set(target.openDoorIds))
+    setGlobalWallHeightMm(targetH)
+    setWallHeightDraft(String(targetH))
+    setSelectedFurnitureId(null)
+    setDrawStartMm(null)
+    setDragFurnPreview(null)
+    setProposals([])
+    setBaselineScene(null)
+    setImpactDiffs([])
+    walkRef.current.eyeMm = [
+      walkRef.current.eyeMm[0],
+      walkRef.current.eyeMm[1],
+      target.elevationMm + 1600
+    ]
+    persistFloorsToNode(snapshotMap, targetLevelId, target.scene, targetMats)
+    setStatusMsg(
+      `已切换至 ${target.label}（标高 ${formatElevationM(target.elevationMm)} · ${target.scene.walls.length} 墙 · ${target.scene.furnitureBoxes.length} 家具）`
+    )
+  }
+
+  // 新增别墅楼层（1F/2F/3F/B1/B2）：支持“复制当前层墙体轮廓”或“新建空白标准层”
+  const handleCreateFloor = (spec: VillaLevelSpec) => {
+    if (floorsMap[spec.levelId]) {
+      handleSwitchFloor(spec.levelId)
+      return
+    }
+    const snapshotMap = buildSnapshotFloorsMap()
+    const deltaElevMm = spec.elevationMm - scene.level.elevationMm
+    const baseId = scene.sceneId.replace(/_(b2|b1|1f|2f|3f)$/i, '')
+    const newSceneId = sanitizeSceneId(`${baseId}_${spec.shortCode.toLowerCase()}`)
+
+    let newScene: FloorplanSceneIR
+    if (floorCreateMode === 'clone-walls') {
+      const shiftedCams = cameras.map((cam) => ({
+        ...cam,
+        positionMm: [cam.positionMm[0], cam.positionMm[1], cam.positionMm[2] + deltaElevMm] as Vec3
+      }))
+      newScene = {
+        ...scene,
+        sceneId: newSceneId,
+        revision: 1,
+        level: { levelId: spec.levelId, elevationMm: spec.elevationMm },
+        vertices: scene.vertices.map((v) => ({ ...v })),
+        walls: scene.walls.map((w) => ({ ...w })),
+        openings: scene.openings.map((o) => ({ ...o })),
+        furnitureBoxes: [],
+        cameras: shiftedCams.length > 0 ? shiftedCams : createDefaultCameras(spec.elevationMm)
+      }
+    } else {
+      newScene = createBlankFloorScene(
+        newSceneId,
+        scene.source.assetId,
+        scene.source.calibrationRevision,
+        { levelId: spec.levelId, elevationMm: spec.elevationMm },
+        spec.defaultWallHeightMm
+      )
+    }
+
+    const inheritedMats = cloneSurfaceMaterials(surfaceMaterials)
+    const newCams =
+      newScene.cameras.length > 0 ? newScene.cameras : createDefaultCameras(spec.elevationMm)
+    const newRecord: FloorRecord = {
+      levelId: spec.levelId,
+      label: spec.label,
+      elevationMm: spec.elevationMm,
+      scene: newScene,
+      cameras: newCams,
+      surfaceMaterials: inheritedMats,
+      undoStack: [],
+      openDoorIds: new Set()
+    }
+    const nextMap = { ...snapshotMap, [spec.levelId]: newRecord }
+    const nextH = newScene.walls[0]?.heightMm ?? spec.defaultWallHeightMm
+
+    setFloorsMap(nextMap)
+    setActiveLevelId(spec.levelId)
+    setScene(newScene)
+    setCameras(newCams)
+    setActiveCameraIdx(0)
+    setSurfaceMaterials(inheritedMats)
+    setUndoStack([])
+    setOpenDoorIds(new Set())
+    setGlobalWallHeightMm(nextH)
+    setWallHeightDraft(String(nextH))
+    setSelectedFurnitureId(null)
+    setDrawStartMm(null)
+    setDragFurnPreview(null)
+    setProposals([])
+    setBaselineScene(null)
+    setImpactDiffs([])
+    setShowAddFloorMenu(false)
+    walkRef.current.eyeMm = [1400, 1400, spec.elevationMm + 1600]
+    persistFloorsToNode(nextMap, spec.levelId, newScene, inheritedMats)
+
+    const modeDesc = floorCreateMode === 'clone-walls' ? '已复制当前层墙体与门窗轮廓' : '已新建空白标准层'
+    setStatusMsg(`已添加 ${spec.label} (${formatElevationM(spec.elevationMm)}) · ${modeDesc}`)
+    pushToast({
+      kind: 'success',
+      title: `已新增楼层：${spec.label} (${formatElevationM(spec.elevationMm)})`,
+      detail: modeDesc
+    })
+  }
+
+  // 更新当前楼层 PBR 真实材质（立即重绘 3D 并同步触发光追重累积）
+  const handleUpdateSurfaceMaterials = (patch: Partial<StudioSurfaceMaterials>, desc: string) => {
+    const nextMats = cloneSurfaceMaterials({ ...surfaceMaterials, ...patch })
+    setSurfaceMaterials(nextMats)
+    const nextMap = buildSnapshotFloorsMap({ surfaceMaterials: nextMats })
+    setFloorsMap(nextMap)
+    persistFloorsToNode(nextMap, activeLevelId, scene, nextMats)
+    setStatusMsg(desc)
+  }
+
+  // 将当前 PBR 材质方案一键同步至全部楼层
+  const handleSyncMaterialsToAllFloors = () => {
+    const baseMap = buildSnapshotFloorsMap()
+    const synced: Record<string, FloorRecord> = {}
+    for (const [lvlId, rec] of Object.entries(baseMap)) {
+      synced[lvlId] = {
+        ...rec,
+        surfaceMaterials: cloneSurfaceMaterials(surfaceMaterials)
+      }
+    }
+    const floorCount = Object.keys(synced).length
+    setFloorsMap(synced)
+    persistFloorsToNode(synced, activeLevelId, scene, surfaceMaterials)
+    const floorName = surfaceMaterials.customFloorName || getStudioPbrPreset(surfaceMaterials.floorId, 'floor').nameZh
+    const wallName = surfaceMaterials.customWallName || getStudioPbrPreset(surfaceMaterials.wallId, 'wall').nameZh
+    setStatusMsg(`已将当前 PBR 材质（${floorName} / ${wallName}）同步至全部 ${floorCount} 个楼层`)
+    pushToast({
+      kind: 'success',
+      title: `PBR 材质已同步至全部 ${floorCount} 个楼层`,
+      detail: `地面：${floorName} · 墙面：${wallName}`
+    })
+  }
+
+  // 将 ambientCG / Poly Haven 云端真实贴图直接解析并贴附到 3D 地面或墙面
+  const handleApplyCloudTexture = async (item: OpenAssetItem, targetSlot: 'floor' | 'wall') => {
+    const key = `${item.id}:${targetSlot}`
+    setCloudApplyingKey(key)
+    setCloudError('')
+    try {
+      const dataUrl = window.workbenchApi?.workspace?.resolveOpenAssetImage
+        ? await window.workbenchApi.workspace.resolveOpenAssetImage(item.highResPreviewUrl)
+        : item.highResPreviewUrl
+      if (!dataUrl) {
+        throw new Error('未能获取云端贴图图像数据')
+      }
+      if (targetSlot === 'floor') {
+        handleUpdateSurfaceMaterials(
+          { customFloorDataUrl: dataUrl, customFloorName: item.title },
+          `已铺装云端真实地面材质：${item.title} (${item.source})`
+        )
+      } else {
+        handleUpdateSurfaceMaterials(
+          { customWallDataUrl: dataUrl, customWallName: item.title },
+          `已铺装云端真实墙面材质：${item.title} (${item.source})`
+        )
+      }
+      pushToast({
+        kind: 'success',
+        title: `已应用云端 CC0 真实贴图到${targetSlot === 'floor' ? '地面' : '墙面'}`,
+        detail: `${item.title} (${item.source})`
+      })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '加载云端真实贴图失败'
+      setCloudError(msg)
+      setErrorMsg(`云端贴图加载失败：${msg}`)
+    } finally {
+      setCloudApplyingKey(null)
+    }
+  }
+
+  const sortedFloorRecords = Object.values(floorsMap).sort((a, b) => a.elevationMm - b.elevationMm)
+  const activeFloorPreset = getStudioPbrPreset(surfaceMaterials.floorId, 'floor')
+  const activeWallPreset = getStudioPbrPreset(surfaceMaterials.wallId, 'wall')
+  const activeFurnPreset = getStudioPbrPreset(surfaceMaterials.furnitureId, 'furniture')
+
   const commitPatch = (op: Parameters<typeof applyScenePatch>[1]['operations'][number], label: string) => {
     try {
       const next = applyScenePatch(scene, {
@@ -1214,7 +1779,7 @@ export const Studio3DModal: React.FC = () => {
     setStatusMsg(`已撤销至 scene@${prev.revision}`)
   }
 
-  // Phase 1: 从 60+ 家具库投放家具到当前房间中心（自动贴墙检测）
+  // Phase 1: 从 60+ 家具库投放家具到当前房间中心（自动贴墙检测 + 对齐当前楼层标高）
   const handleAddCatalogFurniture = (item: FurnitureCatalogItem) => {
     const xs = scene.vertices.map((v) => v.xMm)
     const ys = scene.vertices.map((v) => v.yMm)
@@ -1226,7 +1791,11 @@ export const Studio3DModal: React.FC = () => {
     const snapped = wallSnapEnabled
       ? snapFurnitureToWalls(rawX, rawY, [item.widthMm, item.depthMm, item.heightMm], 0, scene)
       : { xMm: rawX, yMm: rawY, snapped: false }
-    const box = createFurnitureBoxFromCatalog(item, snapped.xMm, snapped.yMm, 0)
+    const rawBox = createFurnitureBoxFromCatalog(item, snapped.xMm, snapped.yMm, 0)
+    const box = {
+      ...rawBox,
+      positionMm: [rawBox.positionMm[0], rawBox.positionMm[1], rawBox.positionMm[2] + scene.level.elevationMm] as Vec3
+    }
     commitPatch({ type: 'putFurnitureBox', furnitureBox: box }, `已投放「${item.name}」`)
     setSelectedFurnitureId(box.furnitureId)
     setTool('select')
@@ -1760,9 +2329,19 @@ export const Studio3DModal: React.FC = () => {
           normalizeOrigin: true
         }
       )
+      const elevMm = scene.level.elevationMm
+      const shiftedBuiltCams = built.scene.cameras.map((cam) => ({
+        ...cam,
+        positionMm: [cam.positionMm[0], cam.positionMm[1], cam.positionMm[2] + elevMm] as Vec3
+      }))
       setUndoStack((s) => [...s.slice(-19), scene])
-      setScene({ ...built.scene, revision: scene.revision + 1 })
-      setCameras(built.scene.cameras)
+      setScene({
+        ...built.scene,
+        level: { ...scene.level },
+        cameras: shiftedBuiltCams,
+        revision: scene.revision + 1
+      })
+      setCameras(shiftedBuiltCams)
       setActiveCameraIdx(0)
       setProposals([])
       setViewMode('orbit')
@@ -1803,7 +2382,8 @@ export const Studio3DModal: React.FC = () => {
               renderer,
               threeScene,
               sunHour,
-              isNight
+              isNight,
+              scene.level.elevationMm / 1000
             )
           }
         }
@@ -1834,6 +2414,7 @@ export const Studio3DModal: React.FC = () => {
         })
         if (res?.[0]?.url) renderUrl = res[0].url
       }
+      setShowMaterialDrawer(false)
       setSnapshotCompare({ whiteboxUrl, renderUrl, splitPct: 50 })
       setStatusMsg(`当前 3D 视角一键渲染完成（${quickRenderStyle}），可拖动拉帘对比白模与实拍图`)
     } catch (err) {
@@ -1948,7 +2529,8 @@ export const Studio3DModal: React.FC = () => {
             renderer,
             threeScene,
             sunHour,
-            isNight
+            isNight,
+            scene.level.elevationMm / 1000
           )
         }
       }
@@ -1998,12 +2580,17 @@ export const Studio3DModal: React.FC = () => {
 
       setLastExportPreviews(previews)
       setBaselineScene(scene)
+      const latestMap = buildSnapshotFloorsMap()
+      setFloorsMap(latestMap)
       updateNodeData(activeStudioNodeId, {
         sceneRef: { projectId, sceneId: scene.sceneId, sceneRevision: scene.revision },
         renderBundleRef: latestBundleRef,
         thumbnailUrl: previews[0]?.overlayUrl ?? previews[0]?.rgbUrl,
         wallHeight: scene.walls[0]?.heightMm ?? 2800,
-        boxes: scene.furnitureBoxes.map((f) => f.name)
+        boxes: scene.furnitureBoxes.map((f) => f.name),
+        floorsByLevel: serializeFloorsForNodeData(latestMap),
+        activeLevelId,
+        surfaceMaterials: cloneSurfaceMaterials(surfaceMaterials)
       })
       await refreshProjectSnapshot()
       setStatusMsg(`已原子发布 scene@${scene.revision} 及双锁定机位包（RGB + 16-bit Depth + 自动红字标注）`)
@@ -2144,7 +2731,7 @@ export const Studio3DModal: React.FC = () => {
               {exporting ? '离屏导出中...' : '导出双机位包'}
             </button>
             <button
-              onClick={closeStudio3D}
+              onClick={handleCloseStudio3D}
               className="wb-btn-secondary p-1.5 rounded-lg cursor-pointer shrink-0"
               title="关闭 (Esc)"
             >
@@ -2153,7 +2740,160 @@ export const Studio3DModal: React.FC = () => {
           </div>
         </div>
 
-        {/* 工具栏：建模 + 60+家具摆场 + 机位/第一人称漫游 + 日照/夜景 */}
+        {/* 子工具栏 A：多楼层切换条 (1F/2F/3F/B1/B2) + 当前 PBR 材质快览 */}
+        <div
+          className="px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0"
+          style={{ background: 'var(--bg-surface)', borderBottom: '1px solid var(--border-default)' }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="inline-flex items-center gap-1 font-medium mr-0.5 whitespace-nowrap"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Building2 className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+              楼层管理
+            </span>
+            {sortedFloorRecords.map((floor) => {
+              const isActive = floor.levelId === activeLevelId
+              return (
+                <button
+                  key={floor.levelId}
+                  onClick={() => handleSwitchFloor(floor.levelId)}
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer transition ${
+                    isActive ? 'wb-btn-primary font-semibold' : 'wb-btn-secondary'
+                  }`}
+                >
+                  <span>{floor.label}</span>
+                  <span className="font-mono text-[10px] opacity-80">({formatElevationM(floor.elevationMm)})</span>
+                </button>
+              )
+            })}
+            <div ref={addFloorMenuRef} className="relative">
+              <button
+                onClick={() => setShowAddFloorMenu((v) => !v)}
+                className="wb-btn-secondary px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
+              >
+                <Plus className="w-3 h-3" />
+                <span>添加楼层</span>
+                <ChevronDown className="w-3 h-3 opacity-80" />
+              </button>
+              {showAddFloorMenu && (
+                <div
+                  className="apple-glass-popover absolute left-0 top-full mt-1.5 z-40 w-64 rounded-xl p-2.5 shadow-2xl space-y-2"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  <div className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                    新增方式
+                  </div>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      onClick={() => setFloorCreateMode('clone-walls')}
+                      className={`px-2 py-1 rounded-lg text-[10px] text-center cursor-pointer transition ${
+                        floorCreateMode === 'clone-walls' ? 'wb-btn-primary font-medium' : 'wb-btn-secondary'
+                      }`}
+                    >
+                      复制当前层墙体轮廓
+                    </button>
+                    <button
+                      onClick={() => setFloorCreateMode('blank')}
+                      className={`px-2 py-1 rounded-lg text-[10px] text-center cursor-pointer transition ${
+                        floorCreateMode === 'blank' ? 'wb-btn-primary font-medium' : 'wb-btn-secondary'
+                      }`}
+                    >
+                      新建空白标准层
+                    </button>
+                  </div>
+                  <div
+                    className="pt-1.5 space-y-1"
+                    style={{ borderTop: '1px solid var(--border-default)' }}
+                  >
+                    <div className="text-[10px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                      选择目标别墅楼层（自动设置标准标高）
+                    </div>
+                    {VILLA_LEVEL_SPECS.map((spec) => {
+                      const exists = Boolean(floorsMap[spec.levelId])
+                      const isCurr = spec.levelId === activeLevelId
+                      return (
+                        <button
+                          key={spec.levelId}
+                          onClick={() => handleCreateFloor(spec)}
+                          className="wb-card-interactive w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[11px] cursor-pointer transition"
+                          style={{
+                            background: isCurr ? 'var(--accent-brass-soft)' : 'var(--bg-elevated)',
+                            border: `1px solid ${isCurr ? 'var(--accent-brass-border)' : 'var(--border-default)'}`
+                          }}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                              {spec.label}
+                            </span>
+                            <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              {formatElevationM(spec.elevationMm)}
+                            </span>
+                          </div>
+                          <span
+                            className="text-[10px] px-1.5 py-0.5 rounded"
+                            style={
+                              exists
+                                ? {
+                                    background: 'var(--bg-surface)',
+                                    color: 'var(--text-secondary)'
+                                  }
+                                : {
+                                    background: 'var(--accent-brass-soft)',
+                                    color: 'var(--accent-brass)'
+                                  }
+                            }
+                          >
+                            {isCurr ? '当前层' : exists ? '切换' : '+ 创建'}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <button
+            onClick={() => setShowMaterialDrawer((v) => !v)}
+            title="点击展开或收起 PBR 真实材质选择器"
+            className="flex items-center gap-2 px-2.5 py-0.5 rounded-lg text-[10.5px] whitespace-nowrap cursor-pointer transition"
+            style={{
+              background: showMaterialDrawer ? 'var(--accent-brass-soft)' : 'var(--bg-elevated)',
+              border: `1px solid ${showMaterialDrawer ? 'var(--accent-brass-border)' : 'var(--border-default)'}`,
+              color: 'var(--text-secondary)'
+            }}
+          >
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="w-2.5 h-2.5 rounded-full inline-block"
+                style={{ backgroundColor: activeFloorPreset.swatchHex, border: '1px solid var(--border-strong)' }}
+              />
+              地：{surfaceMaterials.customFloorName || activeFloorPreset.nameZh}
+            </span>
+            <span className="opacity-40">·</span>
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="w-2.5 h-2.5 rounded-full inline-block"
+                style={{ backgroundColor: activeWallPreset.swatchHex, border: '1px solid var(--border-strong)' }}
+              />
+              墙：{surfaceMaterials.customWallName || activeWallPreset.nameZh}
+            </span>
+            <span className="opacity-40">·</span>
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="w-2.5 h-2.5 rounded-full inline-block"
+                style={{ backgroundColor: activeFurnPreset.swatchHex, border: '1px solid var(--border-strong)' }}
+              />
+              家具：{activeFurnPreset.nameZh}
+            </span>
+          </button>
+        </div>
+
+        {/* 工具栏：建模 + 60+家具摆场 + PBR 真实材质 + 机位/第一人称漫游 + GPU 实时光追 */}
         <div
           className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
           style={{ background: 'var(--bg-base)', borderBottom: '1px solid var(--border-default)' }}
@@ -2166,6 +2906,16 @@ export const Studio3DModal: React.FC = () => {
               }`}
             >
               <Armchair className="w-3.5 h-3.5" /> 家具库 ({FURNITURE_CATALOG.length})
+            </button>
+            <button
+              onClick={() => setShowMaterialDrawer((v) => !v)}
+              title="切换地面/墙面/家具 18 套真实 PBR 材质或一键贴附 ambientCG / Poly Haven 云端真实贴图"
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                showMaterialDrawer ? 'wb-btn-primary' : 'wb-btn-secondary'
+              }`}
+              style={!showMaterialDrawer ? { color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' } : undefined}
+            >
+              <Palette className="w-3.5 h-3.5" /> PBR 真实材质
             </button>
             <button
               onClick={() => setWallSnapEnabled((v) => !v)}
@@ -2468,6 +3218,375 @@ export const Studio3DModal: React.FC = () => {
               </div>
             </div>
             <div className="relative flex-1 min-h-0 flex flex-col">
+              {showMaterialDrawer && (
+                <div
+                  className="apple-glass-popover absolute top-2 right-2 z-30 w-[356px] max-w-[calc(100%-16px)] max-h-[calc(100%-16px)] rounded-xl shadow-2xl flex flex-col overflow-hidden"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {/* 标题栏 */}
+                  <div
+                    className="px-3 py-2 flex items-center justify-between gap-2 shrink-0"
+                    style={{ background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border-default)' }}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Palette className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                      <span className="text-[12px] font-semibold truncate">PBR 真实材质库</span>
+                      <span
+                        className="text-[9.5px] font-mono px-1.5 py-0.5 rounded shrink-0"
+                        style={{
+                          background: 'var(--accent-brass-soft)',
+                          color: 'var(--accent-brass)',
+                          border: '1px solid var(--accent-brass-border)'
+                        }}
+                      >
+                        512px PBR
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => setShowMaterialDrawer(false)}
+                      className="wb-btn-secondary p-1 rounded-md cursor-pointer shrink-0"
+                      title="关闭材质面板 (Esc)"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {/* 四大材质页签 */}
+                  <div
+                    className="px-2 py-1.5 grid grid-cols-4 gap-1 shrink-0"
+                    style={{ background: 'var(--bg-base)', borderBottom: '1px solid var(--border-default)' }}
+                  >
+                    {(
+                      [
+                        { id: 'floor', label: '地面材质 (6)' },
+                        { id: 'wall', label: '墙面材质 (6)' },
+                        { id: 'furniture', label: '家具木作 (6)' },
+                        { id: 'cloud', label: '云端真实贴图' }
+                      ] as Array<{ id: MaterialPanelTab; label: string }>
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => setMaterialTab(tab.id)}
+                        className={`px-1.5 py-1 rounded-lg text-[10px] text-center whitespace-nowrap cursor-pointer transition ${
+                          materialTab === tab.id ? 'wb-btn-primary font-semibold' : 'wb-btn-secondary'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* 内容区 */}
+                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 min-h-[180px]">
+                    {materialTab !== 'cloud' ? (
+                      <>
+                        {materialTab === 'floor' && surfaceMaterials.customFloorDataUrl && (
+                          <div
+                            className="px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[10.5px]"
+                            style={{
+                              background: 'var(--accent-brass-soft)',
+                              border: '1px solid var(--accent-brass-border)'
+                            }}
+                          >
+                            <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                              云端地面：{surfaceMaterials.customFloorName || '自定义贴图'}
+                            </span>
+                            <button
+                              onClick={() =>
+                                handleUpdateSurfaceMaterials(
+                                  { customFloorDataUrl: undefined, customFloorName: undefined },
+                                  '已恢复内置地面 PBR 材质'
+                                )
+                              }
+                              className="wb-btn-secondary px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <RotateCcw className="w-2.5 h-2.5" /> 恢复预设
+                            </button>
+                          </div>
+                        )}
+                        {materialTab === 'wall' && surfaceMaterials.customWallDataUrl && (
+                          <div
+                            className="px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[10.5px]"
+                            style={{
+                              background: 'var(--accent-brass-soft)',
+                              border: '1px solid var(--accent-brass-border)'
+                            }}
+                          >
+                            <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                              云端墙面：{surfaceMaterials.customWallName || '自定义贴图'}
+                            </span>
+                            <button
+                              onClick={() =>
+                                handleUpdateSurfaceMaterials(
+                                  { customWallDataUrl: undefined, customWallName: undefined },
+                                  '已恢复内置墙面 PBR 材质'
+                                )
+                              }
+                              className="wb-btn-secondary px-1.5 py-0.5 rounded text-[10px] flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <RotateCcw className="w-2.5 h-2.5" /> 恢复预设
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2">
+                          {STUDIO_PBR_PRESETS.filter((p) => p.slot === materialTab).map((preset) => {
+                            const isActive =
+                              (materialTab === 'floor' &&
+                                !surfaceMaterials.customFloorDataUrl &&
+                                surfaceMaterials.floorId === preset.id) ||
+                              (materialTab === 'wall' &&
+                                !surfaceMaterials.customWallDataUrl &&
+                                surfaceMaterials.wallId === preset.id) ||
+                              (materialTab === 'furniture' && surfaceMaterials.furnitureId === preset.id)
+
+                            return (
+                              <button
+                                key={preset.id}
+                                onClick={() => {
+                                  if (materialTab === 'floor') {
+                                    handleUpdateSurfaceMaterials(
+                                      {
+                                        floorId: preset.id,
+                                        customFloorDataUrl: undefined,
+                                        customFloorName: undefined
+                                      },
+                                      `地面 PBR 材质已切换为「${preset.nameZh}」`
+                                    )
+                                  } else if (materialTab === 'wall') {
+                                    handleUpdateSurfaceMaterials(
+                                      {
+                                        wallId: preset.id,
+                                        customWallDataUrl: undefined,
+                                        customWallName: undefined
+                                      },
+                                      `墙面 PBR 材质已切换为「${preset.nameZh}」`
+                                    )
+                                  } else {
+                                    handleUpdateSurfaceMaterials(
+                                      { furnitureId: preset.id },
+                                      `家具木作 PBR 材质已切换为「${preset.nameZh}」`
+                                    )
+                                  }
+                                }}
+                                className="wb-card-interactive p-2 rounded-xl text-left flex items-center gap-2 cursor-pointer transition"
+                                style={{
+                                  background: isActive ? 'var(--accent-brass-soft)' : 'var(--bg-elevated)',
+                                  border: `1px solid ${isActive ? 'var(--accent-brass-border)' : 'var(--border-default)'}`
+                                }}
+                              >
+                                <span
+                                  className="w-8 h-8 rounded-lg shrink-0 shadow-inner"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${preset.baseHex} 0%, ${preset.swatchHex} 55%, ${preset.accentHex} 100%)`,
+                                    border: `1px solid ${isActive ? 'var(--accent-brass)' : 'var(--border-strong)'}`
+                                  }}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div
+                                    className="text-[11px] font-medium truncate"
+                                    style={{ color: isActive ? 'var(--accent-brass)' : 'var(--text-primary)' }}
+                                  >
+                                    {preset.nameZh}
+                                  </div>
+                                  <div className="text-[9.5px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                                    粗糙 {preset.roughness.toFixed(2)} · {preset.tileSizeM.toFixed(1)}m
+                                  </div>
+                                </div>
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-2">
+                        {/* 云端 CC0 真实贴图检索栏 */}
+                        <div className="flex items-center gap-1.5">
+                          <div className="apple-input flex-1 flex items-center gap-1.5 rounded-lg px-2 py-1">
+                            <Search className="w-3 h-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                            <input
+                              type="text"
+                              value={cloudQuery}
+                              onChange={(e) => setCloudQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  void runCloudTextureSearch(cloudQuery, cloudSource)
+                                }
+                              }}
+                              placeholder="搜索 marble / wood / stone / concrete..."
+                              className="w-full bg-transparent text-[11px] focus:outline-none"
+                              style={{ color: 'var(--text-primary)' }}
+                            />
+                          </div>
+                          <button
+                            onClick={() => void runCloudTextureSearch(cloudQuery, cloudSource)}
+                            disabled={cloudLoading}
+                            className="wb-btn-primary px-2.5 py-1 rounded-lg text-[10.5px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-50"
+                          >
+                            {cloudLoading ? '检索中' : '搜索'}
+                          </button>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <div className="flex flex-wrap gap-1">
+                            {CLOUD_QUICK_QUERIES.map((q) => (
+                              <button
+                                key={q.query}
+                                onClick={() => {
+                                  setCloudQuery(q.query)
+                                  void runCloudTextureSearch(q.query, cloudSource)
+                                }}
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] cursor-pointer ${
+                                  cloudQuery === q.query ? 'wb-btn-primary' : 'wb-btn-secondary'
+                                }`}
+                              >
+                                {q.label}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {(
+                              [
+                                { id: 'ambientcg', label: 'ambientCG' },
+                                { id: 'polyhaven-textures', label: 'Poly Haven' }
+                              ] as Array<{ id: OpenAssetSource; label: string }>
+                            ).map((src) => (
+                              <button
+                                key={src.id}
+                                onClick={() => {
+                                  setCloudSource(src.id)
+                                  void runCloudTextureSearch(cloudQuery, src.id)
+                                }}
+                                className={`px-1.5 py-0.5 rounded text-[9.5px] cursor-pointer ${
+                                  cloudSource === src.id ? 'wb-btn-primary' : 'wb-btn-secondary'
+                                }`}
+                              >
+                                {src.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {cloudError && (
+                          <div className="text-[10px] text-rose-500 bg-rose-500/10 border border-rose-500/30 rounded-lg px-2 py-1.5">
+                            {cloudError}
+                          </div>
+                        )}
+
+                        {cloudLoading ? (
+                          <div
+                            className="py-8 flex items-center justify-center gap-2 text-[11px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <Loader2 className="w-4 h-4 animate-spin" style={{ color: 'var(--accent-brass)' }} />
+                            正在检索 CC0 真实 PBR 贴图...
+                          </div>
+                        ) : cloudItems.length === 0 ? (
+                          <div
+                            className="py-6 text-center text-[11px] space-y-1"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <Cloud className="w-5 h-5 mx-auto opacity-60" />
+                            <div>暂无匹配云端材质，可切换关键字或点击上方快捷标签</div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2">
+                            {cloudItems.map((item) => {
+                              const applyingFloor = cloudApplyingKey === `${item.id}:floor`
+                              const applyingWall = cloudApplyingKey === `${item.id}:wall`
+                              return (
+                                <div
+                                  key={item.id}
+                                  className="rounded-xl overflow-hidden flex flex-col"
+                                  style={{
+                                    background: 'var(--bg-elevated)',
+                                    border: '1px solid var(--border-default)'
+                                  }}
+                                >
+                                  <div className="relative h-16 w-full overflow-hidden" style={{ background: 'var(--bg-surface)' }}>
+                                    <img
+                                      src={item.thumbnailUrl}
+                                      alt={item.title}
+                                      className="w-full h-full object-cover"
+                                      loading="lazy"
+                                    />
+                                    <span className="absolute right-1 top-1 px-1 py-0.5 rounded bg-black/65 text-[8.5px] font-mono text-white">
+                                      {item.source === 'ambientcg' ? 'ambientCG' : 'PolyHaven'}
+                                    </span>
+                                  </div>
+                                  <div className="p-1.5 space-y-1.5">
+                                    <div
+                                      className="text-[10.5px] font-medium truncate"
+                                      title={item.title}
+                                      style={{ color: 'var(--text-primary)' }}
+                                    >
+                                      {item.title}
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1">
+                                      <button
+                                        onClick={() => void handleApplyCloudTexture(item, 'floor')}
+                                        disabled={Boolean(cloudApplyingKey)}
+                                        className="wb-btn-secondary px-1.5 py-0.5 rounded text-[9.5px] text-center cursor-pointer disabled:opacity-50"
+                                      >
+                                        {applyingFloor ? '铺装中...' : '铺地面'}
+                                      </button>
+                                      <button
+                                        onClick={() => void handleApplyCloudTexture(item, 'wall')}
+                                        disabled={Boolean(cloudApplyingKey)}
+                                        className="wb-btn-secondary px-1.5 py-0.5 rounded text-[9.5px] text-center cursor-pointer disabled:opacity-50"
+                                        style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
+                                      >
+                                        {applyingWall ? '铺装中...' : '铺墙面'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 底部：纹理缩放滑杆 (0.5x - 2.5x) + 同步至全部楼层 */}
+                  <div
+                    className="px-3 py-2 space-y-2 shrink-0"
+                    style={{ background: 'var(--bg-base)', borderTop: '1px solid var(--border-default)' }}
+                  >
+                    <label className="flex items-center justify-between gap-2 text-[10.5px]">
+                      <span style={{ color: 'var(--text-secondary)' }}>纹理缩放 (0.5×–2.5×)</span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={2.5}
+                          step={0.1}
+                          value={surfaceMaterials.tileScale ?? 1}
+                          onChange={(e) =>
+                            handleUpdateSurfaceMaterials(
+                              { tileScale: Number(e.target.value) },
+                              `PBR 纹理平铺比例已调至 ${Number(e.target.value).toFixed(1)}×`
+                            )
+                          }
+                          className="w-28 accent-[var(--accent-brass)] cursor-pointer"
+                        />
+                        <span className="font-mono w-8 text-right" style={{ color: 'var(--accent-brass)' }}>
+                          {(surfaceMaterials.tileScale ?? 1).toFixed(1)}×
+                        </span>
+                      </div>
+                    </label>
+                    <button
+                      onClick={handleSyncMaterialsToAllFloors}
+                      className="wb-btn-primary w-full py-1.5 rounded-lg text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      同步至全部楼层 ({sortedFloorRecords.length} 层)
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {snapshotCompare && (
                 <div
                   className="absolute inset-0 z-20 rounded-xl p-2.5 flex flex-col gap-2"

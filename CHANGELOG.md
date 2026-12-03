@@ -5,6 +5,18 @@ All notable changes to **Design Workbench（造境工作台）** are documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-03
+
+### Added
+- **Multi-Zone Color-Coded Local Inpaint & Iterative Revision History Tree**:
+  - Introduced 3-zone color-coded inpaint contract (`InpaintZoneId = 'A' | 'B' | 'C'`, `InpaintZoneInstruction`, `InpaintRegionRequest.zoneInstructions`) supporting simultaneous independent directives across **Red Zone A / Blue Zone B / Green Zone C** via exported `buildInpaintEditPrompt` with color-keyed spatial directives, mask/badge stripping, strict unmasked pixel locking, and 100% single-zone backwards compatibility.
+  - Added iterative revision history tree (`v0 → v1 → v2`) for side-by-side version comparison and branching local refinement.
+- **3D Studio Real PBR Architectural Surface Library & Multi-Floor Manager**:
+  - Added 18 procedural high-resolution 512×512 PBR architectural materials plus live **ambientCG** / **Poly Haven** PBR texture application directly onto walls, floors, and furniture, natively integrated with `WebGLPathTracer` GPU Path Tracing.
+  - Added **Multi-Floor Manager** (`1F / 2F / 3F / B1 / B2`) with level elevation tracking and one-click floorplan duplication.
+- **QA Regression Expansion (9/9 Suites)**:
+  - Expanded `scripts/qa-regression.mjs` with Suite 9 covering multi-zone (`A/B/C`) color-coded prompt composition, single-zone backwards compatibility, and empty/whitespace zone filtering.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added

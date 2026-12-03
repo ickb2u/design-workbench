@@ -5,7 +5,12 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { LocalAsset } from '../../shared/bridgeApi'
-import type { InpaintBlendMode, InpaintRegionRequest, InpaintRegionResult } from '../../shared/inpaint/inpaintTypes'
+import type {
+  InpaintBlendMode,
+  InpaintRegionRequest,
+  InpaintRegionResult,
+  InpaintZoneInstruction
+} from '../../shared/inpaint/inpaintTypes'
 import { resolveGflowCliPath } from '../video/gflowClient'
 import { materializeImageSourceToFile } from '../video/seedanceClient'
 
@@ -107,7 +112,21 @@ function parseJsonLoose(raw: string): Record<string, unknown> {
   return {}
 }
 
-function buildPrecisionInpaintPrompt(request: InpaintRegionRequest, hasItemRef: boolean): string {
+export type InpaintPromptInput = Pick<
+  InpaintRegionRequest,
+  'prompt' | 'promptEnHint' | 'mode' | 'blendMode' | 'styleBiblePrompt' | 'referenceItemImageUrl' | 'zoneInstructions'
+>
+
+const ZONE_COLOR_LABELS: Record<InpaintZoneInstruction['colorName'], string> = {
+  red: 'RED',
+  blue: 'BLUE',
+  green: 'GREEN'
+}
+
+export function buildInpaintEditPrompt(
+  request: InpaintPromptInput,
+  hasItemRef: boolean = Boolean(request.referenceItemImageUrl && request.referenceItemImageUrl.trim())
+): string {
   const modeGuidance: Record<InpaintRegionRequest['mode'], string> = {
     'fixture-swap':
       'TASK: Precision architectural lighting / furniture fixture replacement. Replace ONLY the existing fixture or furniture inside the red-highlighted masked zone with the requested new design. Match exact architectural scale, mounting point (e.g. ceiling canopy/cord/floor contact), natural perspective, realistic material reflections, and physically plausible warm light falloff onto immediately adjacent surfaces.',
@@ -121,15 +140,6 @@ function buildPrecisionInpaintPrompt(request: InpaintRegionRequest, hasItemRef: 
       'TASK: Precision localized architectural redesign. Modify ONLY the area marked by the red highlight according to the client directive while preserving all surrounding interior architecture.'
   }
 
-  const refBlock = hasItemRef
-    ? 'REFERENCE IMAGES GUIDE: Image 1 is the clean original interior photograph. Image 2 shows the exact translucent RED painted mask region indicating the ONLY area to edit. Image 3 is the exact target product/fixture/material reference photo — faithfully transplant its silhouette, material finish, proportions, and styling into the red-masked region of Image 1 (adapt perspective and lighting naturally, do NOT paste a flat cutout, do NOT copy Image 3 background).'
-    : 'REFERENCE IMAGES GUIDE: Image 1 is the clean original interior photograph. Image 2 shows the exact translucent RED painted mask region indicating the ONLY area to edit.'
-
-  const lockRule =
-    request.blendMode === 'full-relight'
-      ? 'STRICT GEOMETRY LOCK: Keep the exact camera viewpoint, lens focal length, room layout, ceiling height, and all non-masked walls/furniture identical to Image 1, while allowing natural global lighting and reflection adjustments triggered by the edited window/light source. Output a completely clean photorealistic interior photo with ZERO red overlay tint remaining.'
-      : 'STRICT PIXEL & GEOMETRY LOCK: Keep the exact camera angle, framing, focal length, walls, windows, ceiling, flooring, and every object OUTSIDE the red-highlighted region 100% identical to Image 1. Do NOT move, resize, restyle, or re-crop anything outside the masked zone. Output a completely clean photorealistic architectural photograph with ZERO red highlight tint remaining, ZERO text, ZERO watermarks.'
-
   const styleClause =
     request.styleBiblePrompt && request.styleBiblePrompt.trim()
       ? `PROJECT STYLE HARMONY: Ensure the newly edited region harmonizes seamlessly with the project style bible: ${request.styleBiblePrompt.trim()}`
@@ -142,9 +152,55 @@ function buildPrecisionInpaintPrompt(request: InpaintRegionRequest, hasItemRef: 
     .filter(Boolean)
     .join(' | Architectural specification: ')
 
+  const activeZones = Array.isArray(request.zoneInstructions)
+    ? request.zoneInstructions.filter((z) => z && typeof z.prompt === 'string' && z.prompt.trim().length > 0)
+    : []
+
+  if (activeZones.length > 0) {
+    const multiRefBlock = hasItemRef
+      ? 'REFERENCE IMAGES GUIDE: Image 1 is the clean original interior photograph. Image 2 shows color-coded translucent mask regions with letter badges indicating the ONLY areas to edit. Image 3 is the exact target product/fixture/material reference photo — faithfully transplant its silhouette, material finish, proportions, and styling where applicable (adapt perspective and lighting naturally, do NOT paste a flat cutout, do NOT copy Image 3 background).'
+      : 'REFERENCE IMAGES GUIDE: Image 1 is the clean original interior photograph. Image 2 shows color-coded translucent mask regions with letter badges indicating the ONLY areas to edit.'
+
+    const zoneLines = activeZones.map((z) => {
+      const colorUpper =
+        ZONE_COLOR_LABELS[z.colorName] ?? (z.zone === 'B' ? 'BLUE' : z.zone === 'C' ? 'GREEN' : 'RED')
+      const label = typeof z.labelZh === 'string' && z.labelZh.trim() ? z.labelZh.trim() : `区域 ${z.zone}`
+      const promptText = z.prompt.trim()
+      const enHint =
+        typeof z.promptEnHint === 'string' && z.promptEnHint.trim() ? ` (${z.promptEnHint.trim()})` : ''
+      const targetSuffix =
+        typeof z.targetTag === 'string' && z.targetTag.trim() ? ` [Target: ${z.targetTag.trim()}]` : ''
+      return `- [${colorUpper} ZONE ${z.zone} — ${label}]: ${promptText}${enHint}${targetSuffix}`
+    })
+
+    const multiZoneBlock = [
+      'MULTI-ZONE COLOR-CODED EDITING: The second guide image highlights independent edit zones in distinct translucent colors with letter badges:',
+      ...zoneLines,
+      'Strictly apply each instruction ONLY inside its matching colored zone, remove all colored mask overlays/letter badges in the final photorealistic result, and keep ALL unmasked pixels outside the colored zones 100% identical.'
+    ].join('\n')
+
+    const overallContext = detail ? `OVERALL EDIT CONTEXT: ${detail}` : ''
+
+    const multiLockRule =
+      request.blendMode === 'full-relight'
+        ? 'STRICT GEOMETRY LOCK: Keep the exact camera viewpoint, lens focal length, room layout, ceiling height, and all non-masked walls/furniture identical to Image 1, while allowing natural global lighting and reflection adjustments triggered by the edited window/light sources. Output a completely clean photorealistic interior photo with ZERO colored mask overlays, ZERO letter badges, ZERO text, and ZERO watermarks.'
+        : 'STRICT PIXEL & GEOMETRY LOCK: Keep the exact camera angle, framing, focal length, walls, windows, ceiling, flooring, and every object OUTSIDE the color-coded masked zones 100% identical to Image 1. Do NOT move, resize, restyle, or re-crop anything outside the masked zones. Output a completely clean photorealistic architectural photograph with ZERO colored mask overlays, ZERO letter badges, ZERO text, and ZERO watermarks.'
+
+    return [multiRefBlock, multiZoneBlock, overallContext, styleClause, multiLockRule].filter(Boolean).join('\n\n')
+  }
+
+  const refBlock = hasItemRef
+    ? 'REFERENCE IMAGES GUIDE: Image 1 is the clean original interior photograph. Image 2 shows the exact translucent RED painted mask region indicating the ONLY area to edit. Image 3 is the exact target product/fixture/material reference photo — faithfully transplant its silhouette, material finish, proportions, and styling into the red-masked region of Image 1 (adapt perspective and lighting naturally, do NOT paste a flat cutout, do NOT copy Image 3 background).'
+    : 'REFERENCE IMAGES GUIDE: Image 1 is the clean original interior photograph. Image 2 shows the exact translucent RED painted mask region indicating the ONLY area to edit.'
+
+  const lockRule =
+    request.blendMode === 'full-relight'
+      ? 'STRICT GEOMETRY LOCK: Keep the exact camera viewpoint, lens focal length, room layout, ceiling height, and all non-masked walls/furniture identical to Image 1, while allowing natural global lighting and reflection adjustments triggered by the edited window/light source. Output a completely clean photorealistic interior photo with ZERO red overlay tint remaining.'
+      : 'STRICT PIXEL & GEOMETRY LOCK: Keep the exact camera angle, framing, focal length, walls, windows, ceiling, flooring, and every object OUTSIDE the red-highlighted region 100% identical to Image 1. Do NOT move, resize, restyle, or re-crop anything outside the masked zone. Output a completely clean photorealistic architectural photograph with ZERO red highlight tint remaining, ZERO text, ZERO watermarks.'
+
   return [
     refBlock,
-    modeGuidance[request.mode],
+    modeGuidance[request.mode] ?? modeGuidance['free-edit'],
     `USER EDIT DIRECTIVE: ${detail}`,
     styleClause,
     lockRule
@@ -530,7 +586,7 @@ export async function executeInpaintRegion(
 
     const { width: origW, height: origH } = await probeImageSize(origRawPath)
     const aspect = pickClosestGflowAspect(origW, origH)
-    const prompt = buildPrecisionInpaintPrompt(request, Boolean(refItemPath))
+    const prompt = buildInpaintEditPrompt(request, Boolean(refItemPath))
 
     // 2. 调用指定多模态局部重绘引擎
     const aiRawTarget = join(workDir, 'ai_raw.png')

@@ -394,7 +394,8 @@ async function main() {
       bomMod,
       openAssetMod,
       workspaceMod,
-      nlSceneMod
+      nlSceneMod,
+      inpaintMod
     ] = await Promise.all([
       bundleTsModule(bundleDir, 'src/main/security/safeHttpsImageFetch.ts', 'safeHttpsImageFetch'),
       bundleTsModule(bundleDir, 'src/main/presentation/pptxDeckBuilder.ts', 'pptxDeckBuilder'),
@@ -404,7 +405,8 @@ async function main() {
       bundleTsModule(bundleDir, 'src/main/cad/bomMepGenerator.ts', 'bomMepGenerator'),
       bundleTsModule(bundleDir, 'src/main/assets/openAssetClient.ts', 'openAssetClient'),
       bundleTsModule(bundleDir, 'src/main/workspace.ts', 'workspace'),
-      bundleTsModule(bundleDir, 'src/shared/geometry/nlSceneGenerator.ts', 'nlSceneGenerator')
+      bundleTsModule(bundleDir, 'src/shared/geometry/nlSceneGenerator.ts', 'nlSceneGenerator'),
+      bundleTsModule(bundleDir, 'src/main/inpaint/inpaintEngine.ts', 'inpaintEngine')
     ])
 
     // Prepare reusable valid PNG fixtures (landscape 800x400, portrait 400x800, plain text)
@@ -935,6 +937,164 @@ async function main() {
       )
 
       return 'saveParametricScene rev1 -> commitScenePatch rev2 -> bitmap & reserved ID collisions rejected'
+    })
+
+    // -----------------------------------------------------------------------
+    // 9. inpaintEngine: multi-zone color-coded prompt composer & single-zone backwards compatibility
+    // -----------------------------------------------------------------------
+    await runSuite('9. inpaintEngine (multi-zone color-coded prompt composer & single-zone backwards compatibility)', async () => {
+      // Test 1: 3 active zones (A red chandelier + B blue walnut herringbone floor + C green travertine wall)
+      const multiPrompt = inpaintMod.buildInpaintEditPrompt({
+        prompt: '',
+        mode: 'free-edit',
+        blendMode: 'light-blend',
+        styleBiblePrompt: 'Quiet luxury dark walnut and honed limestone palette',
+        zoneInstructions: [
+          {
+            zone: 'A',
+            colorName: 'red',
+            labelZh: '客厅主灯',
+            prompt: '更换为意式黄铜枝形吊灯',
+            promptEnHint: 'Italian sculptural brushed brass chandelier with warm 2700K LED',
+            targetTag: 'chandelier'
+          },
+          {
+            zone: 'B',
+            colorName: 'blue',
+            labelZh: '客餐厅地面',
+            prompt: '替换为深色美国黑胡桃鱼骨拼地板',
+            promptEnHint: 'dark American walnut herringbone parquet flooring, matte oil finish',
+            targetTag: 'floor'
+          },
+          {
+            zone: 'C',
+            colorName: 'green',
+            labelZh: '电视背景墙',
+            prompt: '更换为罗马米黄哑光洞石大板',
+            promptEnHint: 'honed Roman beige travertine stone wall cladding',
+            targetTag: 'wall'
+          }
+        ]
+      })
+      assert.ok(
+        multiPrompt.includes('MULTI-ZONE COLOR-CODED EDITING'),
+        'Expected MULTI-ZONE COLOR-CODED EDITING header'
+      )
+      assert.ok(multiPrompt.includes('[RED ZONE A — 客厅主灯]: 更换为意式黄铜枝形吊灯'), 'Expected [RED ZONE A directive')
+      assert.ok(
+        multiPrompt.includes('Italian sculptural brushed brass chandelier with warm 2700K LED'),
+        'Expected Zone A English hint'
+      )
+      assert.ok(
+        multiPrompt.includes('[BLUE ZONE B — 客餐厅地面]: 替换为深色美国黑胡桃鱼骨拼地板'),
+        'Expected [BLUE ZONE B directive'
+      )
+      assert.ok(
+        multiPrompt.includes('dark American walnut herringbone parquet flooring, matte oil finish'),
+        'Expected Zone B English hint'
+      )
+      assert.ok(
+        multiPrompt.includes('[GREEN ZONE C — 电视背景墙]: 更换为罗马米黄哑光洞石大板'),
+        'Expected [GREEN ZONE C directive'
+      )
+      assert.ok(
+        multiPrompt.includes('honed Roman beige travertine stone wall cladding'),
+        'Expected Zone C English hint'
+      )
+      assert.ok(
+        multiPrompt.includes('Strictly apply each instruction ONLY inside its matching colored zone'),
+        'Expected strict per-zone spatial isolation clause'
+      )
+      assert.ok(
+        multiPrompt.includes('keep ALL unmasked pixels outside the colored zones 100% identical'),
+        'Expected strict unmasked pixel preservation clause'
+      )
+      assert.ok(
+        multiPrompt.includes('remove all colored mask overlays/letter badges'),
+        'Expected mask overlay & letter badge removal clause'
+      )
+      assert.ok(
+        multiPrompt.includes('PROJECT STYLE HARMONY'),
+        'Expected styleBiblePrompt harmony clause in multi-zone output'
+      )
+
+      // Test 2: single-zone request with no zoneInstructions -> clean backwards-compatible single-zone prompt
+      const singlePrompt = inpaintMod.buildInpaintEditPrompt({
+        prompt: '更换为极简黄铜线性吊灯',
+        promptEnHint: 'minimalist linear brushed brass pendant light, 2700K warm glow',
+        mode: 'fixture-swap',
+        blendMode: 'strict-lock'
+      })
+      assert.ok(
+        singlePrompt.includes('translucent RED painted mask region'),
+        'Expected classic single-zone red highlight guidance'
+      )
+      assert.ok(
+        singlePrompt.includes(
+          'USER EDIT DIRECTIVE: 更换为极简黄铜线性吊灯 | Architectural specification: minimalist linear brushed brass pendant light, 2700K warm glow'
+        ),
+        'Expected classic single-zone USER EDIT DIRECTIVE format'
+      )
+      assert.ok(singlePrompt.includes('STRICT PIXEL & GEOMETRY LOCK'), 'Expected strict pixel lock rule')
+      assert.equal(
+        singlePrompt.includes('MULTI-ZONE COLOR-CODED EDITING'),
+        false,
+        'Single-zone prompt must not include multi-zone boilerplate'
+      )
+      assert.equal(singlePrompt.includes('[RED ZONE A'), false, 'Single-zone prompt must not include [RED ZONE A')
+      assert.equal(singlePrompt.includes('[BLUE ZONE B'), false, 'Single-zone prompt must not include [BLUE ZONE B')
+      assert.equal(singlePrompt.includes('[GREEN ZONE C'), false, 'Single-zone prompt must not include [GREEN ZONE C')
+
+      // Test 3: empty/whitespace zones in zoneInstructions are safely ignored
+      const mixedZonesPrompt = inpaintMod.buildInpaintEditPrompt({
+        prompt: '',
+        mode: 'material-swap',
+        blendMode: 'strict-lock',
+        zoneInstructions: [
+          {
+            zone: 'A',
+            colorName: 'red',
+            labelZh: '沙发背景墙',
+            prompt: '替换为哑光烟熏橡木格栅护墙板'
+          },
+          {
+            zone: 'B',
+            colorName: 'blue',
+            labelZh: '空白区B',
+            prompt: '   \t\n  '
+          },
+          {
+            zone: 'C',
+            colorName: 'green',
+            labelZh: '空白区C',
+            prompt: ''
+          }
+        ]
+      })
+      assert.ok(mixedZonesPrompt.includes('[RED ZONE A — 沙发背景墙]: 替换为哑光烟熏橡木格栅护墙板'))
+      assert.equal(mixedZonesPrompt.includes('[BLUE ZONE B'), false, 'Whitespace-only Zone B must be ignored')
+      assert.equal(mixedZonesPrompt.includes('[GREEN ZONE C'), false, 'Empty Zone C must be ignored')
+
+      const allWhitespaceZonesPrompt = inpaintMod.buildInpaintEditPrompt({
+        prompt: '移除地面杂物并还原大理石地砖',
+        mode: 'remove-object',
+        blendMode: 'strict-lock',
+        zoneInstructions: [
+          { zone: 'A', colorName: 'red', labelZh: 'A区', prompt: '   ' },
+          { zone: 'B', colorName: 'blue', labelZh: 'B区', prompt: '' }
+        ]
+      })
+      assert.equal(
+        allWhitespaceZonesPrompt.includes('MULTI-ZONE COLOR-CODED EDITING'),
+        false,
+        'All-empty zoneInstructions should fall back cleanly to single-zone prompt'
+      )
+      assert.ok(
+        allWhitespaceZonesPrompt.includes('USER EDIT DIRECTIVE: 移除地面杂物并还原大理石地砖'),
+        'Single-zone fallback prompt must retain user directive'
+      )
+
+      return '3-zone A/B/C directives OK, single-zone backwards-compatible, empty/whitespace zones ignored'
     })
   } finally {
     try {
