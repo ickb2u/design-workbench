@@ -283,12 +283,17 @@ async function runGflowNano2Inpaint(
 
   const { stdout } = await execFileAsync(cliPath, args, { env, timeout: 240_000 })
   if (existsSync(outAiPath)) return outAiPath
+  const jpgFallback = outAiPath.replace(/\.png$/i, '.jpg')
+  if (existsSync(jpgFallback)) return jpgFallback
   const parsed = parseJsonLoose(stdout)
+  const images = Array.isArray(parsed.images) ? (parsed.images as Array<Record<string, unknown>>) : []
+  const firstImgPath = typeof images[0]?.local_path === 'string' ? images[0].local_path : ''
+  if (firstImgPath && existsSync(firstImgPath)) return firstImgPath
   const localPath = typeof parsed.local_path === 'string' ? parsed.local_path : ''
   if (localPath && existsSync(localPath)) return localPath
   const files = Array.isArray(parsed.files) ? (parsed.files as string[]) : []
   if (files[0] && existsSync(files[0])) return files[0]
-  throw new Error('Google Flow Nano Banana 2 执行完成但未返回生成的 PNG 文件')
+  throw new Error('Google Flow Nano Banana 2 执行完成但未返回生成的图像文件')
 }
 
 async function runMagpieInpaint(
@@ -444,7 +449,8 @@ export async function executeInpaintRegion(
   // 4. 注册进当前项目「成果库 / 生成历史」，并生成立即可用的高清预览 Data URL
   const asset = await options.registerRenderAsset(finalPngPath)
   const previewDataUrl = `data:image/png;base64,${readFileSync(finalPngPath).toString('base64')}`
-  const rawAiDataUrl = `data:image/png;base64,${readFileSync(aiRawPath).toString('base64')}`
+  const rawMime = /\.jpe?g$/i.test(aiRawPath) ? 'image/jpeg' : 'image/png'
+  const rawAiDataUrl = `data:${rawMime};base64,${readFileSync(aiRawPath).toString('base64')}`
   const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
 
   return {
