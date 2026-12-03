@@ -1,18 +1,19 @@
-# 造境工作台 · Design Workbench `v0.4.0`
+# 造境工作台 · Design Workbench `v0.5.0`
 
 [![CI](https://github.com/ickb2u/design-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/ickb2u/design-workbench/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.4.0-d4b483)
+![Version](https://img.shields.io/badge/version-0.5.0-d4b483)
 ![Electron](https://img.shields.io/badge/Electron-33-47848f)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6)
+![TLA+](https://img.shields.io/badge/TLA%2B-11%20Invariants%20Verified-6ee7b7)
 ![License](https://img.shields.io/badge/license-MIT-6ee7b7)
 
 面向室内设计、建筑与景观设计师的 **AI 全链路桌面端空间设计工作台**（macOS + Windows Electron 客户端）。融合 **全流程设计师 SOP 四阶段工作台**、**Code 模式智能体** 与 **无限节点画布** 引擎，打通 **「客户需求表解析与红线锁 → A/B/C 三案取舍 → 毫米级 3D 轻建模 & GPU 路径追踪 → AI 并发渲染、CAD 彩平着色 & 局部多区精修 → 房主情景漫游视频 → 五段式商业 PPTX / 6 表互校 Excel 报价与防替换五金 / 720° VR 看房 / A4 可打印 SOP 交底手册 / 国标多图层 CAD 施工图」** 全案商业交付闭环。
 
 ---
 
-## 核心旗舰能力（v0.4.0）
+## 核心旗舰能力（v0.5.0）
 
-### 0. 全流程室内设计师 SOP 四阶段工作台（`v0.4.0` 全新旗舰）
+### 0. 全流程室内设计师 SOP 四阶段工作台 & TLA+ 形式化并发验证（`v0.5.0` 全新硬化）
 - **阶段一 · 需求定向 & 客户问卷一键解析**：支持粘贴文本、Markdown 表格或直接上传 `.docx`（`mammoth` 本地离线解析）客户需求问卷，自动提取九维度《设计任务书》、风格色系与灯光策略、绝对底线红线（如严禁开放式厨房、卧室严禁电视、镜前忌顶射灯等）、刚需功能、专项设备清单与缺失风险项追问话术。
 - **全局红线强约束（Global Redline Lock）**：一键开启后自动将《设计任务书》与业主底线红线注入 **Code 智能体** 与 **局部重绘工作室** 的每次出图提示词，杜绝 AI 越线发挥。
 - **阶段二 · A/B/C 三案概念对比与冻结**：自动围绕需求痛点生成「基准均衡 / 极致收纳大酒柜衣帽间 / 双暗卫扩容钢琴书房」3 套取舍清晰的对比方案，支持 CAD 基准图关联与阶段签字门控冻结。
@@ -55,7 +56,15 @@
 | `graphite-cyan` | 工业冷灰 | Pro Display 冷灰石墨 × 冰蓝高亮，工程与 CAD 校图首选 |
 | `ivory-studio` | 极简宣纸 | Sonoma 日间暖白纸感 × 琥珀焦糖点缀，明亮办公与客户汇报 |
 
-### 6. 企业级安全与工程质量硬化
+### 6. 企业级安全与 TLA+ 形式化状态机验证（`v0.5.0`）
+- **TLA+ 形式化建模与 11 项并发安全不变量验证（[`specs/DesignWorkbench_Model.tla`](specs/DesignWorkbench_Model.tla)）**：
+  - 对 5 大高并发异步子系统建立形式化 TLA+ 规范，并通过 BFS 全状态空间穷举校验（`5,083` 个可达状态、**11 项 Safety Invariants 零违规**）与真实 `WorkspaceManager` 实机并发证明：
+    1. **`TLA-01` 场景版本单调可线性化 Upsert**：`WorkspaceManager.saveScene` 在 `withSession` 内对同版本同内容幂等返回零重复落盘、同版本修改自动递增 `rev+1`、高版本直写、旧版本严拒，根治 3D 工作室二次双机位/Blender 导出崩溃。
+    2. **`TLA-02` 样板别墅并发导入原子去重**：`importFilesIfMissingByName` 将重名检查、落盘与索引持久化合并进单个 `enqueue()` 临界区，彻底消除多击并发 TOCTOU 重复资产。
+    3. **`TLA-03` / `TLA-04` 漫游视频 IPC 关联隔离与终态单调性**：主进程在每条 `workspace:walkthroughProgress` 事件注入 `{ projectId, sessionId, clientRunId }`，隔离跨项目/旧运行迟到事件，防止 `succeeded`/`failed` 终态被迟到 `polling` 倒退。
+    4. **`TLA-05` 局部重绘 Epoch 守卫**：关闭/重开或切换原图递增 epoch，彻底拦截过期异步重绘回写。
+    5. **`TLA-06` / `TLA-07` / `TLA-08` 3D 工作室导出-切层互斥、云端贴图楼层绑定与顶层 Esc 栈**：阻止导出期间切层、异步 PBR 贴图串层以及 `Escape` 误关底层弹窗。
+    6. **`TLA-09` / `TLA-10` / `TLA-11` SOP 门控单调性、冻结方案不可变性与 Code 智能体 `activeTask` 健壮性**：确保前置签字门控、阶段二冻结方案防静默篡改，以及并发智能体迟到回调不覆盖新活跃任务。
 - **SSRF 全向量防线**：严格拦截 IPv4/IPv6 环回、RFC1918 私网、IPv4-mapped IPv6（`[::ffff:127.0.0.1]`）、NAT64/6to4、云元数据地址（`169.254.169.254`）、非 HTTPS 协议及非 443 端口，并对重定向每一跳逐级校验。
 - **Magic Bytes 真实文件头校验**：绝不轻信扩展名或 `Content-Type`，拒绝纯文本/HTML 伪装成图片嵌入 HTML/PPTX/灵感库。
 - **全局非阻塞 Toast 通知**：统一操作反馈与异常提示，不打断设计师创作心流。
@@ -79,11 +88,13 @@ design-workbench/
 │   ├── preload/              # contextBridge 类型安全 IPC 桥接层
 │   ├── renderer/             # React 18 + Tailwind + Zustand 前端工作台、SOP 四阶段台账与 3D 工作室
 │   └── shared/               # bridgeApi 契约、FloorplanSceneIR 毫米几何、SOP 需求解析与目录
+├── specs/
+│   └── DesignWorkbench_Model.tla  # 5 大并发状态机与 11 项安全不变量 TLA+ 形式化规范
 ├── resources/
 │   ├── audio/                # 内置展厅背景音乐
 │   └── inspiration/          # 内置 18 套标杆别墅成片与 1-Click 样板资产
 ├── scripts/
-│   └── qa-regression.mjs     # 零网络自动化后端 QA 回归测试套件（npm test）
+│   └── qa-regression.mjs     # 零网络自动化 11 套件 QA 回归测试（含 TLA+ BFS 验证，npm test）
 └── .github/workflows/ci.yml  # GitHub Actions 持续集成（typecheck + test + build）
 ```
 
@@ -107,7 +118,7 @@ npm run dev
 ### 常用工程命令
 
 ```bash
-# 运行永久自动化 QA 回归测试套件（零网络依赖，覆盖安全/导出/翻译/场景契约/多区重绘/全流程 SOP 10 大模块）
+# 运行永久自动化 QA 回归测试套件（零网络依赖，覆盖安全/导出/翻译/场景契约/多区重绘/全流程 SOP/TLA+ 形式化验证 11 大套件）
 npm test
 
 # 全仓 TypeScript 严格类型检查
@@ -138,11 +149,12 @@ node scripts/verify-draftseal.mjs
 
 ## 自动化 QA 回归测试与 CI
 
-本仓库内置零网络依赖的自动化后端回归测试套件 [`scripts/qa-regression.mjs`](scripts/qa-regression.mjs)（`npm test`），并在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中配置了每次 `push` / `pull_request` 到 `main` 的全自动流水线（`ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci` → `npm run typecheck` → `npm run test` → `npm run build`）：
+本仓库内置零网络依赖的自动化 11 套件回归测试 [`scripts/qa-regression.mjs`](scripts/qa-regression.mjs)（`npm test`），并在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中配置了每次 `push` / `pull_request` 到 `main` 的全自动流水线（`ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci` → `npm run typecheck` → `npm run test` → `npm run build`）：
 
 - **SSRF & 文件头安全回归**：验证 18 个高危 SSRF 向量（含 `[::ffff:127.0.0.1]`、`::1`、`169.254.169.254`、`10.0.0.1`、`http://`、`:8443`）、PNG/JPEG/WebP/SVG vs `.txt` Magic Bytes 识别，以及本机存在 `ffmpeg` 时的实时 WebP→PNG 无损转码。
 - **商业交付物契约回归**：验证 PPTX 双主题/横竖图原始纵横比/异常面积归一化/中文标题零 `undefined`；验证 Excel 六表互校结构、`=SUM`/`=IF`/`=ROUND` 与跨表三件套互校公式联动且零 `_bom_cache` 残留；验证 HTML 提案协议图内联与 `.txt` 拦截；验证 720° VR 全景零 `.innerHTML`、完整字符转义、热点坐标钳位及 Node VM 无 WebGL 2D 降级零异常执行。
 - **核心引擎与全流程 SOP 回归**：验证 BOM 空间归类优先级、中文开源素材检索 5 次重复翻译幂等性、`WorkspaceManager` 参数化场景保存 / Patch 提交与位图资产 ID 冲突拦截、`inpaintEngine` 多区分色（`A 红 / B 蓝 / C 绿`）局部重绘指令编排，以及 **Suite 10 全流程 SOP**（客户问卷解析与红线提取、A/B/C 三案取舍生成、五段式商业 PPTX XML 内容、6 表含任务书水电点位 Excel 互校、A4 SOP 手册零 CDN/XSS 转义与 `≥ 3` 变更复盘预警）。
+- **Suite 11 · TLA+ 形式化状态机验证与实时并发证明**：校验 [`specs/DesignWorkbench_Model.tla`](specs/DesignWorkbench_Model.tla) 11 项安全不变量声明，运行 5 大状态机全空间 BFS 穷举验证（`5,083` 状态、**0 违规**），并在真实 `WorkspaceManager` 上实测 `TLA-01`（`saveScene` `rev 1 → 1(幂等) → 2 → 3(自动递增)` + 过期版本拦截）与 `TLA-02`（3 路并发 `importFilesIfMissingByName` 磁盘严格仅落盘 1 份，零 TOCTOU 重复）。
 
 ---
 

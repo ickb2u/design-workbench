@@ -349,6 +349,12 @@ export const InpaintMaskModal: React.FC = () => {
   const cloudItemsLenRef = useRef(cloudItems.length)
   cloudItemsLenRef.current = cloudItems.length
   const prevProjectIdRef = useRef<string | undefined>(projectSession?.projectId)
+  const prevSessionIdRef = useRef<number | undefined>(projectSession?.sessionId)
+  const inpaintEpochRef = useRef(0)
+  const openRef = useRef(open)
+  openRef.current = open
+  const projectSessionRef = useRef(projectSession)
+  projectSessionRef.current = projectSession
 
   const [taskMode, setTaskMode] = useState<InpaintTaskMode>('fixture-swap')
   const [blendMode, setBlendMode] = useState<InpaintBlendMode>('light-blend')
@@ -404,6 +410,8 @@ export const InpaintMaskModal: React.FC = () => {
 
   const seedFreshBaseImage = useCallback(
     (url: string, title: string, assetId?: string) => {
+      inpaintEpochRef.current += 1
+      setRunning(false)
       const normalizedTitle = title || '效果图局部精修'
       const v0Node: InpaintRevisionNode = {
         id: 'rev-v0',
@@ -429,33 +437,42 @@ export const InpaintMaskModal: React.FC = () => {
     [clearAllZoneCanvasesSilently]
   )
 
-  // 切换项目时重置源图、分区蒙版与版本树，防止跨项目串联
+  // 切换项目或会话时重置源图、分区蒙版与版本树，并使在途重绘失效，防止跨项目串联
   useEffect(() => {
-    if (prevProjectIdRef.current !== projectSession?.projectId) {
+    const projectChanged = prevProjectIdRef.current !== projectSession?.projectId
+    const sessionChanged = prevSessionIdRef.current !== projectSession?.sessionId
+    if (projectChanged || sessionChanged) {
       prevProjectIdRef.current = projectSession?.projectId
-      setSourceUrl('')
-      setSourceTitle('效果图局部精修')
-      setNaturalSize({ w: 0, h: 0 })
-      setRevisions([])
-      setActiveBaseRevisionId(null)
-      setSelectedRevisionId(null)
-      setCompareBaselineMode('parent')
-      setActiveZone('A')
-      setZoneHasPixels(createEmptyZoneFlags())
-      setZonePrompts(createEmptyZonePrompts())
-      setZoneHints(createEmptyZoneHints())
-      setZoneSelections(createEmptyZoneSelections())
-      setRefItemUrl('')
-      setRefItemName('')
-      setRefItemZone(null)
-      undoStackRef.current = []
-      setUndoCount(0)
+      prevSessionIdRef.current = projectSession?.sessionId
+      inpaintEpochRef.current += 1
+      setRunning(false)
+      if (projectChanged) {
+        setSourceUrl('')
+        setSourceTitle('效果图局部精修')
+        setNaturalSize({ w: 0, h: 0 })
+        setRevisions([])
+        setActiveBaseRevisionId(null)
+        setSelectedRevisionId(null)
+        setCompareBaselineMode('parent')
+        setActiveZone('A')
+        setZoneHasPixels(createEmptyZoneFlags())
+        setZonePrompts(createEmptyZonePrompts())
+        setZoneHints(createEmptyZoneHints())
+        setZoneSelections(createEmptyZoneSelections())
+        setRefItemUrl('')
+        setRefItemName('')
+        setRefItemZone(null)
+        undoStackRef.current = []
+        setUndoCount(0)
+      }
     }
-  }, [projectSession?.projectId])
+  }, [projectSession?.projectId, projectSession?.sessionId])
 
-  // 打开时同步初始载荷 + 探测 gflow；关闭时清空版本历史避免脏状态
+  // 打开时同步初始载荷 + 探测 gflow；关闭时清空版本历史并使在途重绘失效避免脏状态
   useEffect(() => {
     if (!open) {
+      inpaintEpochRef.current += 1
+      setRunning(false)
       setRevisions([])
       setActiveBaseRevisionId(null)
       setSelectedRevisionId(null)
@@ -1414,6 +1431,10 @@ export const InpaintMaskModal: React.FC = () => {
   }
 
   const handleUploadSource = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (running) {
+      e.target.value = ''
+      return
+    }
     const file = e.target.files?.[0]
     if (!file) return
     try {
@@ -1609,6 +1630,7 @@ export const InpaintMaskModal: React.FC = () => {
   }
 
   const handleRunInpaint = async () => {
+    if (running) return
     if (!sourceUrl) {
       setErrorMsg('请先上传需要局部修改的室内效果图，或从右侧项目成果中选择。')
       return
@@ -1684,6 +1706,10 @@ export const InpaintMaskModal: React.FC = () => {
     const maskC = zoneMasksRef.current.C
     const disp = displayCanvasRef.current
     if (!maskA || !maskB || !maskC || !disp) return
+
+    const reqEpoch = inpaintEpochRef.current
+    const reqSessionId = projectSession.sessionId
+    const reqProjectId = projectSession.projectId
 
     setRunning(true)
     setErrorMsg(null)
@@ -1783,6 +1809,23 @@ export const InpaintMaskModal: React.FC = () => {
         projectSession
       )
 
+      if (
+        !openRef.current ||
+        inpaintEpochRef.current !== reqEpoch ||
+        projectSessionRef.current?.sessionId !== reqSessionId ||
+        projectSessionRef.current?.projectId !== reqProjectId
+      ) {
+        if (projectSessionRef.current?.projectId === reqProjectId) {
+          void refreshProjectSnapshot()
+          pushToast?.({
+            kind: 'info',
+            title: '后台局部重绘已完成并存入成果库',
+            detail: res.asset?.name || res.title
+          })
+        }
+        return
+      }
+
       // 追加迭代精修版本节点（v0 原图 → v1 → v2 → ...）并立即切换为当前预览
       const baseList: InpaintRevisionNode[] =
         revisions.length > 0
@@ -1821,20 +1864,40 @@ export const InpaintMaskModal: React.FC = () => {
       setComparePos(52)
       setCompareBaselineMode('parent')
       await refreshProjectSnapshot()
+      if (
+        !openRef.current ||
+        inpaintEpochRef.current !== reqEpoch ||
+        projectSessionRef.current?.sessionId !== reqSessionId ||
+        projectSessionRef.current?.projectId !== reqProjectId
+      ) {
+        return
+      }
       pushToast?.({
         kind: 'success',
         title: `局部重绘 ${newRev.versionLabel} 已完成`,
         detail: `${newRev.title} · 已归档至项目成果库，可拖动拉杆或切换版本对比`
       })
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
+      if (
+        inpaintEpochRef.current === reqEpoch &&
+        openRef.current &&
+        projectSessionRef.current?.sessionId === reqSessionId &&
+        projectSessionRef.current?.projectId === reqProjectId
+      ) {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setRunning(false)
+      if (inpaintEpochRef.current === reqEpoch) {
+        setRunning(false)
+      }
     }
   }
 
   // 基于任意历史版本 vK 继续涂抹精修：完整保留 revisions 版本树，清空蒙版开启下一轮修改
   const handleContinueFromRevision = (rev: InpaintRevisionNode) => {
+    if (running) return
+    inpaintEpochRef.current += 1
+    setRunning(false)
     const nextUrl =
       selectedRevision?.id === rev.id && showRawAi && rev.rawAiPreviewUrl
         ? rev.rawAiPreviewUrl
@@ -2026,12 +2089,15 @@ export const InpaintMaskModal: React.FC = () => {
               ref={fileInputRef}
               type="file"
               accept="image/png,image/jpeg,image/webp"
+              disabled={running}
               className="hidden"
               onChange={handleUploadSource}
             />
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer"
+              disabled={running}
+              title={running ? '重绘生成中，请稍候' : '上传效果图'}
+              className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Upload className="w-3.5 h-3.5" />
               上传效果图
@@ -2397,7 +2463,9 @@ export const InpaintMaskModal: React.FC = () => {
                   <div className="flex items-center justify-center gap-2.5">
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      className="wb-btn-primary px-5 py-2.5 rounded-[11px] text-[12px] font-semibold flex items-center gap-2 cursor-pointer"
+                      disabled={running}
+                      title={running ? '重绘生成中，请稍候' : '选择本地效果图 / 实拍图'}
+                      className="wb-btn-primary px-5 py-2.5 rounded-[11px] text-[12px] font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Upload className="w-4 h-4" />
                       选择本地效果图 / 实拍图
@@ -2414,6 +2482,8 @@ export const InpaintMaskModal: React.FC = () => {
                         {projectImageAssets.slice(0, 8).map((a) => (
                           <button
                             key={a.id}
+                            disabled={running}
+                            title={running ? '重绘生成中，请稍候' : `载入 ${a.name}`}
                             onClick={() => {
                               seedFreshBaseImage(
                                 upgradeToFullPreviewUrl(a.previewUrl),
@@ -2421,7 +2491,7 @@ export const InpaintMaskModal: React.FC = () => {
                                 a.id
                               )
                             }}
-                            className="group relative rounded-[9px] overflow-hidden aspect-video cursor-pointer"
+                            className="group relative rounded-[9px] overflow-hidden aspect-video cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             style={{ border: '1px solid var(--border-default)' }}
                           >
                             <img src={a.previewUrl} alt={a.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
@@ -2710,8 +2780,10 @@ export const InpaintMaskModal: React.FC = () => {
                 <div className="flex items-center gap-1.5 flex-wrap shrink-0">
                   <button
                     type="button"
+                    disabled={running}
+                    title={running ? '重绘生成中，请稍候' : `基于 ${selectedRevision.versionLabel} 继续涂抹精修`}
                     onClick={() => handleContinueFromRevision(selectedRevision)}
-                    className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     基于 {selectedRevision.versionLabel} 继续涂抹精修

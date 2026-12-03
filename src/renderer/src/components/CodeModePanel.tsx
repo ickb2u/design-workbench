@@ -162,6 +162,7 @@ export const CodeModePanel: React.FC = () => {
     setSelectedSkillId,
     liveProgressEvents,
     isRunningAgent,
+    inFlightAgentTaskIds,
     pendingCodePrompt,
     setPendingCodePrompt,
     sendCodePrompt,
@@ -621,9 +622,21 @@ export const CodeModePanel: React.FC = () => {
             style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-brass-border)' }}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--accent-brass)' }}>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>{latestProgress?.message || '正在调度技能路由与 DeepSeek Harness...'}</span>
+              <div className="flex items-center gap-2 text-xs font-medium min-w-0" style={{ color: 'var(--accent-brass)' }}>
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span className="truncate">{latestProgress?.message || '正在调度技能路由与 DeepSeek Harness...'}</span>
+                {inFlightAgentTaskIds.length > 1 && (
+                  <span
+                    className="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums shrink-0"
+                    style={{
+                      background: 'var(--accent-brass-soft)',
+                      border: '1px solid var(--accent-brass-border)',
+                      color: 'var(--accent-brass)'
+                    }}
+                  >
+                    {inFlightAgentTaskIds.length} 任务并行
+                  </span>
+                )}
               </div>
               <button
                 onClick={cancelActiveAgentTask}

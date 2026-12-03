@@ -369,6 +369,14 @@ export const Studio3DModal: React.FC = () => {
   const ptEnvRef = useRef<GradientEquirectTexture | null>(null)
   const ptRafRef = useRef<number | null>(null)
   const ptExportPausedRef = useRef(false)
+  const ptSceneDirtyDuringExportRef = useRef(false)
+  const activeStudioNodeIdRef = useRef(activeStudioNodeId)
+  activeStudioNodeIdRef.current = activeStudioNodeId
+  const activeLevelIdRef = useRef(activeLevelId)
+  activeLevelIdRef.current = activeLevelId
+  const exportLockRef = useRef(false)
+  const exportLockTokenRef = useRef(0)
+  const cloudApplySeqRef = useRef(0)
   const kickPtLoopRef = useRef<() => void>(() => {})
   const renderOnceRef = useRef<() => void>(() => {})
   const syncThreeCameraRef = useRef<() => void>(() => {})
@@ -612,6 +620,15 @@ export const Studio3DModal: React.FC = () => {
 
     return () => {
       cancelled = true
+      exportLockTokenRef.current += 1
+      exportLockRef.current = false
+      ptSceneDirtyDuringExportRef.current = false
+      cloudApplySeqRef.current += 1
+      setExporting(false)
+      setRenderingSnapshot(false)
+      setExportingBlender(false)
+      setExportingCad(false)
+      setCloudApplyingKey(null)
     }
   }, [activeStudioNodeId])
 
@@ -1052,7 +1069,7 @@ export const Studio3DModal: React.FC = () => {
     if (!activeStudioNodeId) return
     const handleKeyDown = (e: KeyboardEvent) => {
       const st = useWorkbenchStore.getState()
-      if (st.inpaintModal.open || st.compareLightbox.open) return
+      if (st.inpaintModal.open || st.compareLightbox.open || st.sopModalOpen || st.deliveryModalOpen) return
 
       const target = e.target as HTMLElement | null
       const isNonTextInput =
@@ -1241,16 +1258,18 @@ export const Studio3DModal: React.FC = () => {
       threeScene.add(group)
       meshGroupRef.current = group
       setErrorMsg('')
-      if (pathTracerRef.current && cameraRef.current) {
+      if (pathTracerRef.current && cameraRef.current && !ptExportPausedRef.current) {
         try {
           syncThreeCameraRef.current()
           pathTracerRef.current.setScene(threeScene, cameraRef.current)
           setPathTraceSamples(0)
-          if (!ptExportPausedRef.current) {
-            kickPtLoopRef.current()
-          }
+          kickPtLoopRef.current()
         } catch {
           setPathTraceEnabled(false)
+        }
+      } else if (ptExportPausedRef.current) {
+        if (pathTracerRef.current) {
+          ptSceneDirtyDuringExportRef.current = true
         }
       } else {
         renderOnceRef.current()
@@ -1556,11 +1575,22 @@ export const Studio3DModal: React.FC = () => {
 
   // 多楼层切换（保存离场楼层状态 -> 载入目标楼层 -> 持久化至节点 -> 自动刷新 3D 与 GPU 光追）
   const handleSwitchFloor = (targetLevelId: string) => {
+    if (exportLockRef.current) {
+      pushToast?.({
+        kind: 'warning',
+        title: '导出进行中',
+        detail: '请等待当前楼层导出/渲染完成后再切换或新增楼层'
+      })
+      return
+    }
     setShowAddFloorMenu(false)
     if (targetLevelId === activeLevelId) return
     const snapshotMap = buildSnapshotFloorsMap()
     const target = snapshotMap[targetLevelId]
     if (!target) return
+
+    cloudApplySeqRef.current += 1
+    setCloudApplyingKey(null)
 
     const targetCams =
       target.cameras.length > 0 ? target.cameras : createDefaultCameras(target.elevationMm)
@@ -1596,10 +1626,20 @@ export const Studio3DModal: React.FC = () => {
 
   // 新增别墅楼层（1F/2F/3F/B1/B2）：支持“复制当前层墙体轮廓”或“新建空白标准层”
   const handleCreateFloor = (spec: VillaLevelSpec) => {
+    if (exportLockRef.current) {
+      pushToast?.({
+        kind: 'warning',
+        title: '导出进行中',
+        detail: '请等待当前楼层导出/渲染完成后再切换或新增楼层'
+      })
+      return
+    }
     if (floorsMap[spec.levelId]) {
       handleSwitchFloor(spec.levelId)
       return
     }
+    cloudApplySeqRef.current += 1
+    setCloudApplyingKey(null)
     const snapshotMap = buildSnapshotFloorsMap()
     const deltaElevMm = spec.elevationMm - scene.level.elevationMm
     const baseId = scene.sceneId.replace(/_(b2|b1|1f|2f|3f)$/i, '')
@@ -1712,6 +1752,9 @@ export const Studio3DModal: React.FC = () => {
 
   // 将 ambientCG / Poly Haven 云端真实贴图直接解析并贴附到 3D 地面或墙面
   const handleApplyCloudTexture = async (item: OpenAssetItem, targetSlot: 'floor' | 'wall') => {
+    const reqFloorId = activeLevelId
+    const reqNodeId = activeStudioNodeId
+    const reqSeq = ++cloudApplySeqRef.current
     const key = `${item.id}:${targetSlot}`
     setCloudApplyingKey(key)
     setCloudError('')
@@ -1719,6 +1762,13 @@ export const Studio3DModal: React.FC = () => {
       const dataUrl = window.workbenchApi?.workspace?.resolveOpenAssetImage
         ? await window.workbenchApi.workspace.resolveOpenAssetImage(item.highResPreviewUrl)
         : item.highResPreviewUrl
+      if (
+        activeLevelIdRef.current !== reqFloorId ||
+        activeStudioNodeIdRef.current !== reqNodeId ||
+        cloudApplySeqRef.current !== reqSeq
+      ) {
+        return
+      }
       if (!dataUrl) {
         throw new Error('未能获取云端贴图图像数据')
       }
@@ -1739,11 +1789,20 @@ export const Studio3DModal: React.FC = () => {
         detail: `${item.title} (${item.source})`
       })
     } catch (err) {
+      if (
+        activeLevelIdRef.current !== reqFloorId ||
+        activeStudioNodeIdRef.current !== reqNodeId ||
+        cloudApplySeqRef.current !== reqSeq
+      ) {
+        return
+      }
       const msg = err instanceof Error ? err.message : '加载云端真实贴图失败'
       setCloudError(msg)
       setErrorMsg(`云端贴图加载失败：${msg}`)
     } finally {
-      setCloudApplyingKey(null)
+      if (cloudApplySeqRef.current === reqSeq) {
+        setCloudApplyingKey(null)
+      }
     }
   }
 
@@ -2359,13 +2418,19 @@ export const Studio3DModal: React.FC = () => {
     const renderer = rendererRef.current
     const threeScene = threeSceneRef.current
     const cam = cameraRef.current
-    if (!renderer || !threeScene || !cam) return
+    if (!renderer || !threeScene || !cam || exportLockRef.current) return
+    const runNodeId = activeStudioNodeId
+    const runLevelId = activeLevelId
+    const lockToken = ++exportLockTokenRef.current
+    exportLockRef.current = true
+    setShowAddFloorMenu(false)
     setRenderingSnapshot(true)
     setErrorMsg('')
     try {
       const wasPtActive = Boolean(pathTracerRef.current)
       let whiteboxUrl = ''
       try {
+        ptSceneDirtyDuringExportRef.current = false
         if (wasPtActive) {
           ptExportPausedRef.current = true
           if (ptRafRef.current !== null) {
@@ -2398,6 +2463,12 @@ export const Studio3DModal: React.FC = () => {
           threeSceneRef.current.environment = ptEnvRef.current
           threeSceneRef.current.background = ptEnvRef.current
           if (gridRef.current) gridRef.current.visible = false
+          if (ptSceneDirtyDuringExportRef.current && cameraRef.current) {
+            ptSceneDirtyDuringExportRef.current = false
+            syncThreeCameraRef.current()
+            pathTracerRef.current.setScene(threeSceneRef.current, cameraRef.current)
+            setPathTraceSamples(0)
+          }
           kickPtLoopRef.current()
         }
       }
@@ -2414,13 +2485,21 @@ export const Studio3DModal: React.FC = () => {
         })
         if (res?.[0]?.url) renderUrl = res[0].url
       }
+      if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+        return
+      }
       setShowMaterialDrawer(false)
       setSnapshotCompare({ whiteboxUrl, renderUrl, splitPct: 50 })
       setStatusMsg(`当前 3D 视角一键渲染完成（${quickRenderStyle}），可拖动拉帘对比白模与实拍图`)
     } catch (err) {
-      setErrorMsg(`当前视角一键渲染失败：${err instanceof Error ? err.message : String(err)}`)
+      if (activeStudioNodeIdRef.current === runNodeId && activeLevelIdRef.current === runLevelId) {
+        setErrorMsg(`当前视角一键渲染失败：${err instanceof Error ? err.message : String(err)}`)
+      }
     } finally {
-      setRenderingSnapshot(false)
+      if (exportLockTokenRef.current === lockToken) {
+        exportLockRef.current = false
+        setRenderingSnapshot(false)
+      }
     }
   }
 
@@ -2429,6 +2508,8 @@ export const Studio3DModal: React.FC = () => {
       setErrorMsg('DraftSeal 国标 CAD 出图需在 Electron 桌面端项目中运行')
       return
     }
+    const runNodeId = activeStudioNodeId
+    const runLevelId = activeLevelId
     setExportingCad(true)
     setErrorMsg('')
     try {
@@ -2438,6 +2519,9 @@ export const Studio3DModal: React.FC = () => {
         `${scene.sceneId} (rev ${scene.revision}) 室内施工套图`,
         ['plan', 'demolition', 'mep', 'ceiling']
       )
+      if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+        return
+      }
       if (res.previewDataUrl) setCadPreviewUrl(res.previewDataUrl)
       setCadQaResult({ qaPassed: res.qaPassed, qaIssueCount: res.qaIssueCount })
       const extraNames = (res.specialtySheets ?? []).map((s) => `${s.kind}.dxf`).join(' / ')
@@ -2445,9 +2529,13 @@ export const Studio3DModal: React.FC = () => {
         `国标施工套图出图完成：plan.dxf${extraNames ? ` + ${extraNames}` : ''}（平面 QA：${res.qaPassed ? '通过' : `${res.qaIssueCount} 项告警`}）`
       )
     } catch (err) {
-      setErrorMsg(`DraftSeal 出图失败：${err instanceof Error ? err.message : String(err)}`)
+      if (activeStudioNodeIdRef.current === runNodeId && activeLevelIdRef.current === runLevelId) {
+        setErrorMsg(`DraftSeal 出图失败：${err instanceof Error ? err.message : String(err)}`)
+      }
     } finally {
-      setExportingCad(false)
+      if (activeStudioNodeIdRef.current === runNodeId) {
+        setExportingCad(false)
+      }
     }
   }
 
@@ -2457,12 +2545,28 @@ export const Studio3DModal: React.FC = () => {
       setErrorMsg('Blender 无头导出需在 Electron 桌面端项目中运行')
       return
     }
+    const runNodeId = activeStudioNodeId
+    const runLevelId = activeLevelId
     setExportingBlender(true)
     setErrorMsg('')
     try {
-      await window.workbenchApi.workspace.saveScene(scene, projectSession)
-      const res = await window.workbenchApi.workspace.exportBlender(scene, projectSession)
+      const savedRef = await window.workbenchApi.workspace.saveScene(scene, projectSession)
+      const persistedScene =
+        savedRef && savedRef.sceneRevision !== scene.revision
+          ? { ...scene, revision: savedRef.sceneRevision }
+          : scene
+      if (
+        persistedScene !== scene &&
+        activeStudioNodeIdRef.current === runNodeId &&
+        activeLevelIdRef.current === runLevelId
+      ) {
+        setScene(persistedScene)
+      }
+      const res = await window.workbenchApi.workspace.exportBlender(persistedScene, projectSession)
       await refreshProjectSnapshot()
+      if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+        return
+      }
       if ('paths' in res && res.job.status === 'succeeded') {
         const extras = [
           res.paths.obj ? 'scene.obj' : null,
@@ -2480,9 +2584,13 @@ export const Studio3DModal: React.FC = () => {
         setStatusMsg(`Blender 作业状态：${res.job.status}`)
       }
     } catch (err) {
-      setErrorMsg(`Blender 导出异常：${err instanceof Error ? err.message : String(err)}`)
+      if (activeStudioNodeIdRef.current === runNodeId && activeLevelIdRef.current === runLevelId) {
+        setErrorMsg(`Blender 导出异常：${err instanceof Error ? err.message : String(err)}`)
+      }
     } finally {
-      setExportingBlender(false)
+      if (activeStudioNodeIdRef.current === runNodeId) {
+        setExportingBlender(false)
+      }
     }
   }
 
@@ -2508,36 +2616,26 @@ export const Studio3DModal: React.FC = () => {
   const handleExportDualBundles = async () => {
     const renderer = rendererRef.current
     const threeScene = threeSceneRef.current
-    if (!renderer || !threeScene) return
+    if (!renderer || !threeScene || exportLockRef.current) return
+    const runNodeId = activeStudioNodeId
+    const runLevelId = activeLevelId
+    const lockToken = ++exportLockTokenRef.current
+    exportLockRef.current = true
+    setShowAddFloorMenu(false)
     setExporting(true)
     setErrorMsg('')
     const wasPtActive = Boolean(pathTracerRef.current)
     try {
-      if (wasPtActive) {
-        ptExportPausedRef.current = true
-        if (ptRafRef.current !== null) {
-          cancelAnimationFrame(ptRafRef.current)
-          ptRafRef.current = null
-        }
-        threeScene.environment = null
-        if (gridRef.current) gridRef.current.visible = true
-        if (sunLightRef.current && hemiLightRef.current) {
-          applyDaylightAndNight(
-            sunLightRef.current,
-            hemiLightRef.current,
-            nightLightsRef.current,
-            renderer,
-            threeScene,
-            sunHour,
-            isNight,
-            scene.level.elevationMm / 1000
-          )
+      const projectId = projectSession?.projectId ?? 'local_demo'
+      let persistedScene = scene
+      if (window.workbenchApi && projectSession) {
+        const savedRef = await window.workbenchApi.workspace.saveScene(scene, projectSession)
+        if (savedRef && savedRef.sceneRevision !== scene.revision) {
+          persistedScene = { ...scene, revision: savedRef.sceneRevision }
         }
       }
-
-      const projectId = projectSession?.projectId ?? 'local_demo'
-      if (window.workbenchApi && projectSession) {
-        await window.workbenchApi.workspace.saveScene(scene, projectSession)
+      if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+        return
       }
 
       const previews: Array<{ cameraId: string; bundleId: string; rgbUrl: string; overlayUrl: string; labelCount: number }> = []
@@ -2545,68 +2643,119 @@ export const Studio3DModal: React.FC = () => {
         | { projectId: string; sceneId: string; sceneRevision: number; bundleId: string; cameraId: string; cameraRevision: number }
         | undefined
 
-      for (const camSpec of cameras) {
-        const result = await exportCameraRenderBundle({
-          renderer,
-          threeScene,
-          floorplan: scene,
-          cameraSpec: camSpec,
-          projectId
-        })
-        if (window.workbenchApi && projectSession) {
-          latestBundleRef = await window.workbenchApi.workspace.saveRenderBundle(
-            result.bundle,
-            result.payloads,
-            projectSession
-          )
-        } else {
-          latestBundleRef = {
-            projectId,
-            sceneId: scene.sceneId,
-            sceneRevision: scene.revision,
-            bundleId: result.bundle.bundleId,
-            cameraId: camSpec.cameraId,
-            cameraRevision: camSpec.cameraRevision
+      try {
+        ptSceneDirtyDuringExportRef.current = false
+        if (wasPtActive) {
+          ptExportPausedRef.current = true
+          if (ptRafRef.current !== null) {
+            cancelAnimationFrame(ptRafRef.current)
+            ptRafRef.current = null
+          }
+          threeScene.environment = null
+          if (gridRef.current) gridRef.current.visible = true
+          if (sunLightRef.current && hemiLightRef.current) {
+            applyDaylightAndNight(
+              sunLightRef.current,
+              hemiLightRef.current,
+              nightLightsRef.current,
+              renderer,
+              threeScene,
+              sunHour,
+              isNight,
+              persistedScene.level.elevationMm / 1000
+            )
           }
         }
-        previews.push({
-          cameraId: camSpec.cameraId,
-          bundleId: result.bundle.bundleId,
-          rgbUrl: result.rgbDataUrl,
-          overlayUrl: result.overlayDataUrl,
-          labelCount: result.annotations.annotations.length
-        })
+
+        for (const camSpec of cameras) {
+          if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+            return
+          }
+          const result = await exportCameraRenderBundle({
+            renderer,
+            threeScene,
+            floorplan: persistedScene,
+            cameraSpec: camSpec,
+            projectId
+          })
+          if (window.workbenchApi && projectSession) {
+            latestBundleRef = await window.workbenchApi.workspace.saveRenderBundle(
+              result.bundle,
+              result.payloads,
+              projectSession
+            )
+          } else {
+            latestBundleRef = {
+              projectId,
+              sceneId: persistedScene.sceneId,
+              sceneRevision: persistedScene.revision,
+              bundleId: result.bundle.bundleId,
+              cameraId: camSpec.cameraId,
+              cameraRevision: camSpec.cameraRevision
+            }
+          }
+          previews.push({
+            cameraId: camSpec.cameraId,
+            bundleId: result.bundle.bundleId,
+            rgbUrl: result.rgbDataUrl,
+            overlayUrl: result.overlayDataUrl,
+            labelCount: result.annotations.annotations.length
+          })
+        }
+      } finally {
+        if (exportLockTokenRef.current === lockToken) {
+          if (wasPtActive) {
+            ptExportPausedRef.current = false
+          }
+          if (wasPtActive && pathTracerRef.current && threeSceneRef.current) {
+            threeSceneRef.current.environment = ptEnvRef.current
+            threeSceneRef.current.background = ptEnvRef.current
+            if (gridRef.current) gridRef.current.visible = false
+            if (ptSceneDirtyDuringExportRef.current && cameraRef.current) {
+              ptSceneDirtyDuringExportRef.current = false
+              syncThreeCameraRef.current()
+              pathTracerRef.current.setScene(threeSceneRef.current, cameraRef.current)
+              setPathTraceSamples(0)
+            }
+            kickPtLoopRef.current()
+          }
+        }
       }
 
+      if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+        return
+      }
+      if (persistedScene.revision !== scene.revision) {
+        setScene(persistedScene)
+      }
       setLastExportPreviews(previews)
-      setBaselineScene(scene)
-      const latestMap = buildSnapshotFloorsMap()
+      setBaselineScene(persistedScene)
+      const latestMap = buildSnapshotFloorsMap({ scene: persistedScene })
       setFloorsMap(latestMap)
-      updateNodeData(activeStudioNodeId, {
-        sceneRef: { projectId, sceneId: scene.sceneId, sceneRevision: scene.revision },
+      updateNodeData(runNodeId, {
+        sceneRef: { projectId, sceneId: persistedScene.sceneId, sceneRevision: persistedScene.revision },
         renderBundleRef: latestBundleRef,
         thumbnailUrl: previews[0]?.overlayUrl ?? previews[0]?.rgbUrl,
-        wallHeight: scene.walls[0]?.heightMm ?? 2800,
-        boxes: scene.furnitureBoxes.map((f) => f.name),
+        wallHeight: persistedScene.walls[0]?.heightMm ?? 2800,
+        boxes: persistedScene.furnitureBoxes.map((f) => f.name),
         floorsByLevel: serializeFloorsForNodeData(latestMap),
-        activeLevelId,
+        activeLevelId: runLevelId,
         surfaceMaterials: cloneSurfaceMaterials(surfaceMaterials)
       })
       await refreshProjectSnapshot()
-      setStatusMsg(`已原子发布 scene@${scene.revision} 及双锁定机位包（RGB + 16-bit Depth + 自动红字标注）`)
+      if (activeStudioNodeIdRef.current !== runNodeId || activeLevelIdRef.current !== runLevelId) {
+        return
+      }
+      setStatusMsg(`已原子发布 scene@${persistedScene.revision} 及双锁定机位包（RGB + 16-bit Depth + 自动红字标注）`)
     } catch (err) {
-      setErrorMsg(`导出失败：${err instanceof Error ? err.message : String(err)}`)
+      if (activeStudioNodeIdRef.current === runNodeId && activeLevelIdRef.current === runLevelId) {
+        setErrorMsg(`导出失败：${err instanceof Error ? err.message : String(err)}`)
+      }
     } finally {
-      if (wasPtActive) {
-        ptExportPausedRef.current = false
+      if (exportLockTokenRef.current === lockToken) {
+        exportLockRef.current = false
+        setExporting(false)
       }
-      if (wasPtActive && pathTracerRef.current && threeSceneRef.current) {
-        threeSceneRef.current.environment = ptEnvRef.current
-        threeSceneRef.current.background = ptEnvRef.current
-        if (gridRef.current) gridRef.current.visible = false
-        kickPtLoopRef.current()
-      }
-      setExporting(false)
     }
   }
 
@@ -2724,8 +2873,9 @@ export const Studio3DModal: React.FC = () => {
             </button>
             <button
               onClick={handleExportDualBundles}
-              disabled={exporting}
-              className="wb-btn-primary px-3 py-1.5 rounded-lg disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              disabled={exporting || renderingSnapshot}
+              title={exporting || renderingSnapshot ? '导出/渲染进行中，请稍候' : '发布场景并导出双锁定机位包'}
+              className="wb-btn-primary px-3 py-1.5 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               {exporting ? '离屏导出中...' : '导出双机位包'}
@@ -2758,8 +2908,10 @@ export const Studio3DModal: React.FC = () => {
               return (
                 <button
                   key={floor.levelId}
+                  disabled={exporting || renderingSnapshot}
+                  title={exporting || renderingSnapshot ? '导出/渲染进行中，请稍候再切换楼层' : `切换至 ${floor.label}`}
                   onClick={() => handleSwitchFloor(floor.levelId)}
-                  className={`px-2.5 py-0.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer transition ${
+                  className={`px-2.5 py-0.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed ${
                     isActive ? 'wb-btn-primary font-semibold' : 'wb-btn-secondary'
                   }`}
                 >
@@ -2770,8 +2922,10 @@ export const Studio3DModal: React.FC = () => {
             })}
             <div ref={addFloorMenuRef} className="relative">
               <button
+                disabled={exporting || renderingSnapshot}
+                title={exporting || renderingSnapshot ? '导出/渲染进行中，请稍候再新增楼层' : '新增别墅楼层'}
                 onClick={() => setShowAddFloorMenu((v) => !v)}
-                className="wb-btn-secondary px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                className="wb-btn-secondary px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
               >
                 <Plus className="w-3 h-3" />
@@ -2817,8 +2971,9 @@ export const Studio3DModal: React.FC = () => {
                       return (
                         <button
                           key={spec.levelId}
+                          disabled={exporting || renderingSnapshot}
                           onClick={() => handleCreateFloor(spec)}
-                          className="wb-card-interactive w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[11px] cursor-pointer transition"
+                          className="wb-card-interactive w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[11px] cursor-pointer transition disabled:opacity-50 disabled:cursor-not-allowed"
                           style={{
                             background: isCurr ? 'var(--accent-brass-soft)' : 'var(--bg-elevated)',
                             border: `1px solid ${isCurr ? 'var(--accent-brass-border)' : 'var(--border-default)'}`
@@ -3187,8 +3342,9 @@ export const Studio3DModal: React.FC = () => {
                 </select>
                 <button
                   onClick={handleQuickRenderCurrentView}
-                  disabled={renderingSnapshot}
-                  className="wb-btn-primary px-2 py-0.5 rounded-lg disabled:opacity-50 font-semibold text-[10px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                  disabled={renderingSnapshot || exporting}
+                  title={renderingSnapshot || exporting ? '导出/渲染进行中，请稍候' : '当前 3D 视角直出实拍效果图'}
+                  className="wb-btn-primary px-2 py-0.5 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-[10px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" /> {renderingSnapshot ? '渲染中...' : '当前视角出效果图'}
                 </button>

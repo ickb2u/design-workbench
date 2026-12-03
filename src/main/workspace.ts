@@ -323,44 +323,89 @@ export class WorkspaceManager {
     return this.enqueue(async () => this.snapshot(await this.context(session)))
   }
 
-  importFiles(filePaths: string[], category: AssetCategory, session: ProjectSession): Promise<LocalAsset[]> {
-    return this.withSession(session, async (active) => {
-      const folder = await projectFolder(active.project.projectDir, category)
-      const index: ProjectIndex = { ...active.index, assets: [...active.index.assets], plans: [...active.index.plans] }
-      const imported: LocalAsset[] = []
-      const published: string[] = []
-      try {
-        for (const sourcePath of filePaths) {
-          const extension = extname(sourcePath).toLowerCase()
-          const format = FORMATS[extension]
-          if (!format && extension !== '.dwg') throw new Error('Unsupported import format')
-          const id = randomUUID()
-          const path = join(folder, id + extension)
-          let plan: PlanAsset | undefined
-          await publishFile(path, async (temporary) => {
-            await copyFile(sourcePath, temporary, constants.COPYFILE_EXCL)
-            if (!format) return
-            const [source, sourceSha256] = await Promise.all([
-              format === 'dxf' ? readDxfSource(temporary) : readBitmapSource(temporary, format),
-              digestFile(temporary)
-            ])
-            plan = validatePlanAsset({
-              schemaVersion: 1, assetId: id, format, source, sourceSha256,
-              calibration: { revision: 0, status: 'uncalibrated' }
-            })
+  private async importFilesActive(
+    active: ActiveProject,
+    filePaths: string[],
+    category: AssetCategory
+  ): Promise<LocalAsset[]> {
+    const folder = await projectFolder(active.project.projectDir, category)
+    const index: ProjectIndex = { ...active.index, assets: [...active.index.assets], plans: [...active.index.plans] }
+    const imported: LocalAsset[] = []
+    const published: string[] = []
+    try {
+      for (const sourcePath of filePaths) {
+        const extension = extname(sourcePath).toLowerCase()
+        const format = FORMATS[extension]
+        if (!format && extension !== '.dwg') throw new Error('Unsupported import format')
+        const id = randomUUID()
+        const path = join(folder, id + extension)
+        let plan: PlanAsset | undefined
+        await publishFile(path, async (temporary) => {
+          await copyFile(sourcePath, temporary, constants.COPYFILE_EXCL)
+          if (!format) return
+          const [source, sourceSha256] = await Promise.all([
+            format === 'dxf' ? readDxfSource(temporary) : readBitmapSource(temporary, format),
+            digestFile(temporary)
+          ])
+          plan = validatePlanAsset({
+            schemaVersion: 1, assetId: id, format, source, sourceSha256,
+            calibration: { revision: 0, status: 'uncalibrated' }
           })
-          published.push(path)
-          const asset = { id, name: basename(sourcePath), category, extension, createdAt: new Date().toISOString() }
-          index.assets.push(asset)
-          if (plan) index.plans.push(plan)
-          imported.push(this.localAsset(active, asset))
-        }
-        await this.writeIndex(active, index)
-      } catch (error) {
-        await Promise.all(published.map((path) => rm(path, { force: true })))
-        throw error
+        })
+        published.push(path)
+        const asset = { id, name: basename(sourcePath), category, extension, createdAt: new Date().toISOString() }
+        index.assets.push(asset)
+        if (plan) index.plans.push(plan)
+        imported.push(this.localAsset(active, asset))
       }
-      return imported
+      await this.writeIndex(active, index)
+    } catch (error) {
+      await Promise.all(published.map((path) => rm(path, { force: true })))
+      throw error
+    }
+    return imported
+  }
+
+  importFiles(filePaths: string[], category: AssetCategory, session: ProjectSession): Promise<LocalAsset[]> {
+    return this.withSession(session, (active) => this.importFilesActive(active, filePaths, category))
+  }
+
+  /**
+   * Atomically import only files whose basename is not already indexed in the active project.
+   * Runs deduplication check + file copy + index persistence inside a single `withSession` (`enqueue`)
+   * critical section, eliminating TOCTOU duplicate imports under concurrent calls (TLA-02).
+   */
+  importFilesIfMissingByName(
+    filePaths: string[],
+    category: AssetCategory,
+    session: ProjectSession
+  ): Promise<{ imported: LocalAsset[]; skippedCount: number; totalAssets: number }> {
+    return this.withSession(session, async (active) => {
+      const existingNames = new Set(active.index.assets.map((asset) => asset.name))
+      const missingPaths: string[] = []
+      let skippedCount = 0
+      for (const filePath of filePaths) {
+        const fileName = basename(filePath)
+        if (existingNames.has(fileName)) {
+          skippedCount++
+          continue
+        }
+        existingNames.add(fileName)
+        missingPaths.push(filePath)
+      }
+      if (missingPaths.length === 0) {
+        return {
+          imported: [],
+          skippedCount,
+          totalAssets: active.index.assets.length
+        }
+      }
+      const imported = await this.importFilesActive(active, missingPaths, category)
+      return {
+        imported,
+        skippedCount,
+        totalAssets: active.index.assets.length
+      }
     })
   }
 
@@ -530,7 +575,25 @@ export class WorkspaceManager {
   saveScene(scene: FloorplanSceneIR, session: ProjectSession): Promise<SceneRef> {
     return this.withSession(session, async (active) => {
       validateFloorplanSceneIR(scene)
-      if (this.latestScene(active, scene.sceneId)) throw new Error('Existing scenes must be edited with a ScenePatch')
+      const latest = this.latestScene(active, scene.sceneId)
+      if (!latest) {
+        return this.writeScene(active, scene)
+      }
+      if (scene.revision < latest.revision) {
+        throw new Error('Stale scene revision: reload latest scene revision before saving')
+      }
+      if (scene.revision === latest.revision) {
+        const current = await this.readIndexedScene(active, latest)
+        if (isDeepStrictEqual(JSON.parse(JSON.stringify(scene)), current)) {
+          return {
+            projectId: active.project.projectId,
+            sceneId: latest.sceneId,
+            sceneRevision: latest.revision
+          }
+        }
+        const nextRevision = latest.revision + 1
+        return this.writeScene(active, { ...scene, revision: nextRevision })
+      }
       return this.writeScene(active, scene)
     })
   }

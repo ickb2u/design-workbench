@@ -80,6 +80,8 @@ export type GflowProbeResult =
 
 export interface WalkthroughSegmentRenderRequest {
   segmentId: string
+  /** 前端生成的本次渲染关联 ID（用于丢弃旧运行/旧会话的迟到 IPC 进度事件） */
+  clientRunId?: string
   title: string
   prompt: string
   startImageSource: string
@@ -100,6 +102,10 @@ export interface WalkthroughSegmentProgressEvent {
   threadId?: string
   runId?: string
   webThreadLink?: string
+  /** 主进程 IPC 注入的项目/会话/运行关联元数据（TLA-03 / TLA-04） */
+  projectId?: string
+  sessionId?: number
+  clientRunId?: string
 }
 
 export interface WalkthroughSegmentRenderResult {

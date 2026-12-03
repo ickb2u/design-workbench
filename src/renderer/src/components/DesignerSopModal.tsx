@@ -17,6 +17,7 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Lock,
   Palette,
   PenTool,
   Plus,
@@ -29,6 +30,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Unlock,
   Upload,
   Wand2,
   Wrench,
@@ -47,7 +49,7 @@ import {
   buildGlobalBriefPromptGuard,
   generateThreeConceptOptions
 } from '../../../shared/sop/intakeParser'
-import { useWorkbenchStore } from '../store/useWorkbenchStore'
+import { canConfirmSopStage, useWorkbenchStore } from '../store/useWorkbenchStore'
 
 type ColorizeMode = 'colored-floorplan' | 'colored-mep' | 'colored-elevation'
 
@@ -408,6 +410,8 @@ export const DesignerSopModal: React.FC = () => {
   const brief = sopState.brief
   const redlines = brief?.redlines ?? []
   const activeStage = sopState.activeStage
+  const isStage1Frozen = Boolean(sopState.stageConfirmations['stage1-brief']?.confirmed)
+  const isStage2Frozen = Boolean(sopState.stageConfirmations['stage2-concept']?.confirmed)
 
   // Image candidates from current project (floorplans first, then renders)
   const projectPlanCandidates = useMemo(() => {
@@ -556,6 +560,10 @@ export const DesignerSopModal: React.FC = () => {
   }, [sopState.enforceRedlinesGlobally, setEnforceRedlinesGlobally, pushToast, redlines.length])
 
   const handleLoadSampleQuestionnaire = useCallback(() => {
+    if (isStage1Frozen) {
+      parseAndSaveQuestionnaire(SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE)
+      return
+    }
     setQuestionnaireDraft(SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE)
     const parsed = parseAndSaveQuestionnaire(SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE)
     setNoticeBanner(null)
@@ -564,9 +572,13 @@ export const DesignerSopModal: React.FC = () => {
       title: '已载入轻法式样板问卷并完成解析',
       detail: `锁定 ${parsed.redlines.length} 条红线 · ${parsed.mustHaves.length} 项刚需 · ${parsed.missingRiskItems.length} 项待补问风险`
     })
-  }, [parseAndSaveQuestionnaire, pushToast])
+  }, [isStage1Frozen, parseAndSaveQuestionnaire, pushToast])
 
   const handleParseDraft = useCallback(() => {
+    if (isStage1Frozen) {
+      parseAndSaveQuestionnaire(questionnaireDraft)
+      return
+    }
     const trimmed = questionnaireDraft.trim()
     if (!trimmed) {
       pushToast({
@@ -583,13 +595,22 @@ export const DesignerSopModal: React.FC = () => {
       title: '九维度任务书与业主红线已更新',
       detail: `识别 ${parsed.redlines.length} 条红线 · ${parsed.mustHaves.length} 项刚需 · ${parsed.equipmentList.length} 项全屋设备 · ${parsed.missingRiskItems.length} 项缺失追问`
     })
-  }, [questionnaireDraft, parseAndSaveQuestionnaire, pushToast])
+  }, [isStage1Frozen, questionnaireDraft, parseAndSaveQuestionnaire, pushToast])
 
   const handleImportQuestionnaireFile = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0]
       e.target.value = ''
       if (!file) return
+
+      if (isStage1Frozen) {
+        pushToast({
+          kind: 'warning',
+          title: '阶段一任务书已签字冻结',
+          detail: '请先点击「解冻任务书」再重新解析问卷。'
+        })
+        return
+      }
 
       const lower = file.name.toLowerCase()
       setNoticeBanner(null)
@@ -677,7 +698,7 @@ export const DesignerSopModal: React.FC = () => {
         detail: '请选择 .docx、.txt 或 .md 格式的调研问卷文件'
       })
     },
-    [parseAndSaveQuestionnaire, pushToast]
+    [isStage1Frozen, parseAndSaveQuestionnaire, pushToast]
   )
 
   const handleCopyFollowUpScript = useCallback(async () => {
@@ -707,6 +728,10 @@ export const DesignerSopModal: React.FC = () => {
       const file = e.target.files?.[0]
       e.target.value = ''
       if (!file) return
+      if (isStage2Frozen) {
+        setBaseCadPlanUrl(sopState.baseCadPlanUrl)
+        return
+      }
       try {
         const dataUrl = await readFileAsDataUrl(file)
         setBaseCadPlanUrl(dataUrl)
@@ -724,10 +749,14 @@ export const DesignerSopModal: React.FC = () => {
         })
       }
     },
-    [setBaseCadPlanUrl, pushToast]
+    [isStage2Frozen, sopState.baseCadPlanUrl, setBaseCadPlanUrl, pushToast]
   )
 
   const handleGenerateThreeOptions = useCallback(() => {
+    if (isStage2Frozen) {
+      setConceptOptions(sopState.conceptOptions)
+      return
+    }
     let targetBrief = brief
     if (!targetBrief) {
       const fallbackRaw = questionnaireDraft.trim() || SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE
@@ -744,6 +773,8 @@ export const DesignerSopModal: React.FC = () => {
       detail: '覆盖均衡基准 / 极致收纳 / 采光与双暗卫扩容，支持逐项编辑取舍与造价'
     })
   }, [
+    isStage2Frozen,
+    sopState.conceptOptions,
     brief,
     questionnaireDraft,
     parseAndSaveQuestionnaire,
@@ -754,16 +785,21 @@ export const DesignerSopModal: React.FC = () => {
 
   const handleUpdateOption = useCallback(
     (optionId: 'A' | 'B' | 'C', patch: Partial<ConceptOptionItem>) => {
+      if (isStage2Frozen) return
       const next = sopState.conceptOptions.map((opt) =>
         opt.optionId === optionId ? { ...opt, ...patch } : opt
       )
       setConceptOptions(next)
     },
-    [sopState.conceptOptions, setConceptOptions]
+    [isStage2Frozen, sopState.conceptOptions, setConceptOptions]
   )
 
   const handleToggleRecommendedOption = useCallback(
     (optionId: 'A' | 'B' | 'C') => {
+      if (isStage2Frozen) {
+        setConceptOptions(sopState.conceptOptions)
+        return
+      }
       const target = sopState.conceptOptions.find((o) => o.optionId === optionId)
       const nextRecommended = !target?.recommended
       const next = sopState.conceptOptions.map((opt) => ({
@@ -779,8 +815,28 @@ export const DesignerSopModal: React.FC = () => {
         })
       }
     },
-    [sopState.conceptOptions, setConceptOptions, pushToast]
+    [isStage2Frozen, sopState.conceptOptions, setConceptOptions, pushToast]
   )
+
+  const handleConvertFrozenConceptToChangeOrder = useCallback(() => {
+    const recommendedOpt = sopState.conceptOptions.find((o) => o.recommended)
+    const optionLabel = recommendedOpt
+      ? recommendedOpt.title.startsWith(`方案 ${recommendedOpt.optionId}`) ||
+        recommendedOpt.title.startsWith(`方案${recommendedOpt.optionId}`)
+        ? recommendedOpt.title
+        : `方案 ${recommendedOpt.optionId} · ${recommendedOpt.title}`
+      : ''
+    const reasonText = optionLabel ? `已冻结概念方案调整（${optionLabel}）` : '已冻结概念方案调整'
+    setCoReason(reasonText)
+    setCoScope('阶段二已冻结概念布局 / 施工图与预算联动修订')
+    setCoCostInput('')
+    setSopActiveStage('stage4-delivery')
+    pushToast({
+      kind: 'info',
+      title: '已转入阶段四变更签证草稿',
+      detail: '按「先签字后变更」规范，请核对影响范围与费用增减后点击「添加签证」'
+    })
+  }, [sopState.conceptOptions, setSopActiveStage, pushToast])
 
   const handleDispatchThreeOptionsToAgent = useCallback(() => {
     let options = sopState.conceptOptions
@@ -1155,6 +1211,8 @@ export const DesignerSopModal: React.FC = () => {
 
   const activeStageMeta = SOP_STAGES.find((s) => s.id === activeStage) ?? SOP_STAGES[0]
   const currentStageConfirmation = sopState.stageConfirmations[activeStage]
+  const currentStageGateCheck = canConfirmSopStage(sopState, activeStage)
+  const isCurrentStageBlocked = !currentStageConfirmation?.confirmed && !currentStageGateCheck.ok
 
   return (
     <div
@@ -1320,7 +1378,47 @@ export const DesignerSopModal: React.FC = () => {
         >
           {/* ==================== STAGE 1: BRIEF & 9 DIMENSIONS ==================== */}
           {activeStage === 'stage1-brief' && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <div className="space-y-4">
+              {isStage1Frozen && (
+                <div
+                  role="status"
+                  className="rounded-[13px] px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-emerald-500/40 bg-emerald-500/10"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-400">
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        🔒 阶段一《设计任务书》已签字冻结（防止需求漂移）
+                      </div>
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        问卷原文与九维度任务书已锁定只读，不可静默覆盖。
+                        {sopState.stageConfirmations['stage1-brief']?.confirmedAt
+                          ? ` 签字时间：${formatShortTimestamp(sopState.stageConfirmations['stage1-brief'].confirmedAt)}`
+                          : ''}
+                        {sopState.stageConfirmations['stage1-brief']?.confirmedBy
+                          ? ` · 确认人：${sopState.stageConfirmations['stage1-brief'].confirmedBy}`
+                          : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleStageConfirmation('stage1-brief')}
+                    className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+                    style={{
+                      borderColor: 'var(--accent-brass-border)',
+                      color: 'var(--accent-brass)'
+                    }}
+                  >
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>解冻任务书</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left Column: Questionnaire Import & Editor */}
               <section
                 className="lg:col-span-5 rounded-[14px] p-4 flex flex-col gap-3"
@@ -1350,9 +1448,10 @@ export const DesignerSopModal: React.FC = () => {
                   />
                   <button
                     type="button"
-                    disabled={importingDocx}
+                    disabled={importingDocx || isStage1Frozen}
+                    title={isStage1Frozen ? '阶段一任务书已冻结，请先点击「解冻任务书」' : undefined}
                     onClick={() => docxFileInputRef.current?.click()}
-                    className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {importingDocx ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1364,8 +1463,10 @@ export const DesignerSopModal: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={isStage1Frozen}
+                    title={isStage1Frozen ? '阶段一任务书已冻结，请先点击「解冻任务书」' : undefined}
                     onClick={handleLoadSampleQuestionnaire}
-                    className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                    className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{
                       borderColor: 'var(--accent-brass-border)',
                       color: 'var(--accent-brass)'
@@ -1377,8 +1478,10 @@ export const DesignerSopModal: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={isStage1Frozen}
+                    title={isStage1Frozen ? '阶段一任务书已冻结，请先点击「解冻任务书」' : undefined}
                     onClick={handleParseDraft}
-                    className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11.5px] flex items-center gap-1.5 cursor-pointer"
+                    className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11.5px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Wand2 className="w-3.5 h-3.5" />
                     <span>立即解析九维度与红线</span>
@@ -1388,9 +1491,14 @@ export const DesignerSopModal: React.FC = () => {
                 {/* Resizable Textarea */}
                 <textarea
                   value={questionnaireDraft}
-                  onChange={(e) => setQuestionnaireDraft(e.target.value)}
+                  readOnly={isStage1Frozen}
+                  onChange={(e) => {
+                    if (!isStage1Frozen) setQuestionnaireDraft(e.target.value)
+                  }}
                   placeholder={`直接粘贴业主微信调研文字、Word 问卷或 Markdown 表格，例如：\n| 客户姓名 | 林女士 |\n| 偏好风格 | 轻法式 |\n- 烹饪方式：中餐爆炒，完全不能接受开放式厨房\n- 厨电设备：中央空调、地暖、厨房专用空调、嵌入式蒸烤箱、洗碗机...\n\n也可直接点击上方「✦ 填入轻法式样板问卷」一键体验全链路解析。`}
-                  className="apple-input w-full min-h-[380px] lg:min-h-[500px] rounded-[12px] p-3.5 text-[12px] leading-relaxed font-mono resize-y"
+                  className={`apple-input w-full min-h-[380px] lg:min-h-[500px] rounded-[12px] p-3.5 text-[12px] leading-relaxed font-mono resize-y ${
+                    isStage1Frozen ? 'opacity-80 cursor-default' : ''
+                  }`}
                 />
 
                 <div
@@ -1434,16 +1542,18 @@ export const DesignerSopModal: React.FC = () => {
                     <div className="flex flex-wrap items-center justify-center gap-2.5">
                       <button
                         type="button"
+                        disabled={isStage1Frozen}
                         onClick={handleLoadSampleQuestionnaire}
-                        className="wb-btn-primary px-4 py-2 rounded-[10px] text-[12px] flex items-center gap-1.5 cursor-pointer"
+                        className="wb-btn-primary px-4 py-2 rounded-[10px] text-[12px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Sparkles className="w-4 h-4" />
                         <span>✦ 填入轻法式样板问卷并解析</span>
                       </button>
                       <button
                         type="button"
+                        disabled={isStage1Frozen}
                         onClick={() => docxFileInputRef.current?.click()}
-                        className="wb-btn-secondary px-3.5 py-2 rounded-[10px] text-[12px] flex items-center gap-1.5 cursor-pointer"
+                        className="wb-btn-secondary px-3.5 py-2 rounded-[10px] text-[12px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <Upload className="w-4 h-4" />
                         <span>导入本地 Word / TXT</span>
@@ -1865,12 +1975,65 @@ export const DesignerSopModal: React.FC = () => {
                   </>
                 )}
               </section>
+              </div>
             </div>
           )}
 
           {/* ==================== STAGE 2: 1 CAD -> 3 CONCEPT OPTIONS ==================== */}
           {activeStage === 'stage2-concept' && (
             <div className="space-y-4">
+              {isStage2Frozen && (
+                <div
+                  role="status"
+                  className="rounded-[13px] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                  style={{
+                    background: 'var(--accent-brass-soft)',
+                    border: '1px solid var(--accent-brass-border)'
+                  }}
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--accent-brass-border)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      <Lock className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold" style={{ color: 'var(--accent-brass)' }}>
+                        🔒 阶段二概念方案已选定冻结（按 SOP 规范，调整须先解冻或走变更签证）
+                      </div>
+                      <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                        三案对比卡片与推荐方案已锁定只读，避免深化阶段反复返工。
+                        {sopState.stageConfirmations['stage2-concept']?.confirmedAt
+                          ? ` 冻结时间：${formatShortTimestamp(sopState.stageConfirmations['stage2-concept'].confirmedAt)}`
+                          : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => toggleStageConfirmation('stage2-concept')}
+                      className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Unlock className="w-3.5 h-3.5" />
+                      <span>解冻方案以修改</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleConvertFrozenConceptToChangeOrder}
+                      className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>转为变更签证 →</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Top Action & Base CAD Bar */}
               <div
                 className="rounded-[14px] p-4 space-y-3"
@@ -1891,8 +2054,10 @@ export const DesignerSopModal: React.FC = () => {
                     />
                     <button
                       type="button"
+                      disabled={isStage2Frozen}
+                      title={isStage2Frozen ? '阶段二方案已冻结，请先解冻后再更换基准平面图' : undefined}
                       onClick={() => baseCadInputRef.current?.click()}
-                      className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                      className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>上传 1 套基准 CAD / 平面图</span>
@@ -1900,6 +2065,7 @@ export const DesignerSopModal: React.FC = () => {
 
                     {projectPlanCandidates.length > 0 && (
                       <select
+                        disabled={isStage2Frozen}
                         value={
                           projectPlanCandidates.some((p) => p.previewUrl === sopState.baseCadPlanUrl)
                             ? sopState.baseCadPlanUrl ?? ''
@@ -1907,7 +2073,7 @@ export const DesignerSopModal: React.FC = () => {
                         }
                         onChange={(e) => setBaseCadPlanUrl(e.target.value || undefined)}
                         aria-label="从当前项目选取基准平面图"
-                        className="apple-input rounded-[9px] px-2.5 py-1.5 text-[11.5px] max-w-[220px]"
+                        className="apple-input rounded-[9px] px-2.5 py-1.5 text-[11.5px] max-w-[220px] disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         <option value="">或从项目资产选取基准图…</option>
                         {projectPlanCandidates.map((a) => (
@@ -1936,9 +2102,10 @@ export const DesignerSopModal: React.FC = () => {
                         </span>
                         <button
                           type="button"
+                          disabled={isStage2Frozen}
                           onClick={() => setBaseCadPlanUrl(undefined)}
                           aria-label="清除基准平面图"
-                          className="p-0.5 rounded hover:bg-black/15 cursor-pointer"
+                          className="p-0.5 rounded hover:bg-black/15 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <X className="w-3 h-3" />
@@ -1951,8 +2118,10 @@ export const DesignerSopModal: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={isStage2Frozen}
+                      title={isStage2Frozen ? '阶段二方案已冻结，请先解冻或转为变更签证' : undefined}
                       onClick={handleGenerateThreeOptions}
-                      className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                      className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       style={{
                         borderColor: 'var(--accent-brass-border)',
                         color: 'var(--accent-brass)'
@@ -2068,8 +2237,9 @@ export const DesignerSopModal: React.FC = () => {
                   </div>
                   <button
                     type="button"
+                    disabled={isStage2Frozen}
                     onClick={handleGenerateThreeOptions}
-                    className="wb-btn-primary px-4 py-2 rounded-[10px] text-[12px] flex items-center gap-1.5 cursor-pointer"
+                    className="wb-btn-primary px-4 py-2 rounded-[10px] text-[12px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>✦ AI 立即生成三案对比（均衡 / 收纳 / 采光扩容）</span>
@@ -2130,8 +2300,10 @@ export const DesignerSopModal: React.FC = () => {
 
                           <button
                             type="button"
+                            disabled={isStage2Frozen}
+                            title={isStage2Frozen ? '阶段二方案已冻结，请先解冻后再调整推荐方案' : undefined}
                             onClick={() => handleToggleRecommendedOption(opt.optionId)}
-                            className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-all ${
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-medium flex items-center gap-1 cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                               isRecommended ? 'wb-btn-primary' : 'wb-btn-secondary'
                             }`}
                           >
@@ -2167,8 +2339,11 @@ export const DesignerSopModal: React.FC = () => {
                           </label>
                           <input
                             value={opt.title}
+                            readOnly={isStage2Frozen}
                             onChange={(e) => handleUpdateOption(opt.optionId, { title: e.target.value })}
-                            className="apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[12.5px] font-semibold"
+                            className={`apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[12.5px] font-semibold ${
+                              isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                            }`}
                           />
                         </div>
 
@@ -2180,10 +2355,13 @@ export const DesignerSopModal: React.FC = () => {
                             </label>
                             <input
                               value={opt.focusTag}
+                              readOnly={isStage2Frozen}
                               onChange={(e) =>
                                 handleUpdateOption(opt.optionId, { focusTag: e.target.value })
                               }
-                              className="apple-input w-full rounded-[8px] px-2.5 py-1 text-[11.5px]"
+                              className={`apple-input w-full rounded-[8px] px-2.5 py-1 text-[11.5px] ${
+                                isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                              }`}
                             />
                           </div>
                           <div className="col-span-5 space-y-1">
@@ -2192,10 +2370,13 @@ export const DesignerSopModal: React.FC = () => {
                             </label>
                             <input
                               value={opt.budgetRangeWan}
+                              readOnly={isStage2Frozen}
                               onChange={(e) =>
                                 handleUpdateOption(opt.optionId, { budgetRangeWan: e.target.value })
                               }
-                              className="apple-input w-full rounded-[8px] px-2.5 py-1 text-[11.5px] font-semibold tabular-nums"
+                              className={`apple-input w-full rounded-[8px] px-2.5 py-1 text-[11.5px] font-semibold tabular-nums ${
+                                isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                              }`}
                             />
                           </div>
                         </div>
@@ -2208,12 +2389,15 @@ export const DesignerSopModal: React.FC = () => {
                           <textarea
                             rows={2}
                             value={opt.circulationSummary}
+                            readOnly={isStage2Frozen}
                             onChange={(e) =>
                               handleUpdateOption(opt.optionId, {
                                 circulationSummary: e.target.value
                               })
                             }
-                            className="apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[11.5px] leading-relaxed resize-y"
+                            className={`apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[11.5px] leading-relaxed resize-y ${
+                              isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                            }`}
                           />
                         </div>
 
@@ -2225,17 +2409,21 @@ export const DesignerSopModal: React.FC = () => {
                           <textarea
                             rows={3}
                             value={opt.solves.join('\n')}
+                            readOnly={isStage2Frozen}
                             onChange={(e) =>
                               handleUpdateOption(opt.optionId, {
                                 solves: e.target.value.split('\n')
                               })
                             }
-                            onBlur={(e) =>
+                            onBlur={(e) => {
+                              if (isStage2Frozen) return
                               handleUpdateOption(opt.optionId, {
                                 solves: parseMultilineBullets(e.target.value)
                               })
-                            }
-                            className="apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y"
+                            }}
+                            className={`apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y ${
+                              isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                            }`}
                           />
                         </div>
 
@@ -2247,17 +2435,21 @@ export const DesignerSopModal: React.FC = () => {
                           <textarea
                             rows={2}
                             value={opt.sacrifices.join('\n')}
+                            readOnly={isStage2Frozen}
                             onChange={(e) =>
                               handleUpdateOption(opt.optionId, {
                                 sacrifices: e.target.value.split('\n')
                               })
                             }
-                            onBlur={(e) =>
+                            onBlur={(e) => {
+                              if (isStage2Frozen) return
                               handleUpdateOption(opt.optionId, {
                                 sacrifices: parseMultilineBullets(e.target.value)
                               })
-                            }
-                            className="apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y"
+                            }}
+                            className={`apple-input w-full rounded-[9px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y ${
+                              isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                            }`}
                           />
                         </div>
 
@@ -2271,10 +2463,13 @@ export const DesignerSopModal: React.FC = () => {
                           </label>
                           <input
                             value={opt.oneLineTradeoff}
+                            readOnly={isStage2Frozen}
                             onChange={(e) =>
                               handleUpdateOption(opt.optionId, { oneLineTradeoff: e.target.value })
                             }
-                            className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px]"
+                            className={`apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px] ${
+                              isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                            }`}
                           />
                         </div>
 
@@ -2289,11 +2484,14 @@ export const DesignerSopModal: React.FC = () => {
                           <textarea
                             rows={2}
                             value={opt.recommendReason ?? ''}
+                            readOnly={isStage2Frozen}
                             placeholder="填写向业主推荐该方案的核心依据..."
                             onChange={(e) =>
                               handleUpdateOption(opt.optionId, { recommendReason: e.target.value })
                             }
-                            className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y"
+                            className={`apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y ${
+                              isStage2Frozen ? 'opacity-80 cursor-default' : ''
+                            }`}
                           />
                         </div>
                       </article>
@@ -3103,23 +3301,39 @@ export const DesignerSopModal: React.FC = () => {
                     {SOP_STAGES.map((stage) => {
                       const conf = sopState.stageConfirmations[stage.id]
                       const confirmed = Boolean(conf?.confirmed)
+                      const gateCheck = canConfirmSopStage(sopState, stage.id)
+                      const isBlocked = !confirmed && !gateCheck.ok
                       return (
                         <button
                           key={stage.id}
                           type="button"
+                          aria-disabled={isBlocked}
+                          title={
+                            isBlocked
+                              ? gateCheck.reason
+                              : confirmed
+                                ? '点击解冻（若下游确认点已签字将同步解冻）'
+                                : '点击标记签字确认'
+                          }
                           onClick={() => toggleStageConfirmation(stage.id)}
-                          className="p-2.5 rounded-[10px] text-left cursor-pointer transition-colors"
+                          className={`p-2.5 rounded-[10px] text-left transition-colors ${
+                            isBlocked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'
+                          }`}
                           style={{
                             background: 'var(--bg-surface)',
                             border: confirmed
                               ? '1px solid rgba(16, 185, 129, 0.35)'
-                              : '1px solid var(--border-subtle)'
+                              : isBlocked
+                                ? '1px dashed var(--border-default)'
+                                : '1px solid var(--border-subtle)'
                           }}
                         >
                           <div className="flex items-center justify-between gap-1">
                             <span className="text-[11px] font-semibold truncate">{stage.gateLabel}</span>
                             {confirmed ? (
                               <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                            ) : isBlocked ? (
+                              <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                             ) : (
                               <span
                                 className="w-3.5 h-3.5 rounded-full border shrink-0"
@@ -3127,10 +3341,12 @@ export const DesignerSopModal: React.FC = () => {
                               />
                             )}
                           </div>
-                          <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                          <div className="text-[10px] mt-1 truncate" style={{ color: 'var(--text-muted)' }}>
                             {confirmed
                               ? `已确认 ${formatShortTimestamp(conf?.confirmedAt)}`
-                              : '点击标记签字确认'}
+                              : isBlocked
+                                ? '需先通过前置确认点'
+                                : '点击标记签字确认'}
                           </div>
                         </button>
                       )
@@ -3198,9 +3414,17 @@ export const DesignerSopModal: React.FC = () => {
           }}
         >
           {/* Left Stage Gate Confirmation Toggle */}
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 min-w-0">
             <button
               type="button"
+              aria-disabled={isCurrentStageBlocked}
+              title={
+                isCurrentStageBlocked
+                  ? currentStageGateCheck.reason
+                  : currentStageConfirmation?.confirmed
+                    ? '点击解冻当前确认点（若下游确认点已签字将同步解冻）'
+                    : '点击标记当前阶段签字冻结'
+              }
               onClick={() =>
                 toggleStageConfirmation(
                   activeStage,
@@ -3209,14 +3433,18 @@ export const DesignerSopModal: React.FC = () => {
                     : '设计师 / 业主'
                 )
               }
-              className={`px-3.5 py-2 rounded-[10px] text-[12px] font-semibold flex items-center gap-2 cursor-pointer transition-all border ${
+              className={`px-3.5 py-2 rounded-[10px] text-[12px] font-semibold flex items-center gap-2 transition-all border ${
                 currentStageConfirmation?.confirmed
-                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-400'
-                  : 'wb-btn-secondary'
+                  ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-700 dark:text-emerald-400 cursor-pointer'
+                  : isCurrentStageBlocked
+                    ? 'wb-btn-secondary opacity-60 border-dashed cursor-not-allowed'
+                    : 'wb-btn-secondary cursor-pointer'
               }`}
             >
               {currentStageConfirmation?.confirmed ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : isCurrentStageBlocked ? (
+                <Lock className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
               ) : (
                 <span
                   className="w-4 h-4 rounded-[4px] border shrink-0"
@@ -3231,11 +3459,17 @@ export const DesignerSopModal: React.FC = () => {
               </span>
             </button>
 
-            <span className="text-[11px] hidden md:inline" style={{ color: 'var(--text-muted)' }}>
-              {currentStageConfirmation?.confirmed
-                ? `已冻结确认${currentStageConfirmation.confirmedAt ? `（${formatShortTimestamp(currentStageConfirmation.confirmedAt)}）` : ''}`
-                : activeStageMeta.summary}
-            </span>
+            {isCurrentStageBlocked ? (
+              <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                {currentStageGateCheck.reason}
+              </span>
+            ) : (
+              <span className="text-[11px] hidden md:inline" style={{ color: 'var(--text-muted)' }}>
+                {currentStageConfirmation?.confirmed
+                  ? `已冻结确认${currentStageConfirmation.confirmedAt ? `（${formatShortTimestamp(currentStageConfirmation.confirmedAt)}）` : ''}`
+                  : activeStageMeta.summary}
+              </span>
+            )}
           </div>
 
           {/* Right Next Stage / Finish CTA */}

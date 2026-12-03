@@ -11,7 +11,8 @@ import type {
   GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, LoadSampleVillaResult,
   OpenAssetSearchRequest, PanoramaTourExportRequest, PptxDeckExportRequest, PresentationExportRequest,
   ProjectSession, RenderChannelPayload, RenderChannelType, SaveInspirationRequest,
-  SopReportExportRequest, WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
+  SopReportExportRequest, WalkthroughAssembleRequest, WalkthroughSegmentProgressEvent,
+  WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
@@ -355,43 +356,32 @@ function registerIpcHandlers(): void {
     if (!bundledDir) {
       throw new Error('未找到内置样板别墅效果图资源目录 (resources/inspiration)')
     }
-    const snapshot = await workspace.getSnapshot(session)
-    const existingNames = new Set(snapshot.assets.map((asset) => asset.name))
-    let skippedCount = 0
-    const pending: Array<{ srcPath: string; displayName: string }> = []
-
-    for (const item of SAMPLE_VILLA_RENDERS) {
-      if (existingNames.has(item.displayName)) {
-        skippedCount++
-        continue
-      }
-      const srcPath = join(bundledDir, item.sourceFile)
-      if (!existsSync(srcPath)) continue
-      pending.push({ srcPath, displayName: item.displayName })
-    }
-
-    if (pending.length === 0) {
-      return {
-        importedCount: 0,
-        skippedCount,
-        totalAssets: snapshot.assets.length
-      }
-    }
 
     const stageDir = mkdtempSync(join(tmpdir(), 'dw-sample-villa-'))
     try {
       const stagedPaths: string[] = []
-      for (const { srcPath, displayName } of pending) {
-        const stagedPath = join(stageDir, displayName)
+      for (const item of SAMPLE_VILLA_RENDERS) {
+        const srcPath = join(bundledDir, item.sourceFile)
+        if (!existsSync(srcPath)) continue
+        const stagedPath = join(stageDir, item.displayName)
         copyFileSync(srcPath, stagedPath)
         stagedPaths.push(stagedPath)
       }
-      const imported = await workspace.importFiles(stagedPaths, 'renders', session)
-      const updated = await workspace.getSnapshot(session)
+
+      if (stagedPaths.length === 0) {
+        const snapshot = await workspace.getSnapshot(session)
+        return {
+          importedCount: 0,
+          skippedCount: 0,
+          totalAssets: snapshot.assets.length
+        }
+      }
+
+      const result = await workspace.importFilesIfMissingByName(stagedPaths, 'renders', session)
       return {
-        importedCount: imported.length,
-        skippedCount,
-        totalAssets: updated.assets.length
+        importedCount: result.imported.length,
+        skippedCount: result.skippedCount,
+        totalAssets: result.totalAssets
       }
     } finally {
       try {
@@ -492,9 +482,15 @@ function registerIpcHandlers(): void {
     const commonOpts = {
       resolveProtocolBytes: resolveAssetProtocolBytes,
       toVideoPreviewUrl: toLocalVideoPreviewUrl,
-      onProgress: (progress: Parameters<NonNullable<Parameters<typeof generateSeedanceFirstLastSegment>[2]['onProgress']>>[0]) => {
+      onProgress: (ev: WalkthroughSegmentProgressEvent) => {
         if (!event.sender.isDestroyed()) {
-          event.sender.send('workspace:walkthroughProgress', progress)
+          const enriched: WalkthroughSegmentProgressEvent = {
+            ...ev,
+            projectId: session.projectId,
+            sessionId: session.sessionId,
+            clientRunId: request.clientRunId
+          }
+          event.sender.send('workspace:walkthroughProgress', enriched)
         }
       }
     }

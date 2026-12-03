@@ -249,6 +249,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   const projectSessionRef = useRef(projectSession)
   projectSessionRef.current = projectSession
   const batchRunIdRef = useRef(0)
+  const activeSegRunsRef = useRef<Map<string, string>>(new Map())
   const openRef = useRef(open)
   openRef.current = open
   const prevProjectIdRef = useRef<string | undefined>(projectSession?.projectId)
@@ -272,6 +273,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     if (prevProjectIdRef.current !== projectSession?.projectId) {
       prevProjectIdRef.current = projectSession?.projectId
       batchRunIdRef.current += 1
+      activeSegRunsRef.current.clear()
       setBatchRunning(false)
       setAssembling(false)
       const initWps = createInitialWaypoints()
@@ -286,6 +288,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
 
   useEffect(() => {
     setAssembling(false)
+    activeSegRunsRef.current.clear()
   }, [projectSession?.sessionId])
 
   // 自动同步相邻锚点 -> 首尾帧片段
@@ -344,25 +347,35 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   useEffect(() => {
     if (!open || !window.workbenchApi?.workspace?.onWalkthroughProgress) return
     return window.workbenchApi.workspace.onWalkthroughProgress((ev) => {
+      if (ev.projectId && ev.projectId !== projectSessionRef.current?.projectId) return
+      if (ev.sessionId && ev.sessionId !== projectSessionRef.current?.sessionId) return
+      if (ev.clientRunId && activeSegRunsRef.current.get(ev.segmentId) !== ev.clientRunId) return
+
       setSegments((prev) =>
-        prev.map((seg) =>
-          seg.id === ev.segmentId
-            ? {
-                ...seg,
-                status:
-                  ev.phase === 'succeeded'
-                    ? 'succeeded'
-                    : ev.phase === 'failed'
-                      ? 'failed'
-                      : 'running',
-                progressMessage: ev.message,
-                threadId: ev.threadId ?? seg.threadId,
-                runId: ev.runId ?? seg.runId,
-                webThreadLink: ev.webThreadLink ?? seg.webThreadLink,
-                error: ev.phase === 'failed' ? ev.message : undefined
-              }
-            : seg
-        )
+        prev.map((seg) => {
+          if (seg.id !== ev.segmentId) return seg
+          if (!ev.clientRunId && !activeSegRunsRef.current.has(ev.segmentId) && seg.status !== 'running') {
+            return seg
+          }
+          // 终态单调性守卫：已完成/失败/空闲片段绝不被延迟的中间态进度事件回滚为 running
+          if (seg.status !== 'running' && ev.phase !== 'succeeded' && ev.phase !== 'failed') {
+            return seg
+          }
+          return {
+            ...seg,
+            status:
+              ev.phase === 'succeeded'
+                ? 'succeeded'
+                : ev.phase === 'failed'
+                  ? 'failed'
+                  : 'running',
+            progressMessage: ev.message,
+            threadId: ev.threadId ?? seg.threadId,
+            runId: ev.runId ?? seg.runId,
+            webThreadLink: ev.webThreadLink ?? seg.webThreadLink,
+            error: ev.phase === 'failed' ? ev.message : undefined
+          }
+        })
       )
     })
   }, [open])
@@ -536,6 +549,9 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
       return
     }
 
+    const clientRunId = `wtrun_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    activeSegRunsRef.current.set(seg.id, clientRunId)
+
     setSegments((prev) =>
       prev.map((s) =>
         s.id === seg.id
@@ -560,6 +576,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
       const res = await window.workbenchApi.workspace.renderWalkthroughSegment(
         {
           segmentId: seg.id,
+          clientRunId,
           title: seg.title,
           prompt: seg.prompt,
           startImageSource: wpA.imageUrl,
@@ -575,7 +592,8 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
 
       if (
         projectSessionRef.current?.sessionId !== activeSessionId ||
-        projectSessionRef.current?.projectId !== activeProjectId
+        projectSessionRef.current?.projectId !== activeProjectId ||
+        activeSegRunsRef.current.get(seg.id) !== clientRunId
       ) {
         return
       }
@@ -605,7 +623,8 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
     } catch (err) {
       if (
         projectSessionRef.current?.sessionId !== activeSessionId ||
-        projectSessionRef.current?.projectId !== activeProjectId
+        projectSessionRef.current?.projectId !== activeProjectId ||
+        activeSegRunsRef.current.get(seg.id) !== clientRunId
       ) {
         return
       }
@@ -622,6 +641,10 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
             : s
         )
       )
+    } finally {
+      if (activeSegRunsRef.current.get(seg.id) === clientRunId) {
+        activeSegRunsRef.current.delete(seg.id)
+      }
     }
   }
 

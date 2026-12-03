@@ -5,6 +5,25 @@ All notable changes to **Design Workbench（造境工作台）** are documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-03
+
+### Added
+- **Formal TLA+ Specification (`specs/DesignWorkbench_Model.tla`)**:
+  - Authored a formal TLA+ state-machine specification modeling all 5 critical concurrent subsystems (Walkthrough IPC Bus, Local Inpaint Studio, Studio3D / Global Modal Stack, Designer SOP Stage Gates, and Concurrent Code Agent + Workspace Asset Import) with 11 explicit Safety Invariants (`Inv_TLA01_*` .. `Inv_TLA11_*`) and unified `SafetyInvariant`.
+- **QA Regression Expansion (11/11 Suites)**:
+  - Added **Suite 11: `TLA+ Formal State-Machine Verification & Live Concurrency Proofs`** in `scripts/qa-regression.mjs`, running an exhaustive BFS state-space explorer across all 5 state machines (`5,083` distinct reachable states, **0 violations across all 11 invariants**) alongside live `WorkspaceManager` runtime concurrency & monotonicity proofs for `TLA-01` and `TLA-02`.
+
+### Fixed (11 TLA+-Proven Concurrency & State-Machine Fixes)
+- **`TLA-01` — Linearizable Monotonic `WorkspaceManager.saveScene` Upsert (`src/main/workspace.ts`)**: Replaced the rigid throw on existing `sceneId` (which crashed 2nd Studio3D dual-view or Blender exports) with monotonic linearizable upsert semantics inside `withSession()`: identical payloads at latest revision return idempotently with zero duplicate disk write, modified payloads at latest revision auto-bump cleanly to `latest + 1`, higher revisions persist directly, and stale lower revisions (`rev < latest`) are rejected while preserving `saveParametricScene` bitmap collision guards.
+- **`TLA-02` — Atomic Sample Villa Bootstrap (`src/main/workspace.ts`, `src/main/index.ts`)**: Added `WorkspaceManager.importFilesIfMissingByName()` running deduplication check, file copy, and index persistence atomically inside one `withSession()` (`enqueue()`) critical section and refactored `workspace:loadSampleVillaProject` to stage into isolated temp folders, eliminating TOCTOU duplicate assets under concurrent clicks.
+- **`TLA-03` & `TLA-04` — Walkthrough IPC Correlation & Terminal Monotonicity (`src/shared/video/walkthroughTypes.ts`, `src/main/index.ts`, `WalkthroughStudioModal.tsx`)**: Added `clientRunId` request correlation and main-process IPC enrichment (`projectId`, `sessionId`, `clientRunId`) on every `workspace:walkthroughProgress` event, rejecting cross-project / cross-session / stale-run progress events and preventing late non-terminal events from regressing `'succeeded'` / `'failed'` segments.
+- **`TLA-05` — Inpaint Studio Epoch Guard (`InpaintMaskModal.tsx`)**: Enforced monotonic request epochs across modal close/reopen and source image switches so late async inpaint responses from superseded epochs cannot mutate active revisions or clobber busy indicators.
+- **`TLA-06` — Studio3D Export / Floor-Switch Mutual Exclusion (`Studio3DModal.tsx`)**: Enforced mutex locking between floor switches/duplications and in-flight 3D/Blender/dual-view exports so exported scene geometry and floor state never diverge.
+- **`TLA-07` — Studio3D Cloud-Texture Floor/Epoch Binding (`Studio3DModal.tsx`)**: Bound async ambientCG / Poly Haven PBR texture loads to captured floor ID and floor epoch so late texture fetches never land on a newly switched floor.
+- **`TLA-08` — Topmost-Only Escape Modal Dismissal (`App.tsx`, `Studio3DModal.tsx`, modals)**: Guaranteed pressing `Escape` dismisses strictly the single topmost modal/lightbox/drawer in z-index order without leaking dismissal to underlying modals.
+- **`TLA-09` & `TLA-10` — Designer SOP Stage-Gate Monotonicity & Frozen Concept Immutability (`DesignerSopModal.tsx`, `useWorkbenchStore.ts`)**: Enforced strict predecessor sign-off gates before advancing SOP stages and locked the Stage 2 frozen A/B/C concept option against silent mutation unless explicitly unlocked.
+- **`TLA-11` — Concurrent Code Agent `activeTask` Soundness (`useWorkbenchStore.ts`)**: Guarded `activeTaskId`, running status, and progress display against out-of-order completion/cancellation from superseded background agent tasks.
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

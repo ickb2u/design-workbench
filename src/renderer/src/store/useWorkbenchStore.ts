@@ -66,6 +66,66 @@ function clearToastTimer(id: string): void {
   }
 }
 
+const SOP_STAGE_ORDER: readonly SopStageId[] = [
+  'stage1-brief',
+  'stage2-concept',
+  'stage3-deepening',
+  'stage4-delivery'
+]
+
+const SOP_STAGE_SHORT_NAMES: Record<SopStageId, string> = {
+  'stage1-brief': '① 需求定向',
+  'stage2-concept': '② 概念提案',
+  'stage3-deepening': '③ 方案深化',
+  'stage4-delivery': '④ 工程落地'
+}
+
+/**
+ * 纯函数：校验 SOP 四阶段确认点前置条件（强制执行 Inv_SopStageMonotonicity）。
+ */
+export function canConfirmSopStage(
+  sopState: ProjectSopState,
+  stage: SopStageId
+): { ok: boolean; reason?: string } {
+  switch (stage) {
+    case 'stage1-brief':
+      if (!sopState.brief) {
+        return {
+          ok: false,
+          reason: '请先导入并解析客户需求调查表生成《设计任务书》，再签字冻结阶段一'
+        }
+      }
+      return { ok: true }
+    case 'stage2-concept':
+      if (
+        !sopState.stageConfirmations['stage1-brief']?.confirmed ||
+        sopState.conceptOptions.length === 0
+      ) {
+        return {
+          ok: false,
+          reason: '按 SOP 规范，须先完成「① 需求定向签字冻结」且生成概念方案后，方可冻结阶段二'
+        }
+      }
+      return { ok: true }
+    case 'stage3-deepening':
+      if (!sopState.stageConfirmations['stage2-concept']?.confirmed) {
+        return {
+          ok: false,
+          reason: '按 SOP 规范，须先完成「② 方案选定冻结」，方可确认阶段三图纸会审'
+        }
+      }
+      return { ok: true }
+    case 'stage4-delivery':
+      if (!sopState.stageConfirmations['stage3-deepening']?.confirmed) {
+        return {
+          ok: false,
+          reason: '按 SOP 规范，须先完成「③ 图纸会审与材料签字」，方可确认阶段四竣工验收'
+        }
+      }
+      return { ok: true }
+  }
+}
+
 function getSopStorageKey(projectId?: string): string {
   return `wb-sop-state-${projectId || 'default'}`
 }
@@ -78,7 +138,7 @@ function loadSopStateFromStorage(projectId?: string): ProjectSopState {
     if (!raw) return defaults
     const parsed = JSON.parse(raw) as Partial<ProjectSopState> | null
     if (!parsed || typeof parsed !== 'object') return defaults
-    return {
+    const merged: ProjectSopState = {
       ...defaults,
       ...parsed,
       stageConfirmations: {
@@ -108,6 +168,16 @@ function loadSopStateFromStorage(projectId?: string): ProjectSopState {
           ? parsed.digitalHumanScript
           : defaults.digitalHumanScript
     }
+    for (const stage of SOP_STAGE_ORDER) {
+      const conf = merged.stageConfirmations[stage]
+      if (conf?.confirmed && !canConfirmSopStage(merged, stage).ok) {
+        merged.stageConfirmations[stage] = {
+          confirmed: false,
+          ...(conf.note ? { note: conf.note } : {})
+        }
+      }
+    }
+    return merged
   } catch {
     return defaults
   }
@@ -206,6 +276,7 @@ interface WorkbenchState {
   skills: SkillSummary[]
   selectedSkillId: string
   activeTaskId: string | null
+  inFlightAgentTaskIds: string[]
   liveProgressEvents: AgentProgressEvent[]
   isRunningAgent: boolean
   pendingCodePrompt: string
@@ -242,10 +313,13 @@ interface WorkbenchState {
   /** 全局浮动 Toast 通知栈 */
   toasts: ToastItem[]
 
+  /** 客户交付中心弹窗状态（统一由 store 托管以配合 Studio3DModal 弹层仲裁） */
+  deliveryModalOpen: boolean
   /** 全流程设计师 SOP 工作台弹窗与持久化状态 */
   sopModalOpen: boolean
   sopState: ProjectSopState
 
+  setDeliveryModalOpen: (open: boolean) => void
   setSopModalOpen: (open: boolean) => void
   setSopState: (updater: ProjectSopState | ((prev: ProjectSopState) => ProjectSopState)) => void
   parseAndSaveQuestionnaire: (rawText: string) => DesignBriefIR
@@ -255,7 +329,7 @@ interface WorkbenchState {
     stage: SopStageId,
     confirmedByOrMeta?: string | { confirmedBy?: string; note?: string },
     note?: string
-  ) => void
+  ) => boolean
   setBaseCadPlanUrl: (url?: string) => void
   setConceptOptions: (
     options: ConceptOptionItem[] | ((prev: ConceptOptionItem[]) => ConceptOptionItem[])
@@ -381,9 +455,11 @@ function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
     activeStudioNodeId: null,
     inpaintModal: { open: false },
     compareLightbox: { open: false },
+    deliveryModalOpen: false,
     sopModalOpen: false,
     sopState: loadSopStateFromStorage(project.projectId),
     activeTaskId: null,
+    inFlightAgentTaskIds: [],
     liveProgressEvents: [],
     assets,
     nodes: restoredNodes,
@@ -426,6 +502,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   skills: [],
   selectedSkillId: '',
   activeTaskId: null,
+  inFlightAgentTaskIds: [],
   liveProgressEvents: [],
   isRunningAgent: false,
   pendingCodePrompt: '',
@@ -450,9 +527,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
   })(),
   toasts: [],
+  deliveryModalOpen: false,
   sopModalOpen: false,
   sopState: loadSopStateFromStorage(undefined),
 
+  setDeliveryModalOpen: (open) => set({ deliveryModalOpen: open }),
   setSopModalOpen: (open) => set({ sopModalOpen: open }),
 
   setSopState: (updater) => {
@@ -469,6 +548,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   parseAndSaveQuestionnaire: (rawText) => {
+    const current = get().sopState
+    if (current.stageConfirmations['stage1-brief']?.confirmed && current.brief) {
+      get().pushToast({
+        kind: 'warning',
+        title: '阶段一任务书已签字冻结',
+        detail: '请先点击「解冻任务书」再重新解析问卷。'
+      })
+      return current.brief
+    }
     const brief = parseQuestionnaireToBrief(rawText)
     get().setSopState((prev) => ({
       ...prev,
@@ -504,30 +592,87 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       typeof confirmedByOrMeta === 'object' && confirmedByOrMeta !== null
         ? confirmedByOrMeta
         : { confirmedBy: confirmedByOrMeta, note: noteArg }
-    get().setSopState((prev) => {
-      const existing = prev.stageConfirmations[stage] ?? { confirmed: false }
-      const nextConfirmed = !existing.confirmed
-      return {
-        ...prev,
-        stageConfirmations: {
-          ...prev.stageConfirmations,
-          [stage]: nextConfirmed
-            ? {
-                confirmed: true,
-                confirmedAt: new Date().toISOString(),
-                confirmedBy: meta.confirmedBy ?? existing.confirmedBy ?? prev.brief?.clientName ?? '业主/主案',
-                note: meta.note ?? existing.note
-              }
-            : {
-                confirmed: false,
-                note: meta.note ?? existing.note
-              }
+    const prev = get().sopState
+    const existing = prev.stageConfirmations[stage] ?? { confirmed: false }
+    const nextConfirmed = !existing.confirmed
+
+    if (nextConfirmed) {
+      const check = canConfirmSopStage(prev, stage)
+      if (!check.ok) {
+        get().pushToast({
+          kind: 'warning',
+          title: '前置确认点未通过',
+          detail: check.reason
+        })
+        return false
+      }
+      get().setSopState((current) => {
+        const curExisting = current.stageConfirmations[stage] ?? { confirmed: false }
+        return {
+          ...current,
+          stageConfirmations: {
+            ...current.stageConfirmations,
+            [stage]: {
+              confirmed: true,
+              confirmedAt: new Date().toISOString(),
+              confirmedBy: meta.confirmedBy ?? curExisting.confirmedBy ?? current.brief?.clientName ?? '业主/主案',
+              note: meta.note ?? curExisting.note
+            }
+          }
+        }
+      })
+      return true
+    }
+
+    const stageIdx = SOP_STAGE_ORDER.indexOf(stage)
+    const downstreamStages = stageIdx >= 0 ? SOP_STAGE_ORDER.slice(stageIdx + 1) : []
+    const cascadedStages = downstreamStages.filter((s) => Boolean(prev.stageConfirmations[s]?.confirmed))
+
+    get().setSopState((current) => {
+      const curExisting = current.stageConfirmations[stage] ?? { confirmed: false }
+      const nextConfirmations = {
+        ...current.stageConfirmations,
+        [stage]: {
+          confirmed: false,
+          note: meta.note ?? curExisting.note
         }
       }
+      for (const downStage of downstreamStages) {
+        const downConf = current.stageConfirmations[downStage]
+        if (downConf?.confirmed) {
+          nextConfirmations[downStage] = {
+            confirmed: false,
+            ...(downConf.note ? { note: downConf.note } : {})
+          }
+        }
+      }
+      return {
+        ...current,
+        stageConfirmations: nextConfirmations
+      }
     })
+
+    if (cascadedStages.length > 0) {
+      const names = cascadedStages.map((s) => SOP_STAGE_SHORT_NAMES[s]).join('、')
+      get().pushToast({
+        kind: 'info',
+        title: `已解冻${SOP_STAGE_SHORT_NAMES[stage]}并联动解冻下游确认点`,
+        detail: `按 SOP 阶段单调性规范，已同步解除下游确认状态：${names}`
+      })
+    }
+
+    return true
   },
 
   setBaseCadPlanUrl: (url) => {
+    if (get().sopState.stageConfirmations['stage2-concept']?.confirmed) {
+      get().pushToast({
+        kind: 'warning',
+        title: '阶段二方案已冻结',
+        detail: '请先点击「解冻方案」或登记为阶段四「变更签证」后再调整。'
+      })
+      return
+    }
     get().setSopState((prev) => ({
       ...prev,
       baseCadPlanUrl: url || undefined
@@ -535,6 +680,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   },
 
   setConceptOptions: (options) => {
+    if (get().sopState.stageConfirmations['stage2-concept']?.confirmed) {
+      get().pushToast({
+        kind: 'warning',
+        title: '阶段二方案已冻结',
+        detail: '请先点击「解冻方案」或登记为阶段四「变更签证」后再调整。'
+      })
+      return
+    }
     get().setSopState((prev) => ({
       ...prev,
       conceptOptions: typeof options === 'function' ? options(prev.conceptOptions) : options
@@ -959,10 +1112,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     const effectivePrompt = activeBible
       ? `${promptWithRedlines}\n\n[已锁定项目风格圣经 · ${activeBible.nameZh}] 主木饰面：${activeBible.primaryWood}；主石材：${activeBible.primaryStone}；金属：${activeBible.metalAccent}；灯光：${activeBible.lightingKelvin}；禁忌：${activeBible.forbidden}。`
       : promptWithRedlines
-    const taskId = `task_${Date.now().toString(36)}`
+    const taskId = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     const effectiveSkill = skill || selectedSkillId || undefined
     const userMsg: AgentMessage = {
-      id: `msg_u_${Date.now()}`,
+      id: `msg_u_${Date.now()}_${taskId.slice(-4)}`,
       role: 'user',
       content: trimmed,
       skill: effectiveSkill,
@@ -970,6 +1123,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
     set((s) => ({
       messages: [...s.messages, userMsg],
+      inFlightAgentTaskIds: [...s.inFlightAgentTaskIds, taskId],
       isRunningAgent: true,
       activeTaskId: taskId,
       liveProgressEvents: [],
@@ -999,7 +1153,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
       if (get().projectSession !== projectSession) return
       const assistantMsg: AgentMessage = {
-        id: `msg_a_${Date.now()}`,
+        id: `msg_a_${Date.now()}_${taskId.slice(-4)}`,
         role: 'assistant',
         content: res.summary,
         loadedSkills: res.loadedSkills,
@@ -1019,28 +1173,36 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         createdAt: new Date().toISOString()
       }))
 
-      set((s) => ({
-        messages: [...s.messages, assistantMsg],
-        assets: [...newAssets, ...s.assets],
-        isRunningAgent: false,
-        activeTaskId: null
-      }))
+      set((s) => {
+        const remaining = s.inFlightAgentTaskIds.filter((id) => id !== taskId)
+        return {
+          messages: [...s.messages, assistantMsg],
+          assets: [...newAssets, ...s.assets],
+          inFlightAgentTaskIds: remaining,
+          isRunningAgent: remaining.length > 0,
+          activeTaskId: remaining.length > 0 ? remaining[remaining.length - 1] : null
+        }
+      })
     } catch (err) {
       if (get().projectSession === projectSession) {
         const errMsg = err instanceof Error ? err.message : String(err)
-        set((s) => ({
-          messages: [
-            ...s.messages,
-            {
-              id: `msg_err_${Date.now()}`,
-              role: 'assistant',
-              content: `任务已中止或执行失败：${errMsg}`,
-              createdAt: new Date().toISOString()
-            }
-          ],
-          isRunningAgent: false,
-          activeTaskId: null
-        }))
+        set((s) => {
+          const remaining = s.inFlightAgentTaskIds.filter((id) => id !== taskId)
+          return {
+            messages: [
+              ...s.messages,
+              {
+                id: `msg_err_${Date.now()}_${taskId.slice(-4)}`,
+                role: 'assistant',
+                content: `任务已中止或执行失败：${errMsg}`,
+                createdAt: new Date().toISOString()
+              }
+            ],
+            inFlightAgentTaskIds: remaining,
+            isRunningAgent: remaining.length > 0,
+            activeTaskId: remaining.length > 0 ? remaining[remaining.length - 1] : null
+          }
+        })
       }
     }
   },

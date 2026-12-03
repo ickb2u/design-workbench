@@ -43,12 +43,13 @@ export const App: React.FC = () => {
     compareLightbox,
     openCompareLightbox,
     closeCompareLightbox,
+    deliveryModalOpen,
+    setDeliveryModalOpen,
     sopModalOpen,
     setSopModalOpen,
     initWorkspace
   } = useWorkbenchStore()
   const { session, logout } = useAuthStore()
-  const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [integratedOpen, setIntegratedOpen] = useState(false)
   const [walkthroughOpen, setWalkthroughOpen] = useState(false)
   const [outputsOpen, setOutputsOpen] = useState(false)
@@ -100,8 +101,8 @@ export const App: React.FC = () => {
         closeCompareLightbox()
       } else if (inpaintModal.open) {
         closeInpaintStudio()
-      } else if (deliveryOpen) {
-        setDeliveryOpen(false)
+      } else if (deliveryModalOpen) {
+        setDeliveryModalOpen(false)
       } else if (sopModalOpen) {
         setSopModalOpen(false)
       } else if (skinMenuOpen) {
@@ -124,7 +125,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, deliveryOpen, sopModalOpen, setSopModalOpen, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, outputsOpen, setSettingsOpen])
+  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, deliveryModalOpen, setDeliveryModalOpen, sopModalOpen, setSopModalOpen, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, outputsOpen, setSettingsOpen])
 
   // 窗口缩放时自动重算换肤弹出菜单锚点
   useEffect(() => {
@@ -239,7 +240,7 @@ export const App: React.FC = () => {
               <span>成果库</span>
             </button>
             <button
-              onClick={() => setDeliveryOpen(true)}
+              onClick={() => setDeliveryModalOpen(true)}
               className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer"
               title="客户交付中心：一键导出可编辑 PPTX / 带公式 Excel 报价单 / 离线 720° VR 全景漫游"
             >
@@ -383,7 +384,7 @@ export const App: React.FC = () => {
       <ImageCompareLightboxModal />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} initialTab={assetHubTab} onClose={() => setAssetPackOpen(false)} />
-      <DeliveryExportModal open={deliveryOpen} onClose={() => setDeliveryOpen(false)} />
+      <DeliveryExportModal open={deliveryModalOpen} onClose={() => setDeliveryModalOpen(false)} />
       <DesignerSopModal />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />
       <OnboardingGuideModal
