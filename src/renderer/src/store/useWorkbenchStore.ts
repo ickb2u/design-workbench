@@ -24,6 +24,7 @@ import type {
   AgentProgressEvent,
   InpaintBlendMode,
   InpaintTaskMode,
+  LoadSampleVillaResult,
   LocalAsset,
   ProjectSession,
   ProjectSnapshot,
@@ -32,7 +33,24 @@ import type {
 import type { RenderBundleRef, SceneRef } from '../../../shared/sceneContract'
 import { checkTypedConnection } from '../utils/portRegistry'
 
+export interface ToastItem {
+  id: string
+  kind: 'success' | 'info' | 'warning' | 'error'
+  title: string
+  detail?: string
+}
+
 let unsubscribeAgentProgress: (() => void) | null = null
+const toastTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let toastSeq = 0
+
+function clearToastTimer(id: string): void {
+  const timer = toastTimers.get(id)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    toastTimers.delete(id)
+  }
+}
 
 const INITIAL_NODES: Node[] = [
   {
@@ -151,6 +169,12 @@ interface WorkbenchState {
   }
   /** 成果审图状态标记（初稿 / 候选 / 定稿） */
   assetStatuses: Record<string, 'draft' | 'candidate' | 'approved'>
+  /** 全局浮动 Toast 通知栈 */
+  toasts: ToastItem[]
+
+  pushToast: (toast: Omit<ToastItem, 'id'>, durationMs?: number) => void
+  dismissToast: (id: string) => void
+  loadSampleVillaProject: () => Promise<LoadSampleVillaResult | null>
 
   setActiveStyleBibleId: (id: string | null) => void
   openInpaintStudio: (payload?: {
@@ -317,6 +341,78 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       return {}
     }
   })(),
+  toasts: [],
+
+  pushToast: (toast, durationMs = 3400) => {
+    const id = `toast_${Date.now()}_${++toastSeq}`
+    const item: ToastItem = { ...toast, id }
+    set((s) => {
+      const next = [...s.toasts, item]
+      if (next.length > 4) {
+        const overflow = next.slice(0, next.length - 4)
+        for (const evicted of overflow) {
+          clearToastTimer(evicted.id)
+        }
+        return { toasts: next.slice(next.length - 4) }
+      }
+      return { toasts: next }
+    })
+    if (durationMs > 0 && Number.isFinite(durationMs)) {
+      const timer = setTimeout(() => {
+        toastTimers.delete(id)
+        get().dismissToast(id)
+      }, durationMs)
+      toastTimers.set(id, timer)
+    }
+  },
+
+  dismissToast: (id) => {
+    clearToastTimer(id)
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
+
+  loadSampleVillaProject: async () => {
+    const { projectSession, pushToast } = get()
+    if (!window.workbenchApi?.workspace?.loadSampleVillaProject || !projectSession) {
+      pushToast({
+        kind: 'warning',
+        title: '请在桌面端工作区中载入示例别墅全案',
+        detail: '当前处于浏览器预览模式或尚未初始化本地项目会话。'
+      })
+      return null
+    }
+    try {
+      const res = await window.workbenchApi.workspace.loadSampleVillaProject(projectSession)
+      if (get().projectSession !== projectSession) return null
+      await get().refreshProjectSnapshot()
+      if (get().projectSession !== projectSession) return null
+      if (!get().activeStyleBibleId) {
+        const defaultBibleId = STYLE_BIBLE_PRESETS[0]?.id ?? 'bible-italian-hk-luxury'
+        get().setActiveStyleBibleId(defaultBibleId)
+      }
+      if (res.importedCount > 0) {
+        get().pushToast({
+          kind: 'success',
+          title: `已载入 ${res.importedCount} 张示例别墅全案实景图`,
+          detail: '已同步至资产树与成果库，可即刻体验局部重绘、拉杆对比与全案交付'
+        })
+      } else {
+        get().pushToast({
+          kind: 'success',
+          title: '示例别墅实景图已在当前项目中就绪',
+          detail: `当前项目共 ${res.totalAssets} 项资产，可直接审图、重绘或导出交付包`
+        })
+      }
+      return res
+    } catch (err) {
+      get().pushToast({
+        kind: 'error',
+        title: '载入示例别墅全案失败',
+        detail: err instanceof Error ? err.message : String(err)
+      })
+      return null
+    }
+  },
 
   setActiveStyleBibleId: (id) => {
     try {

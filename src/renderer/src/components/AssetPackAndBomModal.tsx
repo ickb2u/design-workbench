@@ -105,7 +105,8 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
     openInpaintStudio,
     openCompareLightbox,
     setActiveStyleBibleId,
-    assets
+    assets,
+    pushToast
   } = useWorkbenchStore()
 
   const [tab, setTab] = useState<AssetHubTab>(initialTab || 'inspiration')
@@ -341,6 +342,11 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
       setInspirations((prev) => [added, ...prev])
       setShowSaveDrawer(false)
       setSaveTitle('')
+      pushToast({
+        kind: 'success',
+        title: `已收藏至团队灵感库「${added.title}」`,
+        detail: `${added.roomCategory} · ${added.styleLabel}`
+      })
     } catch (err) {
       setSaveInspError(err instanceof Error ? err.message : '保存成片至灵感库失败，请重试。')
     } finally {
@@ -624,6 +630,11 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                           <button
                             onClick={() => {
                               setActiveStyleBibleId(item.styleBibleId)
+                              pushToast({
+                                kind: 'success',
+                                title: `已启动「${item.title}」一键做同款`,
+                                detail: `已锁定「${item.styleLabel}」风格 DNA 并派发至智能体`
+                              })
                               onClose()
                               sendCodePrompt(item.replicatePrompt)
                             }}

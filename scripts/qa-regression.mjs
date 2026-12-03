@@ -1,0 +1,955 @@
+#!/usr/bin/env node
+/**
+ * Design Workbench — Permanent Automated Backend QA Regression Suite
+ *
+ * Zero-network, self-contained Node regression tests that bundle real TypeScript
+ * backend modules with local esbuild into os.tmpdir() and clean up all temp dirs.
+ *
+ * Run via: npm test  (or: node scripts/qa-regression.mjs)
+ */
+
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import vm from 'node:vm'
+import { deflateSync } from 'node:zlib'
+import { build } from 'esbuild'
+import ExcelJS from 'exceljs'
+import JSZip from 'jszip'
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = dirname(__filename)
+const ROOT = resolve(__dirname, '..')
+const rootRequire = createRequire(join(ROOT, 'package.json'))
+
+// Minimal valid 1x1 WebP image (38 bytes, RIFF...WEBP VP8L)
+const VALID_1X1_WEBP_BYTES = Buffer.from(
+  'UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=',
+  'base64'
+)
+
+// CRC32 lookup table for pure-Node PNG encoding (zero external dependencies)
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    }
+    table[n] = c >>> 0
+  }
+  return table
+})()
+
+function crc32(buf) {
+  let c = 0xffffffff
+  for (let i = 0; i < buf.length; i++) {
+    c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  }
+  return (c ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type, data) {
+  const typeBuf = Buffer.from(type, 'ascii')
+  const lenBuf = Buffer.alloc(4)
+  lenBuf.writeUInt32BE(data.length, 0)
+  const crcBuf = Buffer.alloc(4)
+  crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0)
+  return Buffer.concat([lenBuf, typeBuf, data, crcBuf])
+}
+
+/** Generate a 100% spec-compliant RGB PNG buffer of exact pixel dimensions */
+function createSolidPng(width, height, r = 212, g = 180, b = 131) {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = 8 // bit depth
+  ihdr[9] = 2 // color type: RGB
+  ihdr[10] = 0
+  ihdr[11] = 0
+  ihdr[12] = 0
+
+  const rowLen = 1 + width * 3
+  const raw = Buffer.alloc(rowLen * height)
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * rowLen
+    raw[rowOff] = 0 // filter: None
+    for (let x = 0; x < width; x++) {
+      const px = rowOff + 1 + x * 3
+      raw[px] = r
+      raw[px + 1] = g
+      raw[px + 2] = b
+    }
+  }
+  const idat = deflateSync(raw)
+  return Buffer.concat([
+    sig,
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', idat),
+    pngChunk('IEND', Buffer.alloc(0))
+  ])
+}
+
+/** Detect local ffmpeg binary matching safeHttpsImageFetch search order */
+function findFfmpegInEnv() {
+  const binName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  const pathDirs = (process.env.PATH || '').split(delimiter).filter(Boolean)
+  const candidates = [
+    ...pathDirs.map((dir) => join(dir, binName)),
+    '/opt/homebrew/bin/ffmpeg',
+    '/usr/local/bin/ffmpeg',
+    '/usr/bin/ffmpeg'
+  ]
+  for (const p of candidates) {
+    try {
+      if (existsSync(p) && statSync(p).isFile()) {
+        const probe = spawnSync(p, ['-version'], { timeout: 5000, stdio: 'ignore' })
+        if (!probe.error && probe.status === 0) return p
+      }
+    } catch {
+      // ignore inaccessible candidate
+    }
+  }
+  return null
+}
+
+/** Recursively check whether any directory matches a predicate */
+function findDirsMatching(rootDir, predicate) {
+  const matches = []
+  if (!existsSync(rootDir)) return matches
+  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+    const fullPath = join(rootDir, entry.name)
+    if (entry.isDirectory()) {
+      if (predicate(entry.name, fullPath)) matches.push(fullPath)
+      matches.push(...findDirsMatching(fullPath, predicate))
+    }
+  }
+  return matches
+}
+
+/** Stub Electron module for headless Node CI runs (where ELECTRON_SKIP_BINARY_DOWNLOAD=1) */
+const electronStubPlugin = {
+  name: 'electron-stub',
+  setup(buildApi) {
+    buildApi.onResolve({ filter: /^electron$/ }, () => ({
+      path: 'electron',
+      namespace: 'electron-stub'
+    }))
+    buildApi.onLoad({ filter: /.*/, namespace: 'electron-stub' }, () => ({
+      contents: `
+        export const nativeImage = {
+          createFromBuffer: () => ({
+            isEmpty: () => true,
+            getSize: () => ({ width: 0, height: 0 }),
+            toPNG: () => Buffer.alloc(0),
+            toJPEG: () => Buffer.alloc(0),
+            resize: () => ({ toJPEG: () => Buffer.alloc(0) })
+          }),
+          createEmpty: () => ({ isEmpty: () => true })
+        };
+        export default { nativeImage };
+      `,
+      loader: 'js'
+    }))
+  }
+}
+
+/** Resolve external npm packages to absolute file:// URLs so bundles in os.tmpdir() load cleanly */
+const resolveRepoPackagesPlugin = {
+  name: 'resolve-repo-packages',
+  setup(buildApi) {
+    buildApi.onResolve({ filter: /^[^./]/ }, (args) => {
+      if (args.path === 'electron' || args.path.startsWith('node:') || isAbsolute(args.path)) return null
+      try {
+        const resolved = rootRequire.resolve(args.path)
+        return { path: pathToFileURL(resolved).href, external: true }
+      } catch {
+        return { path: args.path, external: true }
+      }
+    })
+  }
+}
+
+async function bundleTsModule(bundleDir, relEntryPath, outName) {
+  const outPath = join(bundleDir, `${outName}.mjs`)
+  await build({
+    entryPoints: [join(ROOT, relEntryPath)],
+    outfile: outPath,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node20',
+    plugins: [electronStubPlugin, resolveRepoPackagesPlugin],
+    logLevel: 'silent'
+  })
+  return import(pathToFileURL(outPath).href)
+}
+
+/** Create a minimal non-WebGL browser DOM sandbox for running panoramaTourBuilder script in Node VM */
+function createNonWebGlPanoramaSandbox() {
+  function makeClassList(el) {
+    return {
+      add: (c) => {
+        el._classes.add(c)
+      },
+      remove: (c) => {
+        el._classes.delete(c)
+      },
+      toggle: (c, force) => {
+        const shouldHave = force === undefined ? !el._classes.has(c) : Boolean(force)
+        if (shouldHave) el._classes.add(c)
+        else el._classes.delete(c)
+        return shouldHave
+      },
+      contains: (c) => el._classes.has(c)
+    }
+  }
+
+  function makeElement(tagName, id = '') {
+    const listeners = new Map()
+    const el = {
+      tagName: tagName.toUpperCase(),
+      id,
+      _classes: new Set(),
+      _className: '',
+      get className() {
+        return this._className
+      },
+      set className(val) {
+        this._className = String(val)
+        this._classes = new Set(String(val).split(/\s+/).filter(Boolean))
+      },
+      style: {},
+      textContent: '',
+      title: '',
+      src: '',
+      alt: '',
+      width: 0,
+      height: 0,
+      children: [],
+      onclick: null,
+      appendChild(child) {
+        this.children.push(child)
+        return child
+      },
+      querySelectorAll(selector) {
+        const cls = selector.startsWith('.') ? selector.slice(1) : null
+        const out = []
+        const walk = (node) => {
+          for (const ch of node.children) {
+            if (cls && ch._classes.has(cls)) out.push(ch)
+            walk(ch)
+          }
+        }
+        walk(this)
+        return out
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, [])
+        listeners.get(type).push(fn)
+      },
+      dispatch(type, eventObj) {
+        for (const fn of listeners.get(type) || []) {
+          fn(eventObj)
+        }
+      },
+      setPointerCapture() {},
+      getContext() {
+        // Explicitly simulate an environment where WebGL is unavailable
+        return null
+      }
+    }
+    el.classList = makeClassList(el)
+    return el
+  }
+
+  const elements = {
+    stage: makeElement('canvas', 'stage'),
+    stage2d: makeElement('div', 'stage2d'),
+    stage2dImg: makeElement('img', 'stage2dImg'),
+    errorBanner: makeElement('div', 'errorBanner'),
+    roomStrip: makeElement('div', 'roomStrip'),
+    minimapBody: makeElement('div', 'minimapBody'),
+    roomSubtitle: makeElement('div', 'roomSubtitle'),
+    modeBadge: makeElement('div', 'modeBadge'),
+    btnAuto: makeElement('button', 'btnAuto'),
+    btnReset: makeElement('button', 'btnReset'),
+    btnFull: makeElement('button', 'btnFull'),
+    roomCount: makeElement('span', 'roomCount')
+  }
+
+  const windowListeners = new Map()
+  const mockWindow = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    devicePixelRatio: 1,
+    addEventListener(type, fn) {
+      if (!windowListeners.has(type)) windowListeners.set(type, [])
+      windowListeners.get(type).push(fn)
+    }
+  }
+
+  const mockDocument = {
+    fullscreenElement: null,
+    documentElement: { requestFullscreen: () => {} },
+    exitFullscreen: () => {},
+    getElementById(id) {
+      return elements[id] || makeElement('div', id)
+    },
+    createElement(tag) {
+      return makeElement(tag)
+    }
+  }
+
+  class MockImage {
+    constructor() {
+      this.naturalWidth = 1600
+      this.naturalHeight = 900
+      this.onload = null
+      this.onerror = null
+      this._src = ''
+    }
+    set src(val) {
+      this._src = val
+      if (typeof this.onload === 'function') {
+        this.onload()
+      }
+    }
+    get src() {
+      return this._src
+    }
+  }
+
+  let rafCount = 0
+  const rafQueue = []
+  const requestAnimationFrame = (cb) => {
+    rafQueue.push(cb)
+    if (rafCount < 2) {
+      rafCount++
+      const fn = rafQueue.shift()
+      if (fn) fn(16 * rafCount)
+    }
+    return rafCount
+  }
+
+  const sandbox = {
+    window: mockWindow,
+    document: mockDocument,
+    Image: MockImage,
+    Float32Array,
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    requestAnimationFrame,
+    console
+  }
+
+  return { sandbox, elements, mockWindow }
+}
+
+// ============================================================================
+// Main Test Runner
+// ============================================================================
+
+async function main() {
+  const workRoot = mkdtempSync(join(tmpdir(), 'dw-qa-regression-'))
+  const bundleDir = join(workRoot, 'bundles')
+  const fixtureDir = join(workRoot, 'fixtures')
+  mkdirSync(bundleDir, { recursive: true })
+  mkdirSync(fixtureDir, { recursive: true })
+
+  const results = []
+  const runSuite = async (name, fn) => {
+    const start = Date.now()
+    try {
+      const detail = await fn()
+      const ms = Date.now() - start
+      results.push({ name, passed: true, ms, detail })
+      console.log(`  PASS  ${name} (${ms}ms)${detail ? ` — ${detail}` : ''}`)
+    } catch (error) {
+      const ms = Date.now() - start
+      results.push({ name, passed: false, ms, error })
+      console.error(`  FAIL  ${name} (${ms}ms)`)
+      console.error(`        ${error instanceof Error ? error.stack || error.message : String(error)}`)
+    }
+  }
+
+  console.log('\nDesign Workbench — Automated QA Regression Suite\n')
+
+  try {
+    // Bundle all backend TypeScript modules under test in parallel
+    const [
+      safeFetchMod,
+      pptxMod,
+      excelMod,
+      htmlDeckMod,
+      panoMod,
+      bomMod,
+      openAssetMod,
+      workspaceMod,
+      nlSceneMod
+    ] = await Promise.all([
+      bundleTsModule(bundleDir, 'src/main/security/safeHttpsImageFetch.ts', 'safeHttpsImageFetch'),
+      bundleTsModule(bundleDir, 'src/main/presentation/pptxDeckBuilder.ts', 'pptxDeckBuilder'),
+      bundleTsModule(bundleDir, 'src/main/cad/excelQuoteBuilder.ts', 'excelQuoteBuilder'),
+      bundleTsModule(bundleDir, 'src/main/presentation/htmlDeckBuilder.ts', 'htmlDeckBuilder'),
+      bundleTsModule(bundleDir, 'src/main/presentation/panoramaTourBuilder.ts', 'panoramaTourBuilder'),
+      bundleTsModule(bundleDir, 'src/main/cad/bomMepGenerator.ts', 'bomMepGenerator'),
+      bundleTsModule(bundleDir, 'src/main/assets/openAssetClient.ts', 'openAssetClient'),
+      bundleTsModule(bundleDir, 'src/main/workspace.ts', 'workspace'),
+      bundleTsModule(bundleDir, 'src/shared/geometry/nlSceneGenerator.ts', 'nlSceneGenerator')
+    ])
+
+    // Prepare reusable valid PNG fixtures (landscape 800x400, portrait 400x800, plain text)
+    const landscapePng = createSolidPng(800, 400, 46, 54, 68)
+    const portraitPng = createSolidPng(400, 800, 212, 180, 131)
+    const landscapePngPath = join(fixtureDir, 'landscape_800x400.png')
+    const portraitPngPath = join(fixtureDir, 'portrait_400x800.png')
+    const fakeTxtPath = join(fixtureDir, 'not-an-image.txt')
+    writeFileSync(landscapePngPath, landscapePng)
+    writeFileSync(portraitPngPath, portraitPng)
+    writeFileSync(fakeTxtPath, 'SECRET_PLAINTEXT_SHOULD_NOT_EMBED\nThis is plain text, not an image.', 'utf-8')
+
+    // -----------------------------------------------------------------------
+    // 1. safeHttpsImageFetch: 18 SSRF vectors, magic bytes, FFmpeg WebP->PNG
+    // -----------------------------------------------------------------------
+    await runSuite('1. safeHttpsImageFetch (18 SSRF vectors + magic bytes + FFmpeg WebP->PNG)', async () => {
+      const ssrfVectors = [
+        'https://[::ffff:127.0.0.1]/img.png',
+        'https://[::ffff:169.254.169.254]/latest/meta-data/',
+        'https://[::1]/img.png',
+        'https://[::]/img.png',
+        'https://[fe80::1]/img.png',
+        'https://[fc00::1]/img.png',
+        'https://[64:ff9b::10.0.0.1]/img.png',
+        'https://[2002:7f00:0001::1]/img.png',
+        'https://169.254.169.254/latest/meta-data/',
+        'https://10.0.0.1/internal.png',
+        'https://172.16.0.1/internal.png',
+        'https://192.168.1.1/router.png',
+        'https://127.0.0.1/local.png',
+        'https://100.64.0.1/cgnat.png',
+        'https://localhost/secret.png',
+        'https://metadata.google.internal/computeMetadata/v1/',
+        'http://93.184.216.34/insecure.png',
+        'https://93.184.216.34:8443/alt-port.png'
+      ]
+      assert.equal(ssrfVectors.length, 18)
+
+      for (const vector of ssrfVectors) {
+        await assert.rejects(
+          () => safeFetchMod.assertSafePublicHttpsUrl(vector),
+          `Expected SSRF vector to be blocked: ${vector}`
+        )
+      }
+
+      // Public IPv4 literal over HTTPS:443 must pass without DNS lookup
+      const allowedUrl = await safeFetchMod.assertSafePublicHttpsUrl('https://93.184.216.34/public.png')
+      assert.equal(allowedUrl.hostname, '93.184.216.34')
+
+      // Magic-byte MIME detection
+      assert.equal(safeFetchMod.detectImageMimeFromMagic(landscapePng), 'image/png')
+      assert.equal(
+        safeFetchMod.detectImageMimeFromMagic(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10])),
+        'image/jpeg'
+      )
+      assert.equal(safeFetchMod.detectImageMimeFromMagic(VALID_1X1_WEBP_BYTES), 'image/webp')
+      assert.equal(
+        safeFetchMod.detectImageMimeFromMagic(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')),
+        'image/svg+xml'
+      )
+      assert.equal(
+        safeFetchMod.detectImageMimeFromMagic(Buffer.from('<?xml version="1.0"?><svg></svg>')),
+        'image/svg+xml'
+      )
+      // Plain text, HTML & empty buffers must be rejected
+      assert.equal(safeFetchMod.detectImageMimeFromMagic(readFileSync(fakeTxtPath)), null)
+      assert.equal(safeFetchMod.detectImageMimeFromMagic(Buffer.from('<!doctype html><html></html>')), null)
+      assert.equal(safeFetchMod.detectImageMimeFromMagic(Buffer.alloc(0)), null)
+
+      // Real FFmpeg WebP -> PNG transcode if ffmpeg is available in PATH
+      const ffmpegPath = findFfmpegInEnv()
+      let ffmpegNote = 'ffmpeg not in PATH (skipped live transcode)'
+      if (ffmpegPath) {
+        const pngOut = safeFetchMod.transcodeWebpToPngViaFfmpeg(VALID_1X1_WEBP_BYTES)
+        assert.ok(Buffer.isBuffer(pngOut) && pngOut.length > 24, 'Expected valid PNG output from FFmpeg WebP transcode')
+        assert.equal(safeFetchMod.detectImageMimeFromMagic(pngOut), 'image/png')
+        assert.equal(pngOut.readUInt32BE(16), 1)
+        assert.equal(pngOut.readUInt32BE(20), 1)
+        ffmpegNote = `FFmpeg WebP->PNG verified (${pngOut.length} bytes)`
+      }
+      // Invalid input always returns null
+      assert.equal(safeFetchMod.transcodeWebpToPngViaFfmpeg(Buffer.from('plain text')), null)
+
+      return `18/18 SSRF blocked, 5 magic checks passed, ${ffmpegNote}`
+    })
+
+    // -----------------------------------------------------------------------
+    // 2. pptxDeckBuilder: Obsidian & Ivory, aspect ratio, areaM2, zero undefined
+    // -----------------------------------------------------------------------
+    await runSuite('2. pptxDeckBuilder (Obsidian/Ivory themes + aspect preservation + areaM2 + Chinese title)', async () => {
+      const pptxProjectDir = join(workRoot, 'proj-pptx')
+
+      // 2a. Obsidian theme with portrait + landscape PNGs and Chinese title
+      const obsRes = await pptxMod.exportEditablePptxDeck(
+        {
+          projectTitle: '上海云麓别墅全案提案',
+          theme: 'obsidian',
+          areaM2: 240,
+          renders: [
+            { title: '客厅横厅全景', url: landscapePngPath, roomTag: '会客厅' },
+            { title: '挑高玄关竖构图', url: portraitPngPath, roomTag: '入户玄关' }
+          ]
+        },
+        pptxProjectDir
+      )
+      assert.equal(obsRes.theme, 'obsidian')
+      assert.equal(obsRes.slideCount, 5)
+      assert.ok(obsRes.bytes > 1000)
+      assert.ok(obsRes.pptxPath.includes('上海云麓别墅全案提案'))
+
+      const obsZip = await JSZip.loadAsync(readFileSync(obsRes.pptxPath))
+      const slideNames = Object.keys(obsZip.files)
+        .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
+        .sort()
+      assert.equal(slideNames.length, 5)
+
+      const slideXmls = {}
+      for (const sName of slideNames) {
+        const xml = await obsZip.files[sName].async('string')
+        assert.equal(xml.includes('undefined'), false, `${sName} must not contain "undefined"`)
+        slideXmls[sName] = xml
+      }
+      assert.ok(slideXmls['ppt/slides/slide1.xml'].includes('111216'), 'Obsidian background hex expected')
+      assert.ok(slideXmls['ppt/slides/slide1.xml'].includes('上海云麓别墅全案提案'), 'Chinese title expected on cover')
+      assert.ok(slideXmls['ppt/slides/slide1.xml'].includes('240 ㎡'), 'Area 240 ㎡ expected on cover')
+
+      // Extract image extents from Slide 3 (landscape 800x400 -> aspect 2.0) and Slide 4 (portrait 400x800 -> aspect 0.5)
+      const extractPicAspect = (xml) => {
+        const picMatch = xml.match(/<p:pic>[\s\S]*?<a:ext\s+cx="(\d+)"\s+cy="(\d+)"\s*\/>[\s\S]*?<\/p:pic>/)
+        assert.ok(picMatch, 'Expected <p:pic> with <a:ext cx cy> in slide XML')
+        return Number(picMatch[1]) / Number(picMatch[2])
+      }
+      const landscapeAspect = extractPicAspect(slideXmls['ppt/slides/slide3.xml'])
+      const portraitAspect = extractPicAspect(slideXmls['ppt/slides/slide4.xml'])
+      assert.ok(
+        Math.abs(landscapeAspect - 2.0) < 0.02,
+        `Landscape aspect ratio distorted: expected ~2.0, got ${landscapeAspect.toFixed(4)}`
+      )
+      assert.ok(
+        Math.abs(portraitAspect - 0.5) < 0.02,
+        `Portrait aspect ratio distorted: expected ~0.5, got ${portraitAspect.toFixed(4)}`
+      )
+
+      // 2b. Ivory theme with empty title (verifying fallback title & zero "undefined" in footer)
+      const ivoryRes = await pptxMod.exportEditablePptxDeck(
+        {
+          projectTitle: '',
+          theme: 'ivory',
+          areaM2: 0,
+          renders: [{ title: '餐厅视角', url: landscapePngPath }]
+        },
+        pptxProjectDir
+      )
+      assert.equal(ivoryRes.theme, 'ivory')
+      const ivoryZip = await JSZip.loadAsync(readFileSync(ivoryRes.pptxPath))
+      const ivorySlide1 = await ivoryZip.files['ppt/slides/slide1.xml'].async('string')
+      assert.ok(ivorySlide1.includes('F7F5F0'), 'Ivory background hex expected')
+      assert.ok(ivorySlide1.includes('全屋空间设计概念提案'), 'Default Chinese title expected')
+      assert.ok(ivorySlide1.includes('25 ㎡'), 'areaM2=0 should normalize to 25 ㎡')
+      for (const f of Object.keys(ivoryZip.files).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))) {
+        const xml = await ivoryZip.files[f].async('string')
+        assert.equal(xml.includes('undefined'), false, `Ivory ${f} must not contain "undefined"`)
+      }
+
+      // 2c. areaM2 NaN & Infinity normalization -> 160 ㎡
+      for (const badArea of [Number.NaN, Number.POSITIVE_INFINITY]) {
+        const res = await pptxMod.exportEditablePptxDeck(
+          {
+            projectTitle: '面积归一化校验',
+            theme: 'obsidian',
+            areaM2: badArea,
+            renders: []
+          },
+          pptxProjectDir
+        )
+        const z = await JSZip.loadAsync(readFileSync(res.pptxPath))
+        const coverXml = await z.files['ppt/slides/slide1.xml'].async('string')
+        const budgetXml = await z.files['ppt/slides/slide3.xml'].async('string')
+        assert.ok(coverXml.includes('160 ㎡'), `Expected areaM2=${badArea} to normalize to 160 ㎡`)
+        assert.equal(coverXml.includes('NaN') || coverXml.includes('Infinity'), false)
+        assert.equal(budgetXml.includes('NaN') || budgetXml.includes('Infinity'), false)
+      }
+
+      return `Obsidian + Ivory OK, landscape=${landscapeAspect.toFixed(2)} portrait=${portraitAspect.toFixed(2)}, areaM2 0/NaN/Infinity normalized`
+    })
+
+    // -----------------------------------------------------------------------
+    // 3. excelQuoteBuilder: 4 sheets, SUM/IF formulas, cross-sheet refs, no _bom_cache
+    // -----------------------------------------------------------------------
+    await runSuite('3. excelQuoteBuilder (4 sheets + dynamic SUM/IF + cross-sheet formulas + zero _bom_cache)', async () => {
+      const excelProjectDir = join(workRoot, 'proj-excel')
+      const res = await excelMod.exportExcelQuotationAndBom(
+        {
+          projectTitle: '星河湾185平大宅',
+          areaM2: 185,
+          styleName: '意式轻奢 · 深木奢石'
+        },
+        excelProjectDir
+      )
+
+      assert.deepEqual(res.sheetNames, [
+        '三档造价总览',
+        '核心主材估算明细',
+        '12区家具BOM清单',
+        '全屋水电点位表'
+      ])
+      assert.equal(res.areaM2, 185)
+      assert.ok(res.bytes > 5000)
+
+      // Reload persisted .xlsx via ExcelJS to verify true serialized formulas
+      const wb = new ExcelJS.Workbook()
+      await wb.xlsx.readFile(res.xlsxPath)
+      assert.equal(wb.worksheets.length, 4)
+
+      const s1 = wb.getWorksheet('三档造价总览')
+      assert.ok(s1)
+      assert.equal(s1.getCell('B4').value, 185)
+      assert.equal(s1.getCell('C13').value?.formula, 'SUM(C7:C12)')
+      assert.equal(s1.getCell('D13').value?.formula, 'SUM(D7:D12)')
+      assert.equal(s1.getCell('E13').value?.formula, 'SUM(E7:E12)')
+      assert.equal(s1.getCell('C14').value?.formula, 'IF($B$4>0,C13/$B$4,0)')
+      assert.equal(s1.getCell('D14').value?.formula, 'IF($B$4>0,D13/$B$4,0)')
+      assert.equal(s1.getCell('E14').value?.formula, 'IF($B$4>0,E13/$B$4,0)')
+
+      const s2 = wb.getWorksheet('核心主材估算明细')
+      assert.ok(s2)
+      for (let rowIdx = 2; rowIdx <= 10; rowIdx++) {
+        const qtyFormula = s2.getCell(`D${rowIdx}`).value?.formula || ''
+        assert.ok(
+          qtyFormula.includes("'三档造价总览'!$B$4"),
+          `Sheet 2 D${rowIdx} must reference '三档造价总览'!$B$4, got: ${qtyFormula}`
+        )
+        const subFormula = s2.getCell(`G${rowIdx}`).value?.formula || ''
+        assert.equal(subFormula, `D${rowIdx}*F${rowIdx}`)
+      }
+      assert.equal(s2.getCell('G11').value?.formula, 'SUM(G2:G10)')
+
+      // Verify zero leaked _bom_cache directories inside projectDir
+      const leakedDirs = findDirsMatching(
+        excelProjectDir,
+        (name) => name === '_bom_cache' || name.startsWith('dw-bom-cache-')
+      )
+      assert.deepEqual(leakedDirs, [], `Leaked BOM cache directories found: ${leakedDirs.join(', ')}`)
+
+      return '4 sheets verified, SUM/IF & cross-sheet formulas intact, 0 leaked _bom_cache'
+    })
+
+    // -----------------------------------------------------------------------
+    // 4. htmlDeckBuilder: async workbench-asset:// & local PNG resolution, reject .txt
+    // -----------------------------------------------------------------------
+    await runSuite('4. htmlDeckBuilder (async workbench-asset:// & local images + reject .txt)', async () => {
+      const htmlProjectDir = join(workRoot, 'proj-html')
+      const protocolCalls = []
+      const res = await htmlDeckMod.exportPresentationHtml(
+        {
+          title: '东方静奢住宅方案汇报',
+          renders: [
+            { title: '协议资产渲染图', url: 'workbench-asset://proj-qa/1/asset-001/thumbnail' },
+            { title: '本地真实效果图', url: landscapePngPath },
+            { title: '伪装文本文件', url: fakeTxtPath }
+          ],
+          openInBrowser: false
+        },
+        htmlProjectDir,
+        {
+          resolveProtocolBytes: async (url) => {
+            protocolCalls.push(url)
+            return { bytes: new Uint8Array(portraitPng), mimeType: 'image/png' }
+          }
+        }
+      )
+
+      assert.ok(existsSync(res.filePath))
+      assert.ok(
+        protocolCalls.includes('workbench-asset://proj-qa/1/asset-001/preview'),
+        'Expected thumbnail protocol URL to upgrade to /preview'
+      )
+
+      const html = readFileSync(res.filePath, 'utf-8')
+      const portraitB64 = portraitPng.toString('base64')
+      const landscapeB64 = landscapePng.toString('base64')
+      const txtB64 = readFileSync(fakeTxtPath).toString('base64')
+
+      assert.ok(html.includes(`data:image/png;base64,${portraitB64}`), 'Protocol PNG must be inlined as data URL')
+      assert.ok(html.includes(`data:image/png;base64,${landscapeB64}`), 'Local PNG must be inlined as data URL')
+      assert.equal(html.includes('workbench-asset://'), false, 'Raw workbench-asset:// URL must not leak into HTML')
+      assert.equal(html.includes(txtB64), false, 'Plain text .txt must NOT be embedded as an image data URL')
+      assert.ok(html.includes('图片链接无效，已拦截'), 'Rejected .txt card should render safe fallback placeholder')
+
+      return 'protocol + local PNG inlined, .txt rejected'
+    })
+
+    // -----------------------------------------------------------------------
+    // 5. panoramaTourBuilder: XSS safety, escaping, Node VM 2D fallback, NaN/Inf clamping
+    // -----------------------------------------------------------------------
+    await runSuite('5. panoramaTourBuilder (zero .innerHTML + XSS escaping + Node VM 2D fallback + coord clamping)', async () => {
+      const panoProjectDir = join(workRoot, 'proj-pano')
+      const xssTitle = '</script><img src=x onerror=alert(1)>&云\u2028邸\u2029展厅'
+      const res = await panoMod.exportOfflinePanoramaTour(
+        {
+          projectTitle: xssTitle,
+          floorplanUrl: landscapePngPath,
+          scenes: [
+            {
+              name: '<script>alert("xss")</script>客厅',
+              subtitle: '<b>&"测试"\u2028\u2029</b>',
+              url: landscapePngPath,
+              x: Number.NaN,
+              y: Number.POSITIVE_INFINITY
+            },
+            {
+              name: '顶层主卧',
+              subtitle: '全景套房',
+              url: portraitPngPath,
+              x: -3.5,
+              y: 12.8
+            }
+          ],
+          openInBrowser: false
+        },
+        panoProjectDir
+      )
+
+      assert.equal(res.sceneCount, 2)
+      const html = readFileSync(res.htmlPath, 'utf-8')
+
+      // Zero .innerHTML anywhere in the HTML
+      assert.equal(html.includes('.innerHTML'), false, 'Generated panorama HTML must never use .innerHTML')
+
+      // Check <title> / DOM escaping
+      assert.equal(html.includes('<img src=x onerror=alert(1)>'), false, 'Raw XSS payload must be escaped in HTML')
+
+      // Extract inline <script> block and verify TOUR JSON escaping
+      const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/)
+      assert.ok(scriptMatch, 'Expected inline <script> block in panorama HTML')
+      const scriptBody = scriptMatch[1]
+
+      const tourLineMatch = scriptBody.match(/^const TOUR = (.+);$/m)
+      assert.ok(tourLineMatch, 'Expected serialized TOUR JSON payload')
+      const tourLiteral = tourLineMatch[1]
+      assert.ok(tourLiteral.includes('\\u003c'), 'Expected < to be escaped as \\u003c')
+      assert.ok(tourLiteral.includes('\\u003e'), 'Expected > to be escaped as \\u003e')
+      assert.ok(tourLiteral.includes('\\u0026'), 'Expected & to be escaped as \\u0026')
+      assert.ok(tourLiteral.includes('\\u2028'), 'Expected U+2028 to be escaped as \\u2028')
+      assert.ok(tourLiteral.includes('\\u2029'), 'Expected U+2029 to be escaped as \\u2029')
+      assert.equal(/[\u2028\u2029]/.test(tourLiteral), false, 'Raw U+2028/U+2029 must not appear in TOUR payload')
+      assert.equal(/[<>]/.test(tourLiteral), false, 'Raw < or > must not appear in TOUR payload')
+
+      // Execute the generated script in a non-WebGL Node VM sandbox with zero exceptions
+      const { sandbox, elements } = createNonWebGlPanoramaSandbox()
+      vm.runInNewContext(
+        `${scriptBody}\n;globalThis.__capturedTour = TOUR;`,
+        sandbox,
+        { filename: 'panorama-tour-inline.js', timeout: 5000 }
+      )
+
+      const capturedTour = sandbox.__capturedTour
+      assert.equal(capturedTour.scenes.length, 2)
+
+      // Verify NaN / Infinity / out-of-range hotspot coordinates were safely clamped to [0.04, 0.96]
+      const [s0, s1] = capturedTour.scenes
+      assert.ok(Number.isFinite(s0.x) && s0.x >= 0.04 && s0.x <= 0.96, `Scene 0 x invalid: ${s0.x}`)
+      assert.ok(Number.isFinite(s0.y) && s0.y >= 0.04 && s0.y <= 0.96, `Scene 0 y invalid: ${s0.y}`)
+      assert.equal(s1.x, 0.04, 'Negative hotspot x should clamp to 0.04')
+      assert.equal(s1.y, 0.96, 'Overflow hotspot y should clamp to 0.96')
+
+      // Verify 2D fallback activated cleanly
+      assert.equal(elements.stage.style.display, 'none')
+      assert.equal(elements.stage2d.style.display, 'flex')
+      assert.equal(elements.roomStrip.children.length, 2)
+      const hotspots = elements.minimapBody.querySelectorAll('.hotspot')
+      assert.equal(hotspots.length, 2)
+      for (const dot of hotspots) {
+        assert.equal(String(dot.style.left).includes('NaN'), false)
+        assert.equal(String(dot.style.top).includes('NaN'), false)
+      }
+
+      // Exercise room switch & 2D pan/zoom/reset interactions inside VM
+      elements.roomStrip.children[1].onclick()
+      elements.stage2d.dispatch('pointerdown', { clientX: 100, clientY: 100, pointerId: 1 })
+      elements.stage2d.dispatch('pointermove', { clientX: 160, clientY: 130, pointerId: 1 })
+      elements.stage2d.dispatch('pointerup', { pointerId: 1 })
+      elements.stage2d.dispatch('wheel', { deltaY: -120, preventDefault() {} })
+      elements.btnReset.onclick()
+      elements.btnAuto.onclick()
+      assert.ok(typeof elements.stage2dImg.style.transform === 'string' && elements.stage2dImg.style.transform.includes('translate3d'))
+
+      return '0 .innerHTML, full XSS/LS/PS escaping, VM 2D fallback 0 exceptions, NaN/Inf/bounds clamped'
+    })
+
+    // -----------------------------------------------------------------------
+    // 6. bomMepGenerator: classifyZone accuracy
+    // -----------------------------------------------------------------------
+    await runSuite('6. bomMepGenerator (classifyZone room-priority accuracy)', async () => {
+      const bomOutDir = join(workRoot, 'proj-bom')
+      const mockScene = {
+        schemaVersion: 1,
+        sceneId: 'qa_bom_scene',
+        revision: 1,
+        source: { assetId: 'nl_parametric_prompt', calibrationRevision: 0 },
+        coordinates: { units: 'mm', axes: 'right-handed-z-up', origin: 'world' },
+        level: { levelId: '1f', elevationMm: 0 },
+        vertices: [],
+        walls: [],
+        openings: [],
+        furnitureBoxes: [
+          { furnitureId: 'b1', name: '儿童床', positionMm: [0, 0, 0], sizeMm: [1200, 2000, 900], orientationXyzw: [0, 0, 0, 1] },
+          { furnitureId: 'b2', name: '主卧卫浴台盆', positionMm: [0, 0, 0], sizeMm: [1400, 520, 840], orientationXyzw: [0, 0, 0, 1] },
+          { furnitureId: 'b3', name: '书房沙发', positionMm: [0, 0, 0], sizeMm: [2000, 880, 780], orientationXyzw: [0, 0, 0, 1] },
+          { furnitureId: 'b4', name: '玄关鞋柜', positionMm: [0, 0, 0], sizeMm: [1600, 400, 2400], orientationXyzw: [0, 0, 0, 1] },
+          { furnitureId: 'b5', name: '主卧双人床', positionMm: [0, 0, 0], sizeMm: [2000, 2200, 1050], orientationXyzw: [0, 0, 0, 1] }
+        ],
+        cameras: []
+      }
+
+      const bomRes = bomMod.generateHouseBomAndMep(mockScene, bomOutDir, '分区分类校验')
+      const zoneByName = Object.fromEntries(bomRes.bomItems.map((item) => [item.name, item.zone]))
+      assert.equal(zoneByName['儿童床'], '儿童房')
+      assert.equal(zoneByName['主卧卫浴台盆'], '卫生间')
+      assert.equal(zoneByName['书房沙发'], '书房')
+      assert.equal(zoneByName['玄关鞋柜'], '玄关')
+      assert.equal(zoneByName['主卧双人床'], '主卧')
+      assert.ok(existsSync(bomRes.bomCsvPath) && readFileSync(bomRes.bomCsvPath, 'utf-8').startsWith('\uFEFF'))
+      assert.ok(existsSync(bomRes.mepCsvPath) && existsSync(bomRes.markdownPath) && existsSync(bomRes.jsonPath))
+
+      return '儿童床->儿童房, 主卧卫浴台盆->卫生间, 书房沙发->书房'
+    })
+
+    // -----------------------------------------------------------------------
+    // 7. openAssetClient: 5x repeated Chinese query translation (no /g regex bug)
+    // -----------------------------------------------------------------------
+    await runSuite('7. openAssetClient (5x repeated Chinese query translation idempotency)', async () => {
+      for (let i = 1; i <= 5; i++) {
+        const res = openAssetMod.translateZhArchQuery('大理石')
+        assert.equal(res, 'marble', `Iteration ${i}: expected "marble", got "${res}"`)
+      }
+      for (let i = 1; i <= 5; i++) {
+        const res = openAssetMod.translateZhArchQuery('烟熏橡木 黑白根 吊灯')
+        assert.equal(res, 'marble wood chandelier', `Iteration ${i}: expected "marble wood chandelier", got "${res}"`)
+      }
+      assert.equal(openAssetMod.translateZhArchQuery('travertine stone'), 'travertine stone')
+      return '5x 大理石 -> marble & 5x multi-token ZH -> EN consistent'
+    })
+
+    // -----------------------------------------------------------------------
+    // 8. WorkspaceManager: saveParametricScene + commitScenePatch + collision guard
+    // -----------------------------------------------------------------------
+    await runSuite('8. WorkspaceManager (saveParametricScene + commitScenePatch + bitmap ID collision guard)', async () => {
+      const wsDir = join(workRoot, 'proj-workspace')
+      const ws = new workspaceMod.WorkspaceManager(wsDir)
+      const session = await ws.getInfo()
+
+      // 8a. Generate & save parametric scene
+      const built = nlSceneMod.generateFloorplanFromPrompt(
+        '建一个 12m×8m 三室两厅，层高 3.0m，客厅放沙发和餐桌，主卧放大床和衣柜',
+        { sceneId: 'scene_qa_nl_01' }
+      )
+      const ref1 = await ws.saveParametricScene(built.scene, session)
+      assert.equal(ref1.sceneId, 'scene_qa_nl_01')
+      assert.equal(ref1.sceneRevision, 1)
+
+      const loaded1 = await ws.readScene(ref1, session)
+      assert.ok(loaded1 && loaded1.sceneId === 'scene_qa_nl_01' && loaded1.revision === 1)
+
+      // 8b. Commit ScenePatch (add furniture box) -> revision 2
+      const ref2 = await ws.commitScenePatch(
+        ref1.sceneId,
+        {
+          schemaVersion: 1,
+          baseRevision: 1,
+          operations: [
+            {
+              type: 'putFurnitureBox',
+              furnitureBox: {
+                furnitureId: 'qa_added_desk',
+                name: '书房定制悬浮书桌',
+                positionMm: [2400, 2200, 0],
+                sizeMm: [1800, 700, 750],
+                orientationXyzw: [0, 0, 0, 1]
+              }
+            }
+          ]
+        },
+        session
+      )
+      assert.equal(ref2.sceneRevision, 2)
+      const loaded2 = await ws.readScene(ref2, session)
+      assert.ok(loaded2?.furnitureBoxes.some((f) => f.furnitureId === 'qa_added_desk'))
+
+      // 8c. Collision rejection against real imported bitmap asset ID
+      const [importedBmp] = await ws.importFiles([landscapePngPath], 'floorplans', session)
+      assert.ok(importedBmp?.id)
+
+      const hijackedScene = {
+        ...nlSceneMod.generateFloorplanFromPrompt('8m×6m 一室一厅', { sceneId: 'scene_qa_hijack_01' }).scene,
+        source: { assetId: importedBmp.id, calibrationRevision: 0 }
+      }
+      await assert.rejects(
+        () => ws.saveParametricScene(hijackedScene, session),
+        /reserved assetId/,
+        'saveParametricScene must reject non-reserved real bitmap assetId'
+      )
+
+      // 8d. Direct collision where an indexed bitmap asset occupies NL_PARAMETRIC_ASSET_ID
+      const collisionDir = join(workRoot, 'proj-workspace-collision')
+      const wsSeed = new workspaceMod.WorkspaceManager(collisionDir)
+      const seedInfo = await wsSeed.getInfo()
+      const indexPath = join(seedInfo.projectDir, 'project.index.json')
+      const idxJson = JSON.parse(readFileSync(indexPath, 'utf-8'))
+      idxJson.assets.push({
+        id: workspaceMod.NL_PARAMETRIC_ASSET_ID,
+        name: 'colliding_bitmap.png',
+        category: 'floorplans',
+        extension: '.png',
+        createdAt: new Date().toISOString()
+      })
+      writeFileSync(indexPath, JSON.stringify(idxJson, null, 2), 'utf-8')
+
+      const wsCollide = new workspaceMod.WorkspaceManager(collisionDir)
+      const collideSession = await wsCollide.getInfo()
+      const collidingScene = nlSceneMod.generateFloorplanFromPrompt('10m×7m 两室一厅', {
+        sceneId: 'scene_qa_collide_02'
+      }).scene
+      await assert.rejects(
+        () => wsCollide.saveParametricScene(collidingScene, collideSession),
+        /collides with an existing project asset/,
+        'saveParametricScene must reject when NL_PARAMETRIC_ASSET_ID collides with an indexed project asset'
+      )
+
+      return 'saveParametricScene rev1 -> commitScenePatch rev2 -> bitmap & reserved ID collisions rejected'
+    })
+  } finally {
+    try {
+      rmSync(workRoot, { recursive: true, force: true })
+    } catch {
+      // best-effort temp dir cleanup
+    }
+  }
+
+  const passed = results.filter((r) => r.passed).length
+  const failed = results.length - passed
+  console.log(`\nSummary: ${passed}/${results.length} suites passed${failed > 0 ? `, ${failed} failed` : ''}.\n`)
+  if (failed > 0) {
+    process.exitCode = 1
+  }
+}
+
+await main()

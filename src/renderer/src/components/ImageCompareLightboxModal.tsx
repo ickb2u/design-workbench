@@ -9,7 +9,9 @@ import {
   Star,
   Clock,
   Trash2,
-  ArrowRight
+  ArrowRight,
+  Sparkles,
+  Loader2
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 
@@ -33,7 +35,9 @@ export const ImageCompareLightboxModal: React.FC = () => {
     openInpaintStudio,
     assets,
     assetStatuses,
-    setAssetStatus
+    setAssetStatus,
+    loadSampleVillaProject,
+    pushToast
   } = useWorkbenchStore()
 
   const { open } = compareLightbox
@@ -55,6 +59,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
   const [dragging, setDragging] = useState(false)
   const [pins, setPins] = useState<ReviewPin[]>([])
   const [pinModeActive, setPinModeActive] = useState(false)
+  const [loadingSample, setLoadingSample] = useState(false)
 
   const stageRef = useRef<HTMLDivElement | null>(null)
 
@@ -78,7 +83,31 @@ export const ImageCompareLightboxModal: React.FC = () => {
     setPinModeActive(false)
   }, [open, compareLightbox])
 
+  // 当灯箱处于空态时一键载入示例别墅全案后，立即自动挂载首两张对比图
+  useEffect(() => {
+    if (!open || primaryUrl || imageAssets.length === 0) return
+    const first = imageAssets[0]
+    const pUrl = upgradeToFullPreviewUrl(first.previewUrl || '')
+    if (!pUrl) return
+    const second = imageAssets.find((a) => upgradeToFullPreviewUrl(a.previewUrl) !== pUrl)
+    setPrimaryUrl(pUrl)
+    setPrimaryTitle(first.name)
+    setPrimaryAssetId(first.id)
+    setSecondaryUrl(upgradeToFullPreviewUrl(second?.previewUrl || pUrl))
+    setSecondaryTitle(second?.name || '对比参考图')
+  }, [open, primaryUrl, imageAssets])
+
   if (!open) return null
+
+  const handleLoadSampleVilla = async () => {
+    if (loadingSample) return
+    setLoadingSample(true)
+    try {
+      await loadSampleVillaProject()
+    } finally {
+      setLoadingSample(false)
+    }
+  }
 
   const currentStatus = primaryAssetId ? assetStatuses[primaryAssetId] || 'draft' : 'draft'
 
@@ -113,6 +142,13 @@ export const ImageCompareLightboxModal: React.FC = () => {
       .map((p) => (p.note.trim() ? `#${p.index} ${p.note.trim()}` : ''))
       .filter(Boolean)
       .join('；')
+    if (pins.length > 0) {
+      pushToast({
+        kind: 'info',
+        title: `已携带 ${pins.length} 条批注进入局部重绘`,
+        detail: primaryTitle
+      })
+    }
     closeCompareLightbox()
     openInpaintStudio({
       imageUrl: primaryUrl,
@@ -168,13 +204,38 @@ export const ImageCompareLightboxModal: React.FC = () => {
             {primaryAssetId && (
               <div className="flex items-center gap-1 mr-1">
                 {[
-                  { id: 'draft' as const, label: '初稿', icon: <Clock className="w-3 h-3" /> },
-                  { id: 'candidate' as const, label: '候选', icon: <Star className="w-3 h-3" /> },
-                  { id: 'approved' as const, label: '客户定稿', icon: <CheckCircle2 className="w-3 h-3" /> }
+                  {
+                    id: 'draft' as const,
+                    label: '初稿',
+                    toastKind: 'warning' as const,
+                    toastTitle: '已标记为「需局部修改 / 初稿」',
+                    icon: <Clock className="w-3 h-3" />
+                  },
+                  {
+                    id: 'candidate' as const,
+                    label: '候选',
+                    toastKind: 'info' as const,
+                    toastTitle: '已标记为「候选方案」',
+                    icon: <Star className="w-3 h-3" />
+                  },
+                  {
+                    id: 'approved' as const,
+                    label: '客户定稿',
+                    toastKind: 'success' as const,
+                    toastTitle: '已标记为「客户定稿」',
+                    icon: <CheckCircle2 className="w-3 h-3" />
+                  }
                 ].map((st) => (
                   <button
                     key={st.id}
-                    onClick={() => setAssetStatus(primaryAssetId, st.id)}
+                    onClick={() => {
+                      setAssetStatus(primaryAssetId, st.id)
+                      pushToast({
+                        kind: st.toastKind,
+                        title: st.toastTitle,
+                        detail: primaryTitle
+                      })
+                    }}
                     className={`px-2 py-1 rounded-[7px] text-[10.5px] flex items-center gap-1 cursor-pointer ${
                       currentStatus === st.id ? 'wb-btn-primary' : 'wb-btn-secondary'
                     }`}
@@ -225,7 +286,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
           <div className="flex-1 flex items-center justify-center p-4 min-w-0 overflow-hidden">
             {!primaryUrl ? (
               <div
-                className="rounded-[14px] px-6 py-8 text-center max-w-[420px] space-y-2"
+                className="rounded-[14px] px-6 py-8 text-center max-w-[440px] space-y-3"
                 style={{
                   background: 'var(--bg-surface)',
                   border: '1px dashed var(--border-default)',
@@ -236,7 +297,27 @@ export const ImageCompareLightboxModal: React.FC = () => {
                   当前项目暂无可审图或对比的效果图
                 </div>
                 <div className="text-[11.5px] leading-relaxed">
-                  请先在左侧素材栏导入本地渲染图、通过智能体生成效果图，或在素材中心打开标杆灵感成片进行大图精审与拉杆对比。
+                  请先在左侧素材栏导入本地渲染图、通过智能体生成效果图，或一键载入示例别墅全案立即体验拉杆对比与钉点批注。
+                </div>
+                <div className="pt-1 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={handleLoadSampleVilla}
+                    disabled={loadingSample}
+                    className="wb-btn-primary px-4 py-2 rounded-[10px] text-[12px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {loadingSample ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        <span>正在载入示例别墅全案...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>✦ 一键载入示例别墅全案</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             ) : mode === 'inspect' ? (

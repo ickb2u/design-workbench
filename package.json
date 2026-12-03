@@ -1,6 +1,6 @@
 {
   "name": "design-workbench",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI 全链路室内/建筑/景观设计工作台（Code 智能体 + 无限节点画布）",
   "main": "./out/main/index.js",
   "author": "Design Workbench",
@@ -9,6 +9,7 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
+    "test": "node scripts/qa-regression.mjs",
     "pack:mac": "npm run build && electron-builder --mac",
     "pack:win": "npm run build && electron-builder --win",
     "pack:all": "npm run build && electron-builder --mac --win"

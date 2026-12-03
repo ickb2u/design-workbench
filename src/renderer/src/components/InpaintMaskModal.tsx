@@ -21,7 +21,9 @@ import {
   Image as ImageIcon,
   Search,
   RefreshCw,
-  Globe
+  Globe,
+  Minus,
+  Plus
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import {
@@ -68,6 +70,19 @@ const MATERIAL_CATS: Array<'全部' | MaterialCategory> = [
   '庭院户外'
 ]
 
+const MIN_ZOOM = 1
+const MAX_ZOOM = 3.5
+const ZOOM_STEP = 0.25
+const MIN_BRUSH_SIZE = 10
+const MAX_BRUSH_SIZE = 140
+const BRUSH_STEP = 6
+
+function isEditableKeyboardTarget(node: EventTarget | null): boolean {
+  if (!(node instanceof HTMLElement)) return false
+  const tag = node.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || node.isContentEditable
+}
+
 function upgradeToFullPreviewUrl(url?: string): string {
   if (!url) return ''
   return url.replace(/\/thumbnail(\?.*)?$/, '/preview$1')
@@ -90,7 +105,8 @@ export const InpaintMaskModal: React.FC = () => {
     projectSession,
     activeStyleBibleId,
     syncImageToCanvas,
-    refreshProjectSnapshot
+    refreshProjectSnapshot,
+    pushToast
   } = useWorkbenchStore()
 
   const { open } = inpaintModal
@@ -102,12 +118,30 @@ export const InpaintMaskModal: React.FC = () => {
   const imgElementRef = useRef<HTMLImageElement | null>(null)
 
   // 双画布：displayCanvas 显示原图 + 红色半透明涂抹层；maskCanvas 内部保持 100% 原图分辨率的黑白蒙版（白=改，黑=锁）
+  const canvasViewportRef = useRef<HTMLDivElement | null>(null)
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const tintCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const undoStackRef = useRef<ImageData[]>([])
   const [undoCount, setUndoCount] = useState(0)
   const [hasMaskStroke, setHasMaskStroke] = useState(false)
+
+  // 画布缩放（100%–350%）与空格/中键平移视野
+  const [zoom, setZoom] = useState(MIN_ZOOM)
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 })
+  const [spacePressed, setSpacePressed] = useState(false)
+  const [isPanning, setIsPanning] = useState(false)
+  const zoomRef = useRef(MIN_ZOOM)
+  const panRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
+  const spacePressedRef = useRef(false)
+  const isPanningRef = useRef(false)
+  const panStartRef = useRef<{
+    x: number
+    y: number
+    panX: number
+    panY: number
+    pointerId: number
+  } | null>(null)
 
   // 画笔与智能魔棒状态
   const [tool, setTool] = useState<BrushTool>('brush')
@@ -290,7 +324,7 @@ export const InpaintMaskModal: React.FC = () => {
         tint.width = disp.width
         tint.height = disp.height
       }
-      const tctx = tint.getContext('2d')
+      const tctx = tint.getContext('2d', { willReadFrequently: true })
       if (tctx) {
         tctx.clearRect(0, 0, tint.width, tint.height)
         tctx.drawImage(mask, 0, 0, disp.width, disp.height)
@@ -353,7 +387,7 @@ export const InpaintMaskModal: React.FC = () => {
       const mask = document.createElement('canvas')
       mask.width = cw
       mask.height = ch
-      const mctx = mask.getContext('2d')!
+      const mctx = mask.getContext('2d', { willReadFrequently: true })!
       mctx.fillStyle = '#000000'
       mctx.fillRect(0, 0, cw, ch)
       maskCanvasRef.current = mask
@@ -432,20 +466,189 @@ export const InpaintMaskModal: React.FC = () => {
     redrawDisplayCanvas()
   }, [pushUndoSnapshot, redrawDisplayCanvas])
 
-  // 支持 ⌘Z / Ctrl+Z 撤销画笔
+  const clampPan = useCallback((nextPan: { x: number; y: number }, targetZoom: number) => {
+    const disp = displayCanvasRef.current
+    const viewport = canvasViewportRef.current
+    const baseW = disp?.offsetWidth || viewport?.clientWidth || 800
+    const baseH = disp?.offsetHeight || viewport?.clientHeight || 600
+    const maxX = Math.max(80, baseW * targetZoom * 0.5)
+    const maxY = Math.max(80, baseH * targetZoom * 0.5)
+    return {
+      x: Math.max(-maxX, Math.min(maxX, nextPan.x)),
+      y: Math.max(-maxY, Math.min(maxY, nextPan.y))
+    }
+  }, [])
+
+  const resetZoomPan = useCallback(() => {
+    zoomRef.current = MIN_ZOOM
+    panRef.current = { x: 0, y: 0 }
+    setZoom(MIN_ZOOM)
+    setPan({ x: 0, y: 0 })
+  }, [])
+
+  const handleStepZoom = useCallback(
+    (delta: number) => {
+      const prevZoom = zoomRef.current
+      const prevPan = panRef.current
+      const rawNext = Math.round((prevZoom + delta) * 100) / 100
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rawNext))
+      if (nextZoom <= MIN_ZOOM) {
+        resetZoomPan()
+        return
+      }
+      const ratio = nextZoom / prevZoom
+      const nextPan = clampPan({ x: prevPan.x * ratio, y: prevPan.y * ratio }, nextZoom)
+      zoomRef.current = nextZoom
+      panRef.current = nextPan
+      setZoom(nextZoom)
+      setPan(nextPan)
+    },
+    [clampPan, resetZoomPan]
+  )
+
+  // 关闭弹窗或切换底图时复位缩放和平移，避免残留视野偏移
   useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
+    if (!open) {
+      resetZoomPan()
+      spacePressedRef.current = false
+      setSpacePressed(false)
+      isPanningRef.current = false
+      panStartRef.current = null
+      setIsPanning(false)
+    }
+  }, [open, resetZoomPan])
+
+  useEffect(() => {
+    resetZoomPan()
+  }, [sourceUrl, resetZoomPan])
+
+  useEffect(() => {
+    if (result) {
+      spacePressedRef.current = false
+      setSpacePressed(false)
+      isPanningRef.current = false
+      panStartRef.current = null
+      setIsPanning(false)
+    }
+  }, [result])
+
+  const showCanvasStage = open && Boolean(sourceUrl) && !result
+
+  // 非 passive 滚轮监听：100%–350% 围绕指针平滑缩放，退回 100% 自动复位平移
+  useEffect(() => {
+    if (!showCanvasStage) return
+    const el = canvasViewportRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const prevZoom = zoomRef.current
+      const prevPan = panRef.current
+      const clampedDelta = Math.max(-180, Math.min(180, e.deltaY))
+      const sensitivity = e.ctrlKey || e.metaKey ? 0.008 : 0.0022
+      const rawNext = prevZoom * Math.exp(-clampedDelta * sensitivity)
+      const nextZoom =
+        clampedDelta > 0 && rawNext <= 1.01
+          ? MIN_ZOOM
+          : Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, rawNext))
+
+      if (nextZoom <= MIN_ZOOM) {
+        resetZoomPan()
+        return
+      }
+
+      const rect = el.getBoundingClientRect()
+      const cursorOffsetX = e.clientX - (rect.left + rect.width / 2)
+      const cursorOffsetY = e.clientY - (rect.top + rect.height / 2)
+      const ratio = nextZoom / prevZoom
+      const rawPan = {
+        x: cursorOffsetX - ratio * (cursorOffsetX - prevPan.x),
+        y: cursorOffsetY - ratio * (cursorOffsetY - prevPan.y)
+      }
+      const nextPan = clampPan(rawPan, nextZoom)
+      zoomRef.current = nextZoom
+      panRef.current = nextPan
+      setZoom(nextZoom)
+      setPan(nextPan)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [showCanvasStage, clampPan, resetZoomPan])
+
+  // 支持 ⌘Z / Ctrl+Z 撤销画笔，以及 [ / ] 调笔刷、0 复位视野、Space 抓手平移
+  useEffect(() => {
+    if (!open || result) return
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableKeyboardTarget(e.target) || isEditableKeyboardTarget(document.activeElement)) {
+        return
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
-        if (document.activeElement?.tagName !== 'TEXTAREA' && document.activeElement?.tagName !== 'INPUT') {
+        e.preventDefault()
+        handleUndo()
+        return
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        if (e.key === '[' || e.code === 'BracketLeft') {
           e.preventDefault()
-          handleUndo()
+          setBrushSize((s) => Math.max(MIN_BRUSH_SIZE, s - BRUSH_STEP))
+          return
+        }
+        if (e.key === ']' || e.code === 'BracketRight') {
+          e.preventDefault()
+          setBrushSize((s) => Math.min(MAX_BRUSH_SIZE, s + BRUSH_STEP))
+          return
+        }
+      }
+
+      if (!e.altKey && !e.shiftKey && (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0')) {
+        e.preventDefault()
+        resetZoomPan()
+        return
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.code === 'Space' || e.key === ' ')) {
+        e.preventDefault()
+        if (!spacePressedRef.current) {
+          spacePressedRef.current = true
+          setSpacePressed(true)
         }
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, handleUndo])
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space' || e.key === ' ') {
+        if (spacePressedRef.current) {
+          e.preventDefault()
+          spacePressedRef.current = false
+          setSpacePressed(false)
+        }
+      }
+    }
+
+    const onBlur = () => {
+      if (spacePressedRef.current) {
+        spacePressedRef.current = false
+        setSpacePressed(false)
+      }
+      if (isPanningRef.current) {
+        isPanningRef.current = false
+        panStartRef.current = null
+        setIsPanning(false)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [open, result, handleUndo, resetZoomPan])
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = displayCanvasRef.current
@@ -453,7 +656,15 @@ export const InpaintMaskModal: React.FC = () => {
     const rect = canvas.getBoundingClientRect()
     const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * canvas.width
     const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * canvas.height
-    return { x, y, clientX: e.clientX - rect.left, clientY: e.clientY - rect.top, scaleX: canvas.width / Math.max(1, rect.width) }
+    const viewport = canvasViewportRef.current
+    const vRect = viewport ? viewport.getBoundingClientRect() : rect
+    return {
+      x,
+      y,
+      viewportX: e.clientX - vRect.left,
+      viewportY: e.clientY - vRect.top,
+      scaleX: canvas.width / Math.max(1, rect.width)
+    }
   }
 
   const drawMaskStroke = (
@@ -496,8 +707,8 @@ export const InpaintMaskModal: React.FC = () => {
       const srcCanvas = document.createElement('canvas')
       srcCanvas.width = w
       srcCanvas.height = h
-      const sctx = srcCanvas.getContext('2d')
-      const mctx = mask.getContext('2d')
+      const sctx = srcCanvas.getContext('2d', { willReadFrequently: true })
+      const mctx = mask.getContext('2d', { willReadFrequently: true })
       if (!sctx || !mctx) return
 
       let srcData: Uint8ClampedArray
@@ -588,8 +799,65 @@ export const InpaintMaskModal: React.FC = () => {
     [wandTolerance, redrawDisplayCanvas]
   )
 
+  const onViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!sourceUrl || result) return
+    const isMiddleButton = e.button === 1
+    const isSpacePan = e.button === 0 && spacePressedRef.current
+    if (!isMiddleButton && !isSpacePan) return
+    e.preventDefault()
+    e.stopPropagation()
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId)
+    } catch {
+      // ignore synthetic pointer capture failures
+    }
+    isPanningRef.current = true
+    setIsPanning(true)
+    panStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: panRef.current.x,
+      panY: panRef.current.y,
+      pointerId: e.pointerId
+    }
+  }
+
+  const onViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const viewport = canvasViewportRef.current
+    if (viewport) {
+      const vRect = viewport.getBoundingClientRect()
+      setCursorPreview((prev) =>
+        prev.visible ? { x: e.clientX - vRect.left, y: e.clientY - vRect.top, visible: true } : prev
+      )
+    }
+    if (!isPanningRef.current || !panStartRef.current) return
+    const dx = e.clientX - panStartRef.current.x
+    const dy = e.clientY - panStartRef.current.y
+    const nextPan = clampPan(
+      { x: panStartRef.current.panX + dx, y: panStartRef.current.panY + dy },
+      zoomRef.current
+    )
+    panRef.current = nextPan
+    setPan(nextPan)
+  }
+
+  const onViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isPanningRef.current) return
+    if (panStartRef.current && e.currentTarget.hasPointerCapture?.(panStartRef.current.pointerId)) {
+      try {
+        e.currentTarget.releasePointerCapture(panStartRef.current.pointerId)
+      } catch {
+        // ignore if already released
+      }
+    }
+    isPanningRef.current = false
+    panStartRef.current = null
+    setIsPanning(false)
+  }
+
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!sourceUrl || result) return
+    if (spacePressedRef.current || isPanningRef.current || e.button !== 0) return
     const pt = getCanvasPoint(e)
     if (!pt) return
     pushUndoSnapshot()
@@ -597,7 +865,11 @@ export const InpaintMaskModal: React.FC = () => {
       runMagicWandAt(pt.x, pt.y)
       return
     }
-    ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+    try {
+      ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+    } catch {
+      // ignore synthetic pointer capture failures
+    }
     setIsDrawing(true)
     if (tool === 'rect') {
       rectStartRef.current = { x: pt.x, y: pt.y }
@@ -612,8 +884,8 @@ export const InpaintMaskModal: React.FC = () => {
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const pt = getCanvasPoint(e)
     if (!pt) return
-    setCursorPreview({ x: pt.clientX, y: pt.clientY, visible: true })
-    if (!isDrawing) return
+    setCursorPreview({ x: pt.viewportX, y: pt.viewportY, visible: true })
+    if (isPanningRef.current || !isDrawing) return
     if (tool === 'rect' && rectStartRef.current) {
       redrawDisplayCanvas({
         x0: rectStartRef.current.x,
@@ -833,6 +1105,11 @@ export const InpaintMaskModal: React.FC = () => {
       setShowRawAi(false)
       setComparePos(52)
       await refreshProjectSnapshot()
+      pushToast?.({
+        kind: 'success',
+        title: '局部重绘已完成',
+        detail: '已自动存入项目成果库，可拖动拉杆审阅细节'
+      })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -890,6 +1167,7 @@ export const InpaintMaskModal: React.FC = () => {
   if (!open) return null
 
   const activeResultUrl = result ? (showRawAi && result.rawAiPreviewUrl ? result.rawAiPreviewUrl : result.previewUrl) : ''
+  const isViewTransformed = zoom > MIN_ZOOM || pan.x !== 0 || pan.y !== 0
 
   return (
     <div className="fixed inset-0 z-[65] flex items-center justify-center p-3 sm:p-5">
@@ -1010,11 +1288,11 @@ export const InpaintMaskModal: React.FC = () => {
                         </span>
                         <input
                           type="range"
-                          min={14}
-                          max={130}
+                          min={MIN_BRUSH_SIZE}
+                          max={MAX_BRUSH_SIZE}
                           value={brushSize}
                           onChange={(e) => setBrushSize(Number(e.target.value))}
-                          className="w-24 accent-[var(--accent-brass)] cursor-pointer"
+                          className="w-20 accent-[var(--accent-brass)] cursor-pointer"
                         />
                         <span className="text-[10.5px] font-mono w-7 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                           {brushSize}
@@ -1023,7 +1301,58 @@ export const InpaintMaskModal: React.FC = () => {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <div
+                      className="flex items-center rounded-[8px] overflow-hidden shrink-0"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        border: '1px solid var(--border-default)'
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleStepZoom(-ZOOM_STEP)}
+                        disabled={!sourceUrl || zoom <= MIN_ZOOM}
+                        className="px-2 py-1 flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--text-secondary)' }}
+                        title="缩小画布"
+                        aria-label="缩小画布"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={resetZoomPan}
+                        disabled={!sourceUrl}
+                        className="px-2 py-1 text-[10.5px] font-mono tabular-nums min-w-[46px] text-center cursor-pointer transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                        style={{
+                          borderLeft: '1px solid var(--border-subtle)',
+                          borderRight: '1px solid var(--border-subtle)',
+                          color: isViewTransformed ? 'var(--accent-brass)' : 'var(--text-primary)',
+                          background: isViewTransformed ? 'var(--accent-brass-soft)' : 'transparent'
+                        }}
+                        title="点击重置缩放与平移 (快捷键 0)"
+                      >
+                        {Math.round(zoom * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStepZoom(ZOOM_STEP)}
+                        disabled={!sourceUrl || zoom >= MAX_ZOOM}
+                        className="px-2 py-1 flex items-center justify-center cursor-pointer transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-35 disabled:cursor-not-allowed"
+                        style={{ color: 'var(--text-secondary)' }}
+                        title="放大画布"
+                        aria-label="放大画布"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <span
+                      className="text-[10px] whitespace-nowrap px-1 select-none"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      滚轮缩放 · 空格拖拽 · [ ] 调笔刷
+                    </span>
                     <button
                       onClick={handleUndo}
                       disabled={undoCount === 0}
@@ -1160,20 +1489,50 @@ export const InpaintMaskModal: React.FC = () => {
                   )}
                 </div>
               ) : !result ? (
-                <div className="relative max-w-full max-h-full flex items-center justify-center select-none">
-                  <canvas
-                    ref={displayCanvasRef}
-                    onPointerDown={onPointerDown}
-                    onPointerMove={onPointerMove}
-                    onPointerUp={onPointerUp}
-                    onPointerLeave={() => setCursorPreview((c) => ({ ...c, visible: false }))}
-                    className="max-w-full max-h-[calc(92vh-215px)] w-auto h-auto rounded-[10px] shadow-lg touch-none"
-                    style={{ cursor: tool === 'rect' || tool === 'wand' ? 'crosshair' : 'none' }}
-                  />
-                  {/* 动态圆环画笔光标 */}
-                  {cursorPreview.visible && tool !== 'rect' && tool !== 'wand' && (
+                <div
+                  ref={canvasViewportRef}
+                  onPointerDown={onViewportPointerDown}
+                  onPointerMove={onViewportPointerMove}
+                  onPointerUp={onViewportPointerUp}
+                  onPointerCancel={onViewportPointerUp}
+                  onPointerLeave={() => setCursorPreview((c) => ({ ...c, visible: false }))}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) e.preventDefault()
+                  }}
+                  className={`relative w-full h-full flex items-center justify-center overflow-hidden select-none rounded-[10px] ${
+                    isPanning ? 'cursor-grabbing' : spacePressed ? 'cursor-grab' : ''
+                  }`}
+                >
+                  <div
+                    className="flex items-center justify-center max-w-full max-h-full min-w-0 min-h-0 will-change-transform"
+                    style={{
+                      transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                      transformOrigin: 'center center'
+                    }}
+                  >
+                    <canvas
+                      ref={displayCanvasRef}
+                      onPointerDown={onPointerDown}
+                      onPointerMove={onPointerMove}
+                      onPointerUp={onPointerUp}
+                      onPointerCancel={onPointerUp}
+                      onPointerLeave={() => setCursorPreview((c) => ({ ...c, visible: false }))}
+                      className="max-w-full max-h-[calc(92vh-215px)] w-auto h-auto rounded-[10px] shadow-lg touch-none block"
+                      style={{
+                        cursor: isPanning
+                          ? 'grabbing'
+                          : spacePressed
+                            ? 'grab'
+                            : tool === 'rect' || tool === 'wand'
+                              ? 'crosshair'
+                              : 'none'
+                      }}
+                    />
+                  </div>
+                  {/* 动态圆环画笔光标（锚定在外层未缩放 viewport 坐标系，避免随 CSS scale 二次缩放错位） */}
+                  {cursorPreview.visible && !spacePressed && !isPanning && tool !== 'rect' && tool !== 'wand' && (
                     <div
-                      className="pointer-events-none absolute rounded-full border-2"
+                      className="pointer-events-none absolute z-10 rounded-full border-2"
                       style={{
                         left: cursorPreview.x,
                         top: cursorPreview.y,
@@ -1186,12 +1545,14 @@ export const InpaintMaskModal: React.FC = () => {
                       }}
                     />
                   )}
-                  <div className="pointer-events-none absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-black/70 text-[10px] text-white/90">
-                    {tool === 'wand'
-                      ? '魔棒模式：直接点击地板、大理石墙或吊灯色块一键抠选（可连续点击累加区域）'
-                      : hasMaskStroke
-                        ? '已涂抹红色编辑区（未涂抹区将被锁定） · 点击右下角生成'
-                        : '请按住鼠标左键涂抹，或切换「魔棒点选」一键吸附替换区域'}
+                  <div className="pointer-events-none absolute bottom-3 left-3 z-10 px-2.5 py-1 rounded-full bg-black/70 text-[10px] text-white/90">
+                    {isPanning || spacePressed
+                      ? '抓手平移模式：按住左键拖拽视野 · 松开空格恢复画笔 · 按 0 复位'
+                      : tool === 'wand'
+                        ? '魔棒模式：直接点击地板、大理石墙或吊灯色块一键抠选（可连续点击累加区域）'
+                        : hasMaskStroke
+                          ? '已涂抹红色编辑区（未涂抹区将被锁定） · 点击右下角生成'
+                          : '请按住鼠标左键涂抹，或切换「魔棒点选」一键吸附替换区域'}
                   </div>
                 </div>
               ) : (

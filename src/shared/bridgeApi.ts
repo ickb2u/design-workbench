@@ -90,6 +90,12 @@ export interface ProjectSnapshot {
   renderBundles: Array<{ ref: RenderBundleRef; status: 'current' | 'stale' }>
 }
 
+export interface LoadSampleVillaResult {
+  importedCount: number
+  skippedCount: number
+  totalAssets: number
+}
+
 export type AssetPreviewKind = 'preview' | 'thumbnail'
 export interface AssetPreview {
   bytes: Uint8Array
@@ -458,6 +464,7 @@ export interface WorkbenchBridgeApi {
     selectProjectDir: () => Promise<ProjectSnapshot | null>
     importImage: (category: AssetCategory, session: ProjectSession) => Promise<LocalAsset[]>
     importDxf: (session: ProjectSession) => Promise<ImportedDxf | null>
+    loadSampleVillaProject: (session: ProjectSession) => Promise<LoadSampleVillaResult>
     probeBlender: () => Promise<BlenderProbeResult>
     exportBlender: (scene: FloorplanSceneIR, session: ProjectSession) => Promise<BlenderExportResult>
     listBlenderJobs: (session: ProjectSession) => Promise<ExportJob[]>

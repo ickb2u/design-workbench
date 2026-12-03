@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   FolderOpen,
   Upload,
@@ -10,7 +10,9 @@ import {
   FolderSync,
   BookOpen,
   Paintbrush,
-  Lock
+  Lock,
+  Sparkles,
+  Loader2
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { AssetCategory } from '../types/workbench'
@@ -38,12 +40,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
     syncImageToCanvas,
     openInpaintStudio,
     activeStyleBibleId,
-    setActiveStyleBibleId
+    setActiveStyleBibleId,
+    loadSampleVillaProject,
+    pushToast
   } = useWorkbenchStore()
+  const [loadingSample, setLoadingSample] = useState(false)
 
   const activeBible = activeStyleBibleId
     ? STYLE_BIBLE_PRESETS.find((b) => b.id === activeStyleBibleId) || null
     : null
+
+  const handleLoadSampleVilla = async () => {
+    if (loadingSample) return
+    setLoadingSample(true)
+    try {
+      await loadSampleVillaProject()
+    } finally {
+      setLoadingSample(false)
+    }
+  }
 
   return (
     <aside
@@ -109,7 +124,24 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
           </div>
           <select
             value={activeStyleBibleId || ''}
-            onChange={(e) => setActiveStyleBibleId(e.target.value || null)}
+            onChange={(e) => {
+              const nextId = e.target.value || null
+              setActiveStyleBibleId(nextId)
+              if (nextId) {
+                const preset = STYLE_BIBLE_PRESETS.find((b) => b.id === nextId)
+                pushToast({
+                  kind: 'success',
+                  title: `已锁定风格圣经「${preset?.nameZh || nextId}」`,
+                  detail: '全屋出图与局部重绘将自动注入统一材质与色温 DNA'
+                })
+              } else {
+                pushToast({
+                  kind: 'info',
+                  title: '已取消项目风格圣经锁定',
+                  detail: '后续将按单次指令自由发挥'
+                })
+              }
+            }}
             className="apple-input w-full rounded-[7px] px-2 py-1 text-[10.5px]"
           >
             <option value="">不锁定（按单次指令自由发挥）</option>
@@ -124,6 +156,39 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
 
       {/* 分类资产树 */}
       <div className="flex-1 overflow-y-auto px-3 py-3.5 space-y-5">
+        {!assets.some((a) => a.category === 'renders' && Boolean(a.previewUrl)) && (
+          <div
+            className="rounded-[12px] p-3 space-y-2"
+            style={{
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--accent-brass-border)'
+            }}
+          >
+            <div className="flex items-center gap-1.5 text-[11.5px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+              新项目一键体验全案
+            </div>
+            <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              一键载入 6 张海上原墅实景效果图，立刻试用局部重绘、拉杆对比、全案 PPTX/VR 交付与漫游视频。
+            </div>
+            <button
+              type="button"
+              onClick={handleLoadSampleVilla}
+              disabled={loadingSample}
+              className="wb-btn-primary w-full py-2 px-2.5 rounded-[9px] text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+            >
+              {loadingSample ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>正在载入示例别墅...</span>
+                </>
+              ) : (
+                <span>✦ 载入示例别墅全案（6 张实景）</span>
+              )}
+            </button>
+          </div>
+        )}
+
         {CATEGORIES.map((cat) => {
           const items = assets.filter((a) => a.category === cat.key)
           return (
@@ -183,13 +248,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
                             <Paintbrush className="w-3 h-3" />
                           </button>
                           <button
-                            onClick={() =>
+                            onClick={() => {
                               syncImageToCanvas({
                                 id: item.id,
                                 title: item.name,
                                 url: item.previewUrl!
                               })
-                            }
+                              pushToast({
+                                kind: 'success',
+                                title: '已加入无限画布',
+                                detail: item.name
+                              })
+                            }}
                             title="发送到无限画布"
                             className="wb-btn-primary p-1 rounded-[6px] cursor-pointer"
                           >

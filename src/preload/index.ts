@@ -19,6 +19,7 @@ const api: WorkbenchBridgeApi = {
     selectProjectDir: () => ipcRenderer.invoke('workspace:selectProjectDir'),
     importImage: (category, session) => ipcRenderer.invoke('workspace:importImage', category, session),
     importDxf: (session) => ipcRenderer.invoke('workspace:importDxf', session),
+    loadSampleVillaProject: (session: ProjectSession) => ipcRenderer.invoke('workspace:loadSampleVillaProject', session),
     probeBlender: () => ipcRenderer.invoke('workspace:probeBlender'),
     exportBlender: (scene, session) => ipcRenderer.invoke('workspace:exportBlender', scene, session),
     listBlenderJobs: (session) => ipcRenderer.invoke('workspace:listBlenderJobs', session),

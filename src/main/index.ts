@@ -1,14 +1,15 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, ExcelQuoteExportRequest, GatewayConfig,
-  GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, OpenAssetSearchRequest,
-  PanoramaTourExportRequest, PptxDeckExportRequest, PresentationExportRequest, ProjectSession,
-  RenderChannelPayload, RenderChannelType, SaveInspirationRequest, WalkthroughAssembleRequest,
-  WalkthroughSegmentRenderRequest
+  GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, LoadSampleVillaResult,
+  OpenAssetSearchRequest, PanoramaTourExportRequest, PptxDeckExportRequest, PresentationExportRequest,
+  ProjectSession, RenderChannelPayload, RenderChannelType, SaveInspirationRequest,
+  WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
@@ -223,6 +224,35 @@ async function serveAssetPreview(request: Request): Promise<Response> {
   }
 }
 
+const SAMPLE_VILLA_RENDERS: ReadonlyArray<{ sourceFile: string; displayName: string }> = [
+  { sourceFile: 'insp_01_foyer_axis.jpg', displayName: '01_入户玄关轴线.jpg' },
+  { sourceFile: 'insp_02_open_ldk.jpg', displayName: '02_客厅LDK横厅主视角.jpg' },
+  { sourceFile: 'insp_04_dining_round_table.jpg', displayName: '03_餐厅黑白根圆桌与吊灯.jpg' },
+  { sourceFile: 'insp_05_modern_kitchen.jpg', displayName: '04_中西双厨开放岛台.jpg' },
+  { sourceFile: 'insp_09_master_suite_3f.jpg', displayName: '05_顶层静奢主卧套房.jpg' },
+  { sourceFile: 'insp_16_courtyard_dusk.jpg', displayName: '06_暮色下沉庭院景观.jpg' }
+]
+
+function resolveBundledInspirationDir(): string | null {
+  const candidates = app.isPackaged
+    ? [
+        join(process.resourcesPath || '', 'inspiration'),
+        join(process.resourcesPath || '', 'resources', 'inspiration'),
+        join(app.getAppPath(), 'resources', 'inspiration'),
+        join(__dirname, '../../resources/inspiration')
+      ]
+    : [
+        join(app.getAppPath(), 'resources', 'inspiration'),
+        join(__dirname, '../../resources/inspiration'),
+        join(process.cwd(), 'resources', 'inspiration'),
+        join(process.resourcesPath || '', 'inspiration')
+      ]
+  for (const dir of candidates) {
+    if (dir && existsSync(dir)) return dir
+  }
+  return null
+}
+
 function resolveAppIconPath(): string | undefined {
   const candidates = [
     join(__dirname, '../../build/icon.png'),
@@ -314,6 +344,58 @@ function registerIpcHandlers(): void {
     })
     if (res.canceled || res.filePaths.length === 0) return null
     return workspace.importDxf(res.filePaths[0], session)
+  })
+  ipcMain.handle('workspace:loadSampleVillaProject', async (_event, session: ProjectSession): Promise<LoadSampleVillaResult> => {
+    await workspace.assertSession(session)
+    const bundledDir = resolveBundledInspirationDir()
+    if (!bundledDir) {
+      throw new Error('未找到内置样板别墅效果图资源目录 (resources/inspiration)')
+    }
+    const snapshot = await workspace.getSnapshot(session)
+    const existingNames = new Set(snapshot.assets.map((asset) => asset.name))
+    let skippedCount = 0
+    const pending: Array<{ srcPath: string; displayName: string }> = []
+
+    for (const item of SAMPLE_VILLA_RENDERS) {
+      if (existingNames.has(item.displayName)) {
+        skippedCount++
+        continue
+      }
+      const srcPath = join(bundledDir, item.sourceFile)
+      if (!existsSync(srcPath)) continue
+      pending.push({ srcPath, displayName: item.displayName })
+    }
+
+    if (pending.length === 0) {
+      return {
+        importedCount: 0,
+        skippedCount,
+        totalAssets: snapshot.assets.length
+      }
+    }
+
+    const stageDir = mkdtempSync(join(tmpdir(), 'dw-sample-villa-'))
+    try {
+      const stagedPaths: string[] = []
+      for (const { srcPath, displayName } of pending) {
+        const stagedPath = join(stageDir, displayName)
+        copyFileSync(srcPath, stagedPath)
+        stagedPaths.push(stagedPath)
+      }
+      const imported = await workspace.importFiles(stagedPaths, 'renders', session)
+      const updated = await workspace.getSnapshot(session)
+      return {
+        importedCount: imported.length,
+        skippedCount,
+        totalAssets: updated.assets.length
+      }
+    } finally {
+      try {
+        rmSync(stageDir, { recursive: true, force: true })
+      } catch {
+        // best-effort temp cleanup
+      }
+    }
   })
   ipcMain.handle('workspace:probeBlender', () => probeBlender())
   ipcMain.handle('workspace:exportBlender', (_event, scene: FloorplanSceneIR, session: ProjectSession) =>

@@ -19,6 +19,7 @@ import { WalkthroughStudioModal } from './components/WalkthroughStudioModal'
 import { InpaintMaskModal } from './components/InpaintMaskModal'
 import { ImageCompareLightboxModal } from './components/ImageCompareLightboxModal'
 import { DeliveryExportModal } from './components/DeliveryExportModal'
+import { ToastViewport } from './components/ToastViewport'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
 
@@ -393,6 +394,7 @@ export const App: React.FC = () => {
         autoShowOnStart={autoShowGuide}
         onToggleAutoShow={handleToggleAutoShowGuide}
       />
+      <ToastViewport />
     </div>
   )
 }

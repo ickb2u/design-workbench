@@ -10,7 +10,9 @@ import {
   Paintbrush,
   Columns2,
   CheckCircle2,
-  Star
+  Star,
+  Sparkles,
+  Loader2
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 
@@ -35,17 +37,30 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
     assetStatuses,
     syncImageToCanvas,
     openInpaintStudio,
-    openCompareLightbox
+    openCompareLightbox,
+    loadSampleVillaProject,
+    pushToast
   } = useWorkbenchStore()
   const [tab, setTab] = useState<OutputTab>('all')
   const [query, setQuery] = useState('')
+  const [loadingSample, setLoadingSample] = useState(false)
+
+  const handleLoadSampleVilla = async () => {
+    if (loadingSample) return
+    setLoadingSample(true)
+    try {
+      await loadSampleVillaProject()
+    } finally {
+      setLoadingSample(false)
+    }
+  }
 
   const filtered = useMemo(() => {
     return assets.filter((a) => {
       if (query.trim() && !a.name.toLowerCase().includes(query.trim().toLowerCase())) return false
       if (tab === 'all') return true
       if (tab === 'approved') return assetStatuses[a.id] === 'approved'
-      if (tab === 'images') return /\.(png|jpe?g|webp)$/i.test(a.name) || a.category === 'renders'
+      if (tab === 'images') return Boolean(a.previewUrl) && (/\.(png|jpe?g|webp)$/i.test(a.name) || a.category === 'renders')
       if (tab === 'videos') return /\.(mp4|mov|webm)$/i.test(a.name)
       return /\.(pdf|html|dxf|blend|glb|json|md)$/i.test(a.name)
     })
@@ -117,9 +132,52 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          {!query.trim() && !assets.some((a) => a.category === 'renders' && Boolean(a.previewUrl)) && filtered.length > 0 && (
+            <div
+              className="rounded-[11px] p-2.5 flex items-center justify-between gap-2"
+              style={{ background: 'var(--bg-surface)', border: '1px solid var(--accent-brass-border)' }}
+            >
+              <span className="text-[10.5px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                尚无实景效果图，可 1 键导入 6 张标杆别墅全案
+              </span>
+              <button
+                type="button"
+                onClick={handleLoadSampleVilla}
+                disabled={loadingSample}
+                className="wb-btn-primary px-2.5 py-1.5 rounded-[8px] text-[10.5px] font-semibold shrink-0 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+              >
+                {loadingSample ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                <span>✦ 载入示例别墅</span>
+              </button>
+            </div>
+          )}
           {filtered.length === 0 ? (
-            <div className="text-center text-[11px] py-12" style={{ color: 'var(--text-muted)' }}>
-              暂无匹配成果，生成或局部精修后将自动归档至此
+            <div className="text-center text-[11px] py-10 px-4 space-y-3" style={{ color: 'var(--text-muted)' }}>
+              <div>
+                {assets.length === 0
+                  ? '暂无项目成果，生成、局部精修或一键载入示例别墅后将自动归档至此'
+                  : '暂无匹配成果，生成或局部精修后将自动归档至此'}
+              </div>
+              {!query.trim() && (assets.length === 0 || tab === 'images') && (
+                <button
+                  type="button"
+                  onClick={handleLoadSampleVilla}
+                  disabled={loadingSample}
+                  className="wb-btn-primary mx-auto px-3.5 py-2 rounded-[9px] text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {loadingSample ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>正在载入示例别墅...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      <span>✦ 载入示例别墅全案</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           ) : (
             filtered.map((item) => {
@@ -202,13 +260,18 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
                         审图对比
                       </button>
                       <button
-                        onClick={() =>
+                        onClick={() => {
                           syncImageToCanvas({
                             id: item.id,
                             title: item.name,
                             url: item.previewUrl!
                           })
-                        }
+                          pushToast({
+                            kind: 'info',
+                            title: '已加入无限画布',
+                            detail: item.name
+                          })
+                        }}
                         className="wb-btn-secondary py-1 rounded-[7px] text-[10px] cursor-pointer"
                       >
                         入画布

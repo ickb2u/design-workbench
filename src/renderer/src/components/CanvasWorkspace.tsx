@@ -35,7 +35,8 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
     onEdgesChange,
     onConnect,
     addNodeAt,
-    saveCanvasToDisk
+    saveCanvasToDisk,
+    pushToast
   } = useWorkbenchStore()
   const { screenToFlowPosition } = useReactFlow()
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -66,9 +67,22 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
   }
 
   const handleSave = async () => {
-    await saveCanvasToDisk()
-    setSavedToast(true)
-    setTimeout(() => setSavedToast(false), 1800)
+    try {
+      await saveCanvasToDisk()
+      setSavedToast(true)
+      pushToast({
+        kind: 'success',
+        title: '画布已保存',
+        detail: `已同步写入 ${nodes.length} 个节点与 ${edges.length} 条连线`
+      })
+      setTimeout(() => setSavedToast(false), 1800)
+    } catch (err) {
+      pushToast({
+        kind: 'error',
+        title: '画布保存失败',
+        detail: err instanceof Error ? err.message : String(err)
+      })
+    }
   }
 
   return (

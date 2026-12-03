@@ -27,7 +27,7 @@ interface ExportLog {
 }
 
 export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
-  const { projectName, projectSession, assets, activeStyleBibleId } = useWorkbenchStore()
+  const { projectName, projectSession, assets, activeStyleBibleId, pushToast } = useWorkbenchStore()
 
   const [title, setTitle] = useState('')
   const [areaM2, setAreaM2] = useState(180)
@@ -163,6 +163,11 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         },
         ...prev
       ])
+      pushToast({
+        kind: 'success',
+        title: `可编辑 PPTX 提案已导出（${res.slideCount} 页）`,
+        detail: `${(res.bytes / 1024 / 1024).toFixed(2)} MB · PowerPoint / Keynote / WPS 原生可改字`
+      })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -195,6 +200,11 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         },
         ...prev
       ])
+      pushToast({
+        kind: 'success',
+        title: '三档造价 & BOM Excel 报价单已导出',
+        detail: `${res.sheetNames.length} 张动态公式工作表 · 轻奢档约 ¥${(res.totalsCny.luxury / 10000).toFixed(1)} 万`
+      })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -247,6 +257,11 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         },
         ...prev
       ])
+      pushToast({
+        kind: 'success',
+        title: `720° VR 离线看房展厅已生成（${res.sceneCount} 视角）`,
+        detail: `${(res.bytes / 1024 / 1024).toFixed(2)} MB · 已在浏览器中打开`
+      })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -286,6 +301,11 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         },
         ...prev
       ])
+      pushToast({
+        kind: 'success',
+        title: `暗黑画廊网页提案已导出（${res.slideCount} 页）`,
+        detail: '已在浏览器中打开，支持全屏宣讲与打印 PDF'
+      })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
