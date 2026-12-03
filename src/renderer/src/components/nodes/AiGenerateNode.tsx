@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Handle, Position, NodeProps } from '@xyflow/react'
-import { Sparkles, Loader2, Send, ShieldCheck, AlertCircle, Link2 } from 'lucide-react'
+import { Sparkles, Loader2, Send, ShieldCheck, AlertCircle, Link2, Paintbrush, Columns2 } from 'lucide-react'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import { resolveUpstreamRef } from '../../utils/portRegistry'
 import type { RenderBundleConsumption } from '../../../../shared/bridgeApi'
@@ -8,6 +8,8 @@ import type { RenderBundleConsumption } from '../../../../shared/bridgeApi'
 export const AiGenerateNode: React.FC<NodeProps> = ({ id, data }) => {
   const updateNodeData = useWorkbenchStore((s) => s.updateNodeData)
   const sendNodeToCode = useWorkbenchStore((s) => s.sendNodeToCode)
+  const openInpaintStudio = useWorkbenchStore((s) => s.openInpaintStudio)
+  const openCompareLightbox = useWorkbenchStore((s) => s.openCompareLightbox)
   const nodes = useWorkbenchStore((s) => s.nodes)
   const edges = useWorkbenchStore((s) => s.edges)
   const projectSession = useWorkbenchStore((s) => s.projectSession)
@@ -184,12 +186,28 @@ export const AiGenerateNode: React.FC<NodeProps> = ({ id, data }) => {
                 style={{ border: '1px solid var(--border-default)' }}
               >
                 <img src={img.url} alt={img.title} className="w-full h-18 object-cover" />
-                <button
-                  onClick={() => sendNodeToCode(img.title, img.url)}
-                  className="opacity-0 group-hover:opacity-100 absolute inset-0 bg-black/75 flex items-center justify-center text-[10px] text-[#f3dfb8] gap-1 transition-opacity cursor-pointer"
-                >
-                  <Send className="w-2.5 h-2.5" /> 回传智能体
-                </button>
+                <div className="opacity-0 group-hover:opacity-100 absolute inset-0 bg-black/78 flex flex-col items-center justify-center gap-1 p-1 transition-opacity">
+                  <button
+                    onClick={() => openInpaintStudio({ imageUrl: img.url, title: img.title })}
+                    className="nodrag w-full py-0.5 rounded bg-[#c8a567] text-[#141518] text-[9.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Paintbrush className="w-2.5 h-2.5" /> 局部换灯/材
+                  </button>
+                  <div className="w-full grid grid-cols-2 gap-1">
+                    <button
+                      onClick={() => openCompareLightbox({ primaryUrl: img.url, primaryTitle: img.title, mode: 'inspect' })}
+                      className="nodrag py-0.5 rounded bg-white/15 text-white text-[9px] flex items-center justify-center gap-0.5 cursor-pointer"
+                    >
+                      <Columns2 className="w-2.5 h-2.5" /> 审图
+                    </button>
+                    <button
+                      onClick={() => sendNodeToCode(img.title, img.url)}
+                      className="nodrag py-0.5 rounded bg-white/15 text-[#f3dfb8] text-[9px] flex items-center justify-center gap-0.5 cursor-pointer"
+                    >
+                      <Send className="w-2.5 h-2.5" /> 回传
+                    </button>
+                  </div>
+                </div>
               </div>
             ))}
           </div>

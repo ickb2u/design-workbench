@@ -19,6 +19,13 @@ import type {
   WalkthroughSegmentRenderRequest,
   WalkthroughSegmentRenderResult
 } from './video/walkthroughTypes'
+import type {
+  InpaintBlendMode,
+  InpaintEngineProvider,
+  InpaintRegionRequest,
+  InpaintRegionResult,
+  InpaintTaskMode
+} from './inpaint/inpaintTypes'
 
 export type {
   GflowProbeResult,
@@ -27,7 +34,12 @@ export type {
   WalkthroughAssembleResult,
   WalkthroughSegmentProgressEvent,
   WalkthroughSegmentRenderRequest,
-  WalkthroughSegmentRenderResult
+  WalkthroughSegmentRenderResult,
+  InpaintBlendMode,
+  InpaintEngineProvider,
+  InpaintRegionRequest,
+  InpaintRegionResult,
+  InpaintTaskMode
 }
 
 export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
@@ -402,6 +414,10 @@ export interface WorkbenchBridgeApi {
       request: WalkthroughAssembleRequest,
       session: ProjectSession
     ) => Promise<WalkthroughAssembleResult>
+    inpaintRegion: (
+      request: InpaintRegionRequest,
+      session: ProjectSession
+    ) => Promise<InpaintRegionResult>
     revealInFinder: (filePath: string) => Promise<boolean>
   }
   gateway: {

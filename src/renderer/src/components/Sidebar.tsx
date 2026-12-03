@@ -8,10 +8,13 @@ import {
   Presentation,
   ArrowUpRight,
   FolderSync,
-  BookOpen
+  BookOpen,
+  Paintbrush,
+  Lock
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { AssetCategory } from '../types/workbench'
+import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
 
 const CATEGORIES: Array<{ key: AssetCategory; label: string; icon: React.ReactNode }> = [
   { key: 'floorplans', label: '平面图 / CAD', icon: <FileImage className="w-3.5 h-3.5 text-[#5eead4]" /> },
@@ -32,8 +35,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
     selectProjectDir,
     openProjectFolder,
     importLocalAssets,
-    syncImageToCanvas
+    syncImageToCanvas,
+    openInpaintStudio,
+    activeStyleBibleId,
+    setActiveStyleBibleId
   } = useWorkbenchStore()
+
+  const activeBible = activeStyleBibleId
+    ? STYLE_BIBLE_PRESETS.find((b) => b.id === activeStyleBibleId) || null
+    : null
 
   return (
     <aside
@@ -73,6 +83,42 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
           >
             <FolderSync className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} /> 切换
           </button>
+        </div>
+
+        {/* 项目风格圣经锁定（确保全屋多图 & 局部重绘材质光影铁板一块） */}
+        <div
+          className="rounded-[10px] p-2 space-y-1.5"
+          style={{ background: 'var(--bg-surface)', border: '1px solid var(--border-subtle)' }}
+        >
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="font-semibold flex items-center gap-1" style={{ color: 'var(--accent-brass)' }}>
+              <Lock className="w-3 h-3" />
+              全屋风格圣经
+            </span>
+            {activeBible && (
+              <div className="flex items-center gap-0.5">
+                {activeBible.swatches.map((hex, idx) => (
+                  <span
+                    key={idx}
+                    className="w-2.5 h-2.5 rounded-full inline-block"
+                    style={{ background: hex, border: '1px solid rgba(128,128,128,0.35)' }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+          <select
+            value={activeStyleBibleId || ''}
+            onChange={(e) => setActiveStyleBibleId(e.target.value || null)}
+            className="apple-input w-full rounded-[7px] px-2 py-1 text-[10.5px]"
+          >
+            <option value="">不锁定（按单次指令自由发挥）</option>
+            {STYLE_BIBLE_PRESETS.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.nameZh}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -122,19 +168,34 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
                         {item.name}
                       </span>
                       {item.previewUrl && (
-                        <button
-                          onClick={() =>
-                            syncImageToCanvas({
-                              id: item.id,
-                              title: item.name,
-                              url: item.previewUrl!
-                            })
-                          }
-                          title="发送到无限画布"
-                          className="wb-btn-primary opacity-0 group-hover:opacity-100 p-1 rounded-[6px] transition-opacity cursor-pointer"
-                        >
-                          <ArrowUpRight className="w-3 h-3" />
-                        </button>
+                        <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition-opacity">
+                          <button
+                            onClick={() =>
+                              openInpaintStudio({
+                                imageUrl: item.previewUrl!,
+                                title: item.name.replace(/\.[^.]+$/, '')
+                              })
+                            }
+                            title="局部重绘 / 换灯具 / 换材"
+                            className="wb-btn-secondary p-1 rounded-[6px] cursor-pointer"
+                            style={{ color: 'var(--accent-brass)' }}
+                          >
+                            <Paintbrush className="w-3 h-3" />
+                          </button>
+                          <button
+                            onClick={() =>
+                              syncImageToCanvas({
+                                id: item.id,
+                                title: item.name,
+                                url: item.previewUrl!
+                              })
+                            }
+                            title="发送到无限画布"
+                            className="wb-btn-primary p-1 rounded-[6px] cursor-pointer"
+                          >
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        </div>
                       )}
                     </div>
                   ))}

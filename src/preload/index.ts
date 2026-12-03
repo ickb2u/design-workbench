@@ -46,6 +46,7 @@ const api: WorkbenchBridgeApi = {
       return () => ipcRenderer.removeListener('workspace:walkthroughProgress', handler)
     },
     assembleWalkthrough: (request, session) => ipcRenderer.invoke('workspace:assembleWalkthrough', request, session),
+    inpaintRegion: (request, session) => ipcRenderer.invoke('workspace:inpaintRegion', request, session),
     revealInFinder: (filePath) => ipcRenderer.invoke('workspace:revealInFinder', filePath)
   },
   gateway: {

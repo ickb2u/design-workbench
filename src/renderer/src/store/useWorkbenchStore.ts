@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { generateFloorplanFromPrompt } from '../../../shared/geometry/nlSceneGenerator'
+import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
 import {
   Node,
   Edge,
@@ -119,6 +120,50 @@ interface WorkbenchState {
   nodes: Node[]
   edges: Edge[]
 
+  /** 项目级风格圣经锁定 ID（为全屋多图与局部重绘注入统一材质与光影 DNA） */
+  activeStyleBibleId: string | null
+  /** 局部画笔重绘 / 换灯换材工作室状态 */
+  inpaintModal: {
+    open: boolean
+    imageUrl?: string
+    title?: string
+    initialPrompt?: string
+    initialFixtureId?: string
+    initialMaterialId?: string
+  }
+  /** 全屏审图灯箱 + 拉杆对比 + 钉点批注状态 */
+  compareLightbox: {
+    open: boolean
+    primaryUrl?: string
+    primaryTitle?: string
+    primaryAssetId?: string
+    secondaryUrl?: string
+    secondaryTitle?: string
+    mode?: 'inspect' | 'compare'
+  }
+  /** 成果审图状态标记（初稿 / 候选 / 定稿） */
+  assetStatuses: Record<string, 'draft' | 'candidate' | 'approved'>
+
+  setActiveStyleBibleId: (id: string | null) => void
+  openInpaintStudio: (payload?: {
+    imageUrl?: string
+    title?: string
+    initialPrompt?: string
+    initialFixtureId?: string
+    initialMaterialId?: string
+  }) => void
+  closeInpaintStudio: () => void
+  openCompareLightbox: (payload?: {
+    primaryUrl?: string
+    primaryTitle?: string
+    primaryAssetId?: string
+    secondaryUrl?: string
+    secondaryTitle?: string
+    mode?: 'inspect' | 'compare'
+  }) => void
+  closeCompareLightbox: () => void
+  setAssetStatus: (assetId: string, status: 'draft' | 'candidate' | 'approved') => void
+
   initWorkspace: () => Promise<void>
   refreshProjectSnapshot: () => Promise<void>
   openStudio3D: (nodeId: string) => void
@@ -237,6 +282,75 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   pendingCodePrompt: '',
   nodes: INITIAL_NODES,
   edges: INITIAL_EDGES,
+
+  activeStyleBibleId: (() => {
+    try {
+      return localStorage.getItem('dw_style_bible_id') || null
+    } catch {
+      return null
+    }
+  })(),
+  inpaintModal: { open: false },
+  compareLightbox: { open: false },
+  assetStatuses: (() => {
+    try {
+      const raw = localStorage.getItem('dw_asset_statuses')
+      return raw ? (JSON.parse(raw) as Record<string, 'draft' | 'candidate' | 'approved'>) : {}
+    } catch {
+      return {}
+    }
+  })(),
+
+  setActiveStyleBibleId: (id) => {
+    try {
+      if (id) localStorage.setItem('dw_style_bible_id', id)
+      else localStorage.removeItem('dw_style_bible_id')
+    } catch {
+      // ignore storage errors
+    }
+    set({ activeStyleBibleId: id })
+  },
+
+  openInpaintStudio: (payload) =>
+    set({
+      inpaintModal: {
+        open: true,
+        imageUrl: payload?.imageUrl,
+        title: payload?.title,
+        initialPrompt: payload?.initialPrompt,
+        initialFixtureId: payload?.initialFixtureId,
+        initialMaterialId: payload?.initialMaterialId
+      }
+    }),
+
+  closeInpaintStudio: () => set({ inpaintModal: { open: false } }),
+
+  openCompareLightbox: (payload) =>
+    set({
+      compareLightbox: {
+        open: true,
+        primaryUrl: payload?.primaryUrl,
+        primaryTitle: payload?.primaryTitle,
+        primaryAssetId: payload?.primaryAssetId,
+        secondaryUrl: payload?.secondaryUrl,
+        secondaryTitle: payload?.secondaryTitle,
+        mode: payload?.mode || (payload?.secondaryUrl ? 'compare' : 'inspect')
+      }
+    }),
+
+  closeCompareLightbox: () => set({ compareLightbox: { open: false } }),
+
+  setAssetStatus: (assetId, status) => {
+    set((s) => {
+      const next = { ...s.assetStatuses, [assetId]: status }
+      try {
+        localStorage.setItem('dw_asset_statuses', JSON.stringify(next))
+      } catch {
+        // ignore storage errors
+      }
+      return { assetStatuses: next }
+    })
+  },
 
   initWorkspace: async () => {
     if (!window.workbenchApi) return
@@ -411,8 +525,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   sendCodePrompt: async (prompt, skill) => {
     const trimmed = prompt.trim()
     if (!trimmed) return
-    const { projectSession, selectedSkillId } = get()
+    const { projectSession, selectedSkillId, activeStyleBibleId } = get()
     if (window.workbenchApi && !projectSession) return
+    const activeBible = activeStyleBibleId
+      ? STYLE_BIBLE_PRESETS.find((b) => b.id === activeStyleBibleId)
+      : undefined
+    const effectivePrompt = activeBible
+      ? `${trimmed}\n\n[已锁定项目风格圣经 · ${activeBible.nameZh}] 主木饰面：${activeBible.primaryWood}；主石材：${activeBible.primaryStone}；金属：${activeBible.metalAccent}；灯光：${activeBible.lightingKelvin}；禁忌：${activeBible.forbidden}。`
+      : trimmed
     const taskId = `task_${Date.now().toString(36)}`
     const effectiveSkill = skill || selectedSkillId || undefined
     const userMsg: AgentMessage = {
@@ -434,7 +554,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       const res = window.workbenchApi
         ? await window.workbenchApi.gateway.runAgentTask({
             taskId,
-            prompt: trimmed,
+            prompt: effectivePrompt,
             skill: effectiveSkill,
             session: projectSession ?? undefined
           })

@@ -1,6 +1,6 @@
 import React from 'react'
 import { Handle, Position, NodeProps } from '@xyflow/react'
-import { Image as ImageIcon, Tag, Send, Link2 } from 'lucide-react'
+import { Image as ImageIcon, Tag, Send, Link2, Paintbrush } from 'lucide-react'
 import { useWorkbenchStore } from '../../store/useWorkbenchStore'
 import type { PlanAssetRef } from '../../../../shared/sceneContract'
 
@@ -8,6 +8,7 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
   const sendNodeToCode = useWorkbenchStore((s) => s.sendNodeToCode)
   const updateNodeData = useWorkbenchStore((s) => s.updateNodeData)
   const bindPlanAssetToNode = useWorkbenchStore((s) => s.bindPlanAssetToNode)
+  const openInpaintStudio = useWorkbenchStore((s) => s.openInpaintStudio)
   const assets = useWorkbenchStore((s) => s.assets)
 
   const title = (data.title as string) || '未命名图片'
@@ -48,13 +49,24 @@ export const ImageInputNode: React.FC<NodeProps> = ({ id, data }) => {
           <ImageIcon className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />
           <span>{(data.label as string) || '平面图输入'}</span>
         </div>
-        <button
-          onClick={() => sendNodeToCode(title, previewUrl)}
-          className="nodrag wb-btn-secondary text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer"
-          style={{ color: 'var(--accent-brass)' }}
-        >
-          <Send className="w-2.5 h-2.5" /> 回传
-        </button>
+        <div className="flex items-center gap-1">
+          {previewUrl && (
+            <button
+              onClick={() => openInpaintStudio({ imageUrl: previewUrl, title })}
+              className="nodrag wb-btn-primary text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer"
+              title="涂抹局部重绘 / 换灯换材"
+            >
+              <Paintbrush className="w-2.5 h-2.5" /> 局部重绘
+            </button>
+          )}
+          <button
+            onClick={() => sendNodeToCode(title, previewUrl)}
+            className="nodrag wb-btn-secondary text-[10px] px-2 py-0.5 rounded-md flex items-center gap-1 cursor-pointer"
+            style={{ color: 'var(--accent-brass)' }}
+          >
+            <Send className="w-2.5 h-2.5" /> 回传
+          </button>
+        </div>
       </div>
 
       <div className="p-3.5 space-y-3">

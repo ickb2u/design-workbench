@@ -3,8 +3,8 @@ import { existsSync, openSync, readSync, closeSync, statSync } from 'fs'
 import { join, resolve } from 'path'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, GatewayConfig, GenerateImagesRequest,
-  JianyingDraftExportRequest, PresentationExportRequest, ProjectSession, RenderChannelPayload, RenderChannelType,
-  WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
+  InpaintRegionRequest, JianyingDraftExportRequest, PresentationExportRequest, ProjectSession, RenderChannelPayload,
+  RenderChannelType, WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
@@ -14,6 +14,7 @@ import { exportJianyingDraft } from './video/jianyingDraft'
 import { generateSeedanceFirstLastSegment, probeSeedance, saveLocalSeedanceKey } from './video/seedanceClient'
 import { generateGflowFirstLastSegment, probeGflow } from './video/gflowClient'
 import { assembleHomeownerWalkthrough } from './video/walkthroughAssembler'
+import { executeInpaintRegion } from './inpaint/inpaintEngine'
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
@@ -333,6 +334,19 @@ function registerIpcHandlers(): void {
       shell.showItemInFolder(res.hdVideoPath)
     }
     return res
+  })
+  ipcMain.handle('workspace:inpaintRegion', async (_event, request: InpaintRegionRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const cfg = gateway.getConfig()
+    return executeInpaintRegion(request, projectDir, {
+      magpieEndpoint: cfg.gptPoolEndpoint,
+      resolveProtocolBytes: resolveAssetProtocolBytes,
+      registerRenderAsset: async (absPngPath) => {
+        const imported = await workspace.importFiles([absPngPath], 'renders', session)
+        return imported[0]
+      }
+    })
   })
   ipcMain.handle('workspace:revealInFinder', (_event, filePath: string) => {
     if (!filePath || !existsSync(filePath)) return false

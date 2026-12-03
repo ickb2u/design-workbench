@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Cpu, Workflow, Columns2, Settings, Presentation, Layers, FolderOpen, Package, Palette, Users, LogOut, Check, BookOpen, Footprints } from 'lucide-react'
+import { Cpu, Workflow, Columns2, Settings, Presentation, Layers, FolderOpen, Package, Palette, Users, LogOut, Check, BookOpen, Footprints, Paintbrush } from 'lucide-react'
 import { useWorkbenchStore } from './store/useWorkbenchStore'
 import { useAuthStore } from './store/useAuthStore'
 import { BrandMark } from './components/BrandMark'
@@ -16,6 +16,8 @@ import { LoginScreen } from './components/LoginScreen'
 import { UserManagementModal } from './components/UserManagementModal'
 import { OnboardingGuideModal } from './components/OnboardingGuideModal'
 import { WalkthroughStudioModal } from './components/WalkthroughStudioModal'
+import { InpaintMaskModal } from './components/InpaintMaskModal'
+import { ImageCompareLightboxModal } from './components/ImageCompareLightboxModal'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
 
@@ -34,6 +36,12 @@ export const App: React.FC = () => {
     setSettingsOpen,
     activeStudioNodeId,
     closeStudio3D,
+    inpaintModal,
+    openInpaintStudio,
+    closeInpaintStudio,
+    compareLightbox,
+    openCompareLightbox,
+    closeCompareLightbox,
     initWorkspace,
     projectName,
     projectSession,
@@ -80,7 +88,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
-      if (skinMenuOpen) {
+      if (compareLightbox.open) {
+        closeCompareLightbox()
+      } else if (inpaintModal.open) {
+        closeInpaintStudio()
+      } else if (skinMenuOpen) {
         setSkinMenuOpen(false)
       } else if (guideOpen) {
         setGuideOpen(false)
@@ -102,7 +114,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
+  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, activeStudioNodeId, outputsOpen, setSettingsOpen, closeStudio3D])
 
   // 窗口缩放时自动重算换肤弹出菜单锚点
   useEffect(() => {
@@ -208,13 +220,21 @@ export const App: React.FC = () => {
 
           {/* 精炼 Apple 分组工具胶囊 */}
           <div className="wb-tool-group h-[30px] shrink-0">
-            <button onClick={() => setWalkthroughOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="房主第一视角全屋动态漫游视频（小云雀 Seedance 首尾帧）">
+            <button onClick={() => openInpaintStudio()} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="画笔涂抹局部重绘 · 换吊灯/换材/家具单品试搭">
+              <Paintbrush className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+              <span>局部重绘</span>
+            </button>
+            <button onClick={() => openCompareLightbox({ mode: 'compare' })} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="全屏审图灯箱 · 前后拉杆对比与钉点批注">
+              <Columns2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+              <span>拉杆对比</span>
+            </button>
+            <button onClick={() => setWalkthroughOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="房主第一视角全屋动态漫游视频（Google Flow Omni / Seedance）">
               <Footprints className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
               <span>漫游视频</span>
             </button>
-            <button onClick={() => setAssetPackOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="CC0 资产包 & 12区 BOM">
+            <button onClick={() => setAssetPackOpen(true)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="48种CMF材质 / 28款高定灯具家具 / 12区BOM">
               <Package className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
-              <span>资产 &amp; BOM</span>
+              <span>材质灯具库</span>
             </button>
             <button onClick={() => setOutputsOpen((v) => !v)} className="wb-tool-item h-[24px] whitespace-nowrap cursor-pointer" title="成果库 / 生成历史">
               <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
@@ -356,6 +376,8 @@ export const App: React.FC = () => {
       <Studio3DModal />
       <IntegratedWorkflowModal open={integratedOpen} onClose={() => setIntegratedOpen(false)} />
       <WalkthroughStudioModal open={walkthroughOpen} onClose={() => setWalkthroughOpen(false)} />
+      <InpaintMaskModal />
+      <ImageCompareLightboxModal />
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} onClose={() => setAssetPackOpen(false)} />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />

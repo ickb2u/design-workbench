@@ -169,6 +169,8 @@ export const CodeModePanel: React.FC = () => {
     cancelActiveAgentTask,
     syncImageToCanvas,
     syncAllImagesToCanvas,
+    openInpaintStudio,
+    openCompareLightbox,
     gatewayConfig
   } = useWorkbenchStore()
 
@@ -323,7 +325,13 @@ export const CodeModePanel: React.FC = () => {
                   {WORKSHOP_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
-                      onClick={() => dispatchWithPersona(preset.prompt, preset.skillId)}
+                      onClick={() => {
+                        if (preset.launchAction === 'inpaint') {
+                          openInpaintStudio({ initialPrompt: preset.prompt })
+                          return
+                        }
+                        dispatchWithPersona(preset.prompt, preset.skillId)
+                      }}
                       className="wb-card-interactive text-left p-2.5 rounded-[11px] cursor-pointer group"
                     >
                       <div className="flex items-center justify-between gap-1">
@@ -574,12 +582,26 @@ export const CodeModePanel: React.FC = () => {
                             <div className="px-2.5 py-1.5 text-[11px] truncate" style={{ color: 'var(--text-primary)' }}>
                               {img.title}
                             </div>
-                            <button
-                              onClick={() => syncImageToCanvas(img)}
-                              className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 px-2 py-1 rounded-md bg-black/80 border border-[#d4b483]/50 text-[10px] text-[#f3dfb8] font-medium backdrop-blur transition-opacity cursor-pointer"
-                            >
-                              送入画布 →
-                            </button>
+                            <div className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
+                              <button
+                                onClick={() => openInpaintStudio({ imageUrl: img.url, title: img.title })}
+                                className="px-2 py-1 rounded-md bg-[#c8a567] text-[#141518] text-[10px] font-semibold shadow cursor-pointer"
+                              >
+                                局部换灯/材
+                              </button>
+                              <button
+                                onClick={() => openCompareLightbox({ primaryUrl: img.url, primaryTitle: img.title, mode: 'inspect' })}
+                                className="px-2 py-1 rounded-md bg-black/80 border border-white/25 text-[10px] text-white font-medium backdrop-blur cursor-pointer"
+                              >
+                                审图
+                              </button>
+                              <button
+                                onClick={() => syncImageToCanvas(img)}
+                                className="px-2 py-1 rounded-md bg-black/80 border border-[#d4b483]/50 text-[10px] text-[#f3dfb8] font-medium backdrop-blur cursor-pointer"
+                              >
+                                入画布 →
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>

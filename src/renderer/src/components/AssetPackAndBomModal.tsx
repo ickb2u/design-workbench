@@ -1,10 +1,14 @@
-import React, { useState } from 'react'
-import { X, Package, Palette, ClipboardList, Check, Copy, HardDrive } from 'lucide-react'
+import React, { useMemo, useState } from 'react'
+import { X, Package, Palette, ClipboardList, Check, Copy, HardDrive, Lamp, Paintbrush, Search } from 'lucide-react'
 import {
   CC0_PBR_MATERIALS,
   OFFLINE_ASSET_PACKS,
   type MaterialCategory
 } from '../../../shared/assets/pbrMaterialCatalog'
+import {
+  FIXTURE_STYLE_CATALOG,
+  type FixtureCategory
+} from '../../../shared/assets/fixtureStyleCatalog'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 
 interface Props {
@@ -19,19 +23,50 @@ const CATEGORIES: Array<'全部' | MaterialCategory> = [
   '墙面与微水泥',
   '布艺与皮革',
   '金属与玻璃',
+  '定制柜体与门板',
   '庭院户外'
 ]
 
+const FIXTURE_CATS: Array<'全部' | FixtureCategory> = [
+  '全部',
+  '吊灯与主灯',
+  '落地灯与壁灯',
+  '家具与软装',
+  '门窗与商业改造'
+]
+
 export const AssetPackAndBomModal: React.FC<Props> = ({ open, onClose }) => {
-  const { sendCodePrompt } = useWorkbenchStore()
-  const [tab, setTab] = useState<'pbr' | 'packs' | 'bom'>('pbr')
+  const { sendCodePrompt, openInpaintStudio } = useWorkbenchStore()
+  const [tab, setTab] = useState<'pbr' | 'fixtures' | 'packs' | 'bom'>('pbr')
   const [cat, setCat] = useState<'全部' | MaterialCategory>('全部')
+  const [fixtureCat, setFixtureCat] = useState<'全部' | FixtureCategory>('全部')
+  const [search, setSearch] = useState('')
   const [copiedId, setCopiedId] = useState<string | null>(null)
 
-  if (!open) return null
+  const visibleMats = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return CC0_PBR_MATERIALS.filter((m) => {
+      if (cat !== '全部' && m.category !== cat) return false
+      if (!q) return true
+      return m.nameZh.toLowerCase().includes(q) || m.nameEn.toLowerCase().includes(q)
+    })
+  }, [cat, search])
 
-  const visibleMats =
-    cat === '全部' ? CC0_PBR_MATERIALS : CC0_PBR_MATERIALS.filter((m) => m.category === cat)
+  const visibleFixtures = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return FIXTURE_STYLE_CATALOG.filter((f) => {
+      if (fixtureCat !== '全部' && f.category !== fixtureCat) return false
+      if (!q) return true
+      return (
+        f.nameZh.toLowerCase().includes(q) ||
+        f.nameEn.toLowerCase().includes(q) ||
+        f.tag.toLowerCase().includes(q) ||
+        f.summary.toLowerCase().includes(q)
+      )
+    })
+  }, [fixtureCat, search])
+
+  if (!open) return null
 
   const copyPrompt = (id: string, text: string) => {
     navigator.clipboard?.writeText(text).catch(() => {})
@@ -80,25 +115,40 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, onClose }) => {
 
         {/* Tabs */}
         <div
-          className="px-5 py-2.5 flex items-center gap-2 shrink-0"
+          className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0"
           style={{ background: 'var(--bg-base)', borderBottom: '1px solid var(--border-default)' }}
         >
-          {[
-            { id: 'pbr' as const, label: `CC0 PBR 材质库 (${CC0_PBR_MATERIALS.length})`, icon: <Palette className="w-3.5 h-3.5" /> },
-            { id: 'packs' as const, label: `离线扩展包 (${OFFLINE_ASSET_PACKS.length})`, icon: <HardDrive className="w-3.5 h-3.5" /> },
-            { id: 'bom' as const, label: '12 区家具 BOM & 水电点位', icon: <ClipboardList className="w-3.5 h-3.5" /> }
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer ${
-                tab === t.id ? 'wb-btn-primary' : 'wb-btn-secondary'
-              }`}
-            >
-              {t.icon}
-              {t.label}
-            </button>
-          ))}
+          <div className="flex items-center gap-2 flex-wrap">
+            {[
+              { id: 'pbr' as const, label: `建筑 CMF 材质库 (${CC0_PBR_MATERIALS.length})`, icon: <Palette className="w-3.5 h-3.5" /> },
+              { id: 'fixtures' as const, label: `灯具与软装款式库 (${FIXTURE_STYLE_CATALOG.length})`, icon: <Lamp className="w-3.5 h-3.5" /> },
+              { id: 'packs' as const, label: `离线扩展包 (${OFFLINE_ASSET_PACKS.length})`, icon: <HardDrive className="w-3.5 h-3.5" /> },
+              { id: 'bom' as const, label: '12 区家具 BOM & 水电点位', icon: <ClipboardList className="w-3.5 h-3.5" /> }
+            ].map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5 cursor-pointer ${
+                  tab === t.id ? 'wb-btn-primary' : 'wb-btn-secondary'
+                }`}
+              >
+                {t.icon}
+                {t.label}
+              </button>
+            ))}
+          </div>
+          {(tab === 'pbr' || tab === 'fixtures') && (
+            <div className="apple-input flex items-center gap-1.5 rounded-lg px-2.5 py-1 w-[210px]">
+              <Search className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={tab === 'pbr' ? '搜索材质名称...' : '搜索吊灯/家具款式...'}
+                className="flex-1 bg-transparent text-[11px] outline-none"
+                style={{ color: 'var(--text-primary)' }}
+              />
+            </div>
+          )}
         </div>
 
         {/* Body */}
@@ -130,26 +180,109 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, onClose }) => {
                         className="w-10 h-10 rounded-lg shrink-0 shadow-inner"
                         style={{ background: m.baseColor, border: '1px solid var(--border-strong)' }}
                       />
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="text-[12px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
                           {m.nameZh}
                         </div>
                         <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
                           {m.sourceRef}
+                          {m.unitPriceCny ? ` · ~¥${m.unitPriceCny}/㎡` : ''}
                         </div>
                       </div>
                     </div>
                     <div className="text-[10px] font-mono tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                       Roughness {m.roughness} · Metal {m.metalness} · {m.tileScaleMm}mm
                     </div>
-                    <button
-                      onClick={() => copyPrompt(m.id, m.promptSnippet)}
-                      className="wb-btn-secondary mt-auto py-1 rounded-md text-[10px] flex items-center justify-center gap-1 cursor-pointer"
-                      style={{ color: 'var(--accent-brass)' }}
-                    >
-                      {copiedId === m.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      {copiedId === m.id ? '已复制材质控图词' : '复制 AI 材质控图词'}
-                    </button>
+                    <div className="grid grid-cols-2 gap-1.5 mt-auto">
+                      <button
+                        onClick={() => {
+                          onClose()
+                          openInpaintStudio({ initialMaterialId: m.id })
+                        }}
+                        className="wb-btn-primary py-1 rounded-md text-[10px] flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Paintbrush className="w-3 h-3" />
+                        局部换此材
+                      </button>
+                      <button
+                        onClick={() => copyPrompt(m.id, m.promptSnippet)}
+                        className="wb-btn-secondary py-1 rounded-md text-[10px] flex items-center justify-center gap-1 cursor-pointer"
+                        style={{ color: 'var(--accent-brass)' }}
+                      >
+                        {copiedId === m.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedId === m.id ? '已复制' : '复制控图词'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === 'fixtures' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-1.5">
+                {FIXTURE_CATS.map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setFixtureCat(c)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] cursor-pointer ${
+                      fixtureCat === c ? 'wb-btn-primary' : 'wb-btn-secondary'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                {visibleFixtures.map((f) => (
+                  <div
+                    key={f.id}
+                    className="rounded-xl p-3 flex flex-col gap-2"
+                    style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-4 h-4 rounded-full inline-block"
+                          style={{ background: f.accentHex, border: '1px solid rgba(128,128,128,0.35)' }}
+                        />
+                        <span
+                          className="w-3 h-3 rounded-full inline-block -ml-2"
+                          style={{ background: f.secondaryHex, border: '1px solid rgba(128,128,128,0.35)' }}
+                        />
+                        <span className="text-[12px] font-semibold truncate">{f.nameZh}</span>
+                      </div>
+                      <span
+                        className="text-[9.5px] px-1.5 py-0.5 rounded shrink-0"
+                        style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
+                      >
+                        {f.tag}
+                      </span>
+                    </div>
+                    <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      {f.summary}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 mt-auto pt-1">
+                      <button
+                        onClick={() => {
+                          onClose()
+                          openInpaintStudio({ initialFixtureId: f.id })
+                        }}
+                        className="wb-btn-primary py-1 rounded-md text-[10px] flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Paintbrush className="w-3 h-3" />
+                        局部换此款
+                      </button>
+                      <button
+                        onClick={() => copyPrompt(f.id, f.promptSnippet)}
+                        className="wb-btn-secondary py-1 rounded-md text-[10px] flex items-center justify-center gap-1 cursor-pointer"
+                        style={{ color: 'var(--accent-brass)' }}
+                      >
+                        {copiedId === f.id ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {copiedId === f.id ? '已复制' : '复制英文词'}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
