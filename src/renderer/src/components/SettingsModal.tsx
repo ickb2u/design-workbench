@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { X, Server, Check, Sparkles, Loader2, Film } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { GatewaySettings } from '../types/workbench'
@@ -15,6 +15,14 @@ export const SettingsModal: React.FC = () => {
   const [probingSeedance, setProbingSeedance] = useState(false)
   const [seedanceResult, setSeedanceResult] = useState<SeedanceProbeResult | null>(null)
 
+  const hasDesktopBridge = typeof window !== 'undefined' && Boolean(window.workbenchApi)
+
+  useEffect(() => {
+    if (settingsOpen) {
+      setDraft(gatewayConfig)
+    }
+  }, [settingsOpen, gatewayConfig])
+
   if (!settingsOpen) return null
 
   const handleSave = async () => {
@@ -27,7 +35,13 @@ export const SettingsModal: React.FC = () => {
   }
 
   const handleProbeSeedance = async () => {
-    if (!window.workbenchApi?.gateway?.probeSeedance) return
+    if (!window.workbenchApi?.gateway?.probeSeedance) {
+      setSeedanceResult({
+        available: false,
+        error: '浏览器预览模式未连接 Electron 桌面桥接，请在桌面客户端中探测小云雀积分'
+      })
+      return
+    }
     setProbingSeedance(true)
     try {
       const cleaned = seedanceKeyInput.trim()
@@ -42,20 +56,39 @@ export const SettingsModal: React.FC = () => {
   }
 
   const handleProbeComfy = async () => {
-    if (!window.workbenchApi) return
+    if (!window.workbenchApi) {
+      setComfyResult({
+        available: false,
+        endpoint: draft.comfyuiEndpoint,
+        error: '浏览器预览模式未连接 Electron 桌面桥接，请在桌面客户端中探测 ComfyUI'
+      })
+      return
+    }
     await updateGatewayConfig(draft)
     const res = await window.workbenchApi.gateway.probeComfyUI()
     setComfyResult(res)
   }
 
   const handleProbeDraftSeal = async () => {
-    if (!window.workbenchApi) return
+    if (!window.workbenchApi) {
+      setDraftSealResult({
+        available: false,
+        error: '浏览器预览模式未连接 Electron 桌面桥接，请在桌面客户端中探测 DraftSeal CAD 内核'
+      })
+      return
+    }
     const res = await window.workbenchApi.workspace.probeDraftSeal()
     setDraftSealResult(res)
   }
 
   const handleTestMagpie = async () => {
-    if (!window.workbenchApi) return
+    if (!window.workbenchApi) {
+      setMagpieResult({
+        status: 'failed',
+        error: '浏览器预览模式未连接 Electron 桌面桥接，请在桌面客户端中联调 Magpie 生图'
+      })
+      return
+    }
     setTestingMagpie(true)
     setMagpieResult(null)
     try {
@@ -95,6 +128,11 @@ export const SettingsModal: React.FC = () => {
         </div>
 
         <div className="p-6 space-y-4 text-xs max-h-[70vh] overflow-y-auto">
+          {!hasDesktopBridge && (
+            <div className="rounded-xl px-3.5 py-2.5 text-[11px] leading-relaxed bg-amber-500/15 border border-amber-500/35 text-amber-700 dark:text-amber-300">
+              当前处于浏览器预览模式（未连接 Electron 本地桌面桥接）。探测小云雀、测试 Magpie 生图、探测 ComfyUI 与 DraftSeal 内核仅在桌面客户端中可用；下方配置仍可正常编辑保存。
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3.5">
             <label className="space-y-1.5">
               <span style={{ color: 'var(--text-secondary)' }}>运行模式</span>

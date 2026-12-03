@@ -11,13 +11,13 @@ interface RadialMenuProps {
 }
 
 const ITEMS: Array<{ type: CustomNodeType; label: string; icon: React.ReactNode }> = [
-  { type: 'imageInput', label: '平面输入', icon: <ImageIcon className="w-3.5 h-3.5 text-[#5eead4]" /> },
-  { type: 'aiGenerate', label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5 text-[#d4b483]" /> },
-  { type: 'preview3d', label: '3D 预览', icon: <Box className="w-3.5 h-3.5 text-[#6ee7b7]" /> },
-  { type: 'relight', label: '重打光', icon: <Sun className="w-3.5 h-3.5 text-[#d4b483]" /> },
-  { type: 'camera', label: 'AI 摄像机', icon: <Camera className="w-3.5 h-3.5 text-[#a1a1aa]" /> },
-  { type: 'storyboard', label: '分镜剪映', icon: <Film className="w-3.5 h-3.5 text-[#a1a1aa]" /> },
-  { type: 'skillPipeline', label: '5步流水线', icon: <Layers className="w-3.5 h-3.5 text-[#d4b483]" /> }
+  { type: 'imageInput', label: '平面输入', icon: <ImageIcon className="w-3.5 h-3.5" style={{ color: 'var(--port-plan)' }} /> },
+  { type: 'aiGenerate', label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} /> },
+  { type: 'preview3d', label: '3D 预览', icon: <Box className="w-3.5 h-3.5" style={{ color: 'var(--port-scene)' }} /> },
+  { type: 'relight', label: '重打光', icon: <Sun className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} /> },
+  { type: 'camera', label: 'AI 摄像机', icon: <Camera className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} /> },
+  { type: 'storyboard', label: '分镜剪映', icon: <Film className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} /> },
+  { type: 'skillPipeline', label: '5步流水线', icon: <Layers className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} /> }
 ]
 
 export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose }) => {
@@ -30,10 +30,13 @@ export const RadialMenu: React.FC<RadialMenuProps> = ({ x, y, onSelect, onClose 
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation()
+        onClose()
+      }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [onClose])
 
   return createPortal(

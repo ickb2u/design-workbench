@@ -49,13 +49,14 @@ function resolveSkillsDir(customDir?: string): string {
   if (customDir && existsSync(customDir)) return customDir
   const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   const candidates = [
+    ...(resourcesPath ? [resolve(resourcesPath, 'skills'), resolve(resourcesPath, 'app.asar.unpacked', 'skills')] : []),
     resolve(process.cwd(), 'skills'),
-    ...(resourcesPath ? [resolve(resourcesPath, 'skills'), resolve(resourcesPath, 'app.asar.unpacked', 'skills')] : [])
+    resolve(__dirname, '../../skills')
   ]
   for (const dir of candidates) {
     if (existsSync(dir)) return dir
   }
-  return candidates[0]
+  return resolve(process.cwd(), 'skills')
 }
 
 export class SkillRegistry {

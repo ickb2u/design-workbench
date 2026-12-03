@@ -154,7 +154,15 @@ export const UserManagementModal: React.FC<Props> = ({ open, onClose }) => {
               开通新账号
             </button>
           </div>
-          {msg && <div className="col-span-12 text-[11px] text-emerald-400 mt-1">{msg}</div>}
+          {msg && (
+            <div
+              className={`col-span-12 text-[11px] mt-1 ${
+                msg.startsWith('❌') ? 'text-rose-500' : 'text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {msg}
+            </div>
+          )}
         </form>
 
         {/* Filter + User Table */}
@@ -202,11 +210,11 @@ export const UserManagementModal: React.FC<Props> = ({ open, onClose }) => {
                   </td>
                   <td className="py-3 px-3">
                     {u.status === 'active' ? (
-                      <span className="inline-flex items-center gap-1 text-emerald-400 text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 text-[11px]">
                         <CheckCircle2 className="w-3.5 h-3.5" /> 正常
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 text-red-400 text-[11px]">
+                      <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400 text-[11px]">
                         <Ban className="w-3.5 h-3.5" /> 已禁用
                       </span>
                     )}

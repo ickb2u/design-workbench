@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -44,7 +44,7 @@ function safeName(raw: string): string {
   )
 }
 
-async function probeImageSize(imgPath: string): Promise<{ width: number; height: number }> {
+async function tryProbeImageSize(imgPath: string): Promise<{ width: number; height: number } | null> {
   try {
     const { stdout } = await execFileAsync(
       resolveBin('ffprobe'),
@@ -64,13 +64,17 @@ async function probeImageSize(imgPath: string): Promise<{ width: number; height:
     const [wStr, hStr] = stdout.trim().split('x')
     const width = Number.parseInt(wStr || '', 10)
     const height = Number.parseInt(hStr || '', 10)
-    if (Number.isFinite(width) && width > 32 && Number.isFinite(height) && height > 32) {
+    if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
       return { width, height }
     }
   } catch {
-    // fallback below
+    // caller decides fallback
   }
-  return { width: 1536, height: 864 }
+  return null
+}
+
+async function probeImageSize(imgPath: string): Promise<{ width: number; height: number }> {
+  return (await tryProbeImageSize(imgPath)) ?? { width: 1536, height: 864 }
 }
 
 function pickClosestGflowAspect(width: number, height: number): '16:9' | '4:3' | '1:1' | '3:4' | '9:16' {
@@ -131,7 +135,12 @@ function buildPrecisionInpaintPrompt(request: InpaintRegionRequest, hasItemRef: 
       ? `PROJECT STYLE HARMONY: Ensure the newly edited region harmonizes seamlessly with the project style bible: ${request.styleBiblePrompt.trim()}`
       : ''
 
-  const detail = [request.prompt.trim(), request.promptEnHint?.trim()].filter(Boolean).join(' | Architectural specification: ')
+  const detail = [
+    typeof request.prompt === 'string' ? request.prompt.trim() : '',
+    typeof request.promptEnHint === 'string' ? request.promptEnHint.trim() : ''
+  ]
+    .filter(Boolean)
+    .join(' | Architectural specification: ')
 
   return [
     refBlock,
@@ -160,6 +169,14 @@ async function compositeFeatheredPixelLock(
   blendMode: InpaintBlendMode
 ): Promise<void> {
   const ffmpeg = resolveBin('ffmpeg')
+  const origAspect = origWidth / Math.max(1, origHeight)
+  const aiSize = await tryProbeImageSize(aiRawPath)
+  const aiAspectMismatch = aiSize ? Math.abs(aiSize.width / Math.max(1, aiSize.height) - origAspect) > 0.03 : false
+  // 若 AI 输出与原图纵横比偏差超过 3%，保持等比中心裁切，避免画面被强行拉伸变形
+  const aiScaleFilter = aiAspectMismatch
+    ? `scale=${origWidth}:${origHeight}:force_original_aspect_ratio=increase:flags=lanczos,crop=${origWidth}:${origHeight}`
+    : `scale=${origWidth}:${origHeight}:flags=lanczos`
+
   if (blendMode === 'full-relight') {
     await execFileAsync(
       ffmpeg,
@@ -168,7 +185,7 @@ async function compositeFeatheredPixelLock(
         '-i',
         aiRawPath,
         '-vf',
-        `scale=${origWidth}:${origHeight}:flags=lanczos`,
+        aiScaleFilter,
         '-frames:v',
         '1',
         outPngPath
@@ -183,7 +200,7 @@ async function compositeFeatheredPixelLock(
   const dilateChain = blendMode === 'light-blend' ? 'dilation,dilation,dilation,' : 'dilation,'
   const filterComplex = [
     `[0:v]scale=${origWidth}:${origHeight}:flags=lanczos,format=rgba[orig]`,
-    `[1:v]scale=${origWidth}:${origHeight}:flags=lanczos,format=rgba[gen]`,
+    `[1:v]${aiScaleFilter},format=rgba[gen]`,
     `[2:v]scale=${origWidth}:${origHeight}:flags=bilinear,format=gray,${dilateChain}gblur=sigma=${sigma}[alpha]`,
     `[gen][alpha]alphamerge[fg]`,
     `[orig][fg]overlay=0:0:format=auto,format=rgb24[out]`
@@ -211,26 +228,78 @@ async function compositeFeatheredPixelLock(
   )
 }
 
-/** 将白=编辑/黑=保留的灰度蒙版转为 OpenAI /images/edits 要求的透明通道蒙版 PNG（透明=编辑，不透明=保留） */
-async function buildOpenAiTransparentMask(
+interface MagpiePadLayout {
+  targetW: number
+  targetH: number
+  fitW: number
+  fitH: number
+  padX: number
+  padY: number
+  needsPad: boolean
+}
+
+function computeMagpiePadLayout(origWidth: number, origHeight: number): MagpiePadLayout {
+  const origAspect = origWidth / Math.max(1, origHeight)
+  const targetW = origAspect > 1.15 ? 1536 : 1024
+  const targetH = origAspect < 0.85 ? 1536 : 1024
+  const magpieAspect = targetW / targetH
+  const needsPad = Math.abs(origAspect - magpieAspect) > 0.03
+  if (!needsPad) {
+    return {
+      targetW,
+      targetH,
+      fitW: origWidth,
+      fitH: origHeight,
+      padX: 0,
+      padY: 0,
+      needsPad: false
+    }
+  }
+  const scale = Math.min(targetW / Math.max(1, origWidth), targetH / Math.max(1, origHeight))
+  const fitW = Math.max(1, Math.min(targetW, Math.round(origWidth * scale)))
+  const fitH = Math.max(1, Math.min(targetH, Math.round(origHeight * scale)))
+  const padX = Math.floor((targetW - fitW) / 2)
+  const padY = Math.floor((targetH - fitH) / 2)
+  return { targetW, targetH, fitW, fitH, padX, padY, needsPad: true }
+}
+
+/**
+ * 将原图统一转码为真实 RGBA PNG，并在纵横比差异 >3% 时与蒙版同步等比填充到 Magpie 目标画幅，
+ * 保证上传 image/png 字节 100% 真实、且避免 16:9→3:2 强行拉伸与蒙版错位。
+ */
+async function prepareMagpiePngInputs(
   originalPath: string,
   grayMaskPath: string,
+  outOrigRgbaPath: string,
   outMaskRgbaPath: string,
   origWidth: number,
-  origHeight: number
+  origHeight: number,
+  layout: MagpiePadLayout
 ): Promise<void> {
   const ffmpeg = resolveBin('ffmpeg')
-  const fc = [
-    `[0:v]scale=${origWidth}:${origHeight}:flags=lanczos,format=rgba[base]`,
-    `[1:v]scale=${origWidth}:${origHeight}:flags=bilinear,format=gray,negate[inv_alpha]`,
-    `[base][inv_alpha]alphamerge[out]`
-  ].join(';')
+  const origFilter = layout.needsPad
+    ? `scale=${layout.fitW}:${layout.fitH}:flags=lanczos,pad=${layout.targetW}:${layout.targetH}:${layout.padX}:${layout.padY}:color=0x808080@1,format=rgba`
+    : `scale=${origWidth}:${origHeight}:flags=lanczos,format=rgba`
+
+  await execFileAsync(
+    ffmpeg,
+    ['-y', '-i', originalPath, '-vf', origFilter, '-frames:v', '1', outOrigRgbaPath],
+    { timeout: 30_000 }
+  )
+
+  // 将白=编辑/黑=保留的灰度蒙版转为 OpenAI /images/edits 要求的透明通道蒙版 PNG（透明=编辑，不透明=保留）
+  // 填充区使用黑色（经 negate 后变为不透明 255），确保模型不会在黑边/灰边上作画
+  const maskChain = layout.needsPad
+    ? `[1:v]scale=${layout.fitW}:${layout.fitH}:flags=bilinear,format=gray,pad=${layout.targetW}:${layout.targetH}:${layout.padX}:${layout.padY}:color=black,negate[inv_alpha]`
+    : `[1:v]scale=${origWidth}:${origHeight}:flags=bilinear,format=gray,negate[inv_alpha]`
+
+  const fc = [`[0:v]format=rgba[base]`, maskChain, `[base][inv_alpha]alphamerge[out]`].join(';')
   await execFileAsync(
     ffmpeg,
     [
       '-y',
       '-i',
-      originalPath,
+      outOrigRgbaPath,
       '-i',
       grayMaskPath,
       '-filter_complex',
@@ -309,18 +378,27 @@ async function runMagpieInpaint(
   const url = new URL(endpoint)
   url.pathname = `${url.pathname.replace(/\/+$/, '')}/images/edits`
 
+  const layout = computeMagpiePadLayout(origWidth, origHeight)
+  const magpieOrigPngPath = join(workDir, 'magpie_orig.png')
   const openAiMaskPath = join(workDir, 'openai_mask.png')
-  await buildOpenAiTransparentMask(originalPath, grayMaskPath, openAiMaskPath, origWidth, origHeight)
+  await prepareMagpiePngInputs(
+    originalPath,
+    grayMaskPath,
+    magpieOrigPngPath,
+    openAiMaskPath,
+    origWidth,
+    origHeight,
+    layout
+  )
 
-  const origBytes = readFileSync(originalPath)
+  const origBytes = readFileSync(magpieOrigPngPath)
   const maskBytes = readFileSync(openAiMaskPath)
 
   const form = new FormData()
   form.append('model', 'gptfree-pool/gpt-image-2')
   form.append('prompt', prompt)
   form.append('n', '1')
-  const ratio = origWidth / Math.max(1, origHeight)
-  form.append('size', ratio > 1.15 ? '1536x1024' : ratio < 0.85 ? '1024x1536' : '1024x1024')
+  form.append('size', `${layout.targetW}x${layout.targetH}`)
   form.append('image', new Blob([origBytes], { type: 'image/png' }), 'original.png')
   form.append('mask', new Blob([maskBytes], { type: 'image/png' }), 'mask.png')
 
@@ -344,18 +422,61 @@ async function runMagpieInpaint(
     const detail = typeof payload?.error?.message === 'string' ? payload.error.message : ''
     throw new Error(`Magpie 局部重绘失败 (HTTP ${response.status})${detail ? `: ${detail}` : ''}`)
   }
+
+  const downloadedPath = layout.needsPad ? join(workDir, 'magpie_ai_padded.png') : outAiPath
   const entry = payload.data[0]
   if (typeof entry?.b64_json === 'string' && entry.b64_json.trim()) {
-    writeFileSync(outAiPath, Buffer.from(entry.b64_json.trim(), 'base64'))
-    return outAiPath
-  }
-  if (typeof entry?.url === 'string' && /^https?:\/\//i.test(entry.url)) {
+    const decoded = Buffer.from(entry.b64_json.trim(), 'base64')
+    if (decoded.length === 0) {
+      throw new Error('Magpie 返回了空的 Base64 图像数据')
+    }
+    writeFileSync(downloadedPath, decoded)
+  } else if (typeof entry?.url === 'string' && /^https?:\/\//i.test(entry.url)) {
     const imgRes = await fetch(entry.url, { signal: AbortSignal.timeout(60_000) })
+    if (!imgRes.ok) {
+      throw new Error(`下载 Magpie 局部重绘结果失败 (HTTP ${imgRes.status})`)
+    }
+    const ct = (imgRes.headers.get('content-type') || '').trim().toLowerCase()
+    if (ct && !ct.startsWith('image/')) {
+      throw new Error(`Magpie 图像地址返回了非图片内容 (${ct})`)
+    }
     const arr = new Uint8Array(await imgRes.arrayBuffer())
-    writeFileSync(outAiPath, arr)
-    return outAiPath
+    if (arr.byteLength === 0) {
+      throw new Error('Magpie 图像地址返回了空文件')
+    }
+    const headAscii = Buffer.from(arr.subarray(0, 64)).toString('utf8').trimStart().toLowerCase()
+    if (headAscii.startsWith('<!doctype') || headAscii.startsWith('<html') || headAscii.startsWith('{')) {
+      throw new Error('Magpie 图像地址返回了非图片文本内容（疑似错误页）')
+    }
+    writeFileSync(downloadedPath, arr)
+  } else {
+    throw new Error('Magpie 返回了空的图像载荷')
   }
-  throw new Error('Magpie 返回了空的图像载荷')
+
+  // 若发送前因画幅差异 >3% 做了等比填充，按精确对应坐标反向裁切并还原至原图尺寸，保证 1:1 几何对齐且零拉伸
+  if (layout.needsPad) {
+    const retSize = (await tryProbeImageSize(downloadedPath)) ?? { width: layout.targetW, height: layout.targetH }
+    const cropW = Math.max(1, Math.min(retSize.width, Math.round((retSize.width * layout.fitW) / layout.targetW)))
+    const cropH = Math.max(1, Math.min(retSize.height, Math.round((retSize.height * layout.fitH) / layout.targetH)))
+    const cropX = Math.max(0, Math.min(retSize.width - cropW, Math.round((retSize.width * layout.padX) / layout.targetW)))
+    const cropY = Math.max(0, Math.min(retSize.height - cropH, Math.round((retSize.height * layout.padY) / layout.targetH)))
+    await execFileAsync(
+      resolveBin('ffmpeg'),
+      [
+        '-y',
+        '-i',
+        downloadedPath,
+        '-vf',
+        `crop=${cropW}:${cropH}:${cropX}:${cropY},scale=${origWidth}:${origHeight}:flags=lanczos`,
+        '-frames:v',
+        '1',
+        outAiPath
+      ],
+      { timeout: 45_000 }
+    )
+  }
+
+  return outAiPath
 }
 
 export async function executeInpaintRegion(
@@ -372,96 +493,113 @@ export async function executeInpaintRegion(
   const workDir = join(projectDir, 'renders', '_inpaint_work', `inpaint_${stamp}_${randomUUID().slice(0, 6)}`)
   mkdirSync(workDir, { recursive: true })
 
-  // 1. 落地原图、黑白蒙版、红色高亮指引图与可选单品参考图
-  // 若传入的是 wb-asset://.../thumbnail，优先升级为全分辨率 /preview！
-  const upgradedSourceUrl = request.sourceImageUrl.replace(/\/thumbnail(\?.*)?$/, '/preview$1')
-  const origRawPath = await materializeImageSourceToFile(
-    upgradedSourceUrl,
-    join(workDir, 'source_orig'),
-    options.resolveProtocolBytes
-  )
-  const maskPath = await materializeImageSourceToFile(
-    request.maskDataUrl,
-    join(workDir, 'mask_gray'),
-    options.resolveProtocolBytes
-  )
-  const highlightPath = await materializeImageSourceToFile(
-    request.highlightOverlayDataUrl,
-    join(workDir, 'highlight_guide'),
-    options.resolveProtocolBytes
-  )
-  const refItemPath =
-    request.referenceItemImageUrl && request.referenceItemImageUrl.trim()
+  try {
+    // 1. 落地原图、黑白蒙版、红色高亮指引图与可选单品参考图
+    // 若传入的是 workbench-asset://.../thumbnail，优先升级为全分辨率 /preview！
+    const srcUrl = typeof request.sourceImageUrl === 'string' ? request.sourceImageUrl.trim() : ''
+    if (!srcUrl) {
+      throw new Error('原图地址不能为空，请先选择需要局部重绘的效果图')
+    }
+    const upgradedSourceUrl = srcUrl.replace(/\/thumbnail(\?.*)?$/, '/preview$1')
+    const origRawPath = await materializeImageSourceToFile(
+      upgradedSourceUrl,
+      join(workDir, 'source_orig'),
+      options.resolveProtocolBytes
+    )
+    const maskSource = typeof request.maskDataUrl === 'string' ? request.maskDataUrl : ''
+    const maskPath = await materializeImageSourceToFile(
+      maskSource,
+      join(workDir, 'mask_gray'),
+      options.resolveProtocolBytes
+    )
+    const highlightSource =
+      typeof request.highlightOverlayDataUrl === 'string' ? request.highlightOverlayDataUrl : ''
+    const highlightPath = await materializeImageSourceToFile(
+      highlightSource,
+      join(workDir, 'highlight_guide'),
+      options.resolveProtocolBytes
+    )
+    const refRaw = typeof request.referenceItemImageUrl === 'string' ? request.referenceItemImageUrl.trim() : ''
+    const refItemPath = refRaw
       ? await materializeImageSourceToFile(
-          request.referenceItemImageUrl.replace(/\/thumbnail(\?.*)?$/, '/preview$1'),
+          refRaw.replace(/\/thumbnail(\?.*)?$/, '/preview$1'),
           join(workDir, 'ref_item'),
           options.resolveProtocolBytes
         )
       : null
 
-  const { width: origW, height: origH } = await probeImageSize(origRawPath)
-  const aspect = pickClosestGflowAspect(origW, origH)
-  const prompt = buildPrecisionInpaintPrompt(request, Boolean(refItemPath))
+    const { width: origW, height: origH } = await probeImageSize(origRawPath)
+    const aspect = pickClosestGflowAspect(origW, origH)
+    const prompt = buildPrecisionInpaintPrompt(request, Boolean(refItemPath))
 
-  // 2. 调用指定多模态局部重绘引擎
-  const aiRawTarget = join(workDir, 'ai_raw.png')
-  let aiRawPath: string
-  let providerUsed: string
+    // 2. 调用指定多模态局部重绘引擎
+    const aiRawTarget = join(workDir, 'ai_raw.png')
+    let aiRawPath: string
+    let providerUsed: string
 
-  if (request.provider === 'magpie-gpt-image') {
-    aiRawPath = await runMagpieInpaint(
-      options.magpieEndpoint,
+    if (request.provider === 'magpie-gpt-image') {
+      aiRawPath = await runMagpieInpaint(
+        options.magpieEndpoint,
+        origRawPath,
+        maskPath,
+        workDir,
+        origW,
+        origH,
+        prompt,
+        aiRawTarget
+      )
+      providerUsed = 'Magpie · GPT Image 2'
+    } else {
+      aiRawPath = await runGflowNano2Inpaint(
+        origRawPath,
+        highlightPath,
+        refItemPath,
+        prompt,
+        aspect,
+        aiRawTarget,
+        request.gflowProfile
+      )
+      providerUsed = 'Google Flow · Nano Banana 2'
+    }
+
+    // 3. FFmpeg 羽化像素锁死合成（确保未涂抹区 100% 与原图一致，同时让灯具光晕自然融出）
+    const cleanTitle = safeName(request.title || '局部精修')
+    const finalPngPath = join(workDir, `${cleanTitle}_${stamp}.png`)
+    await compositeFeatheredPixelLock(
       origRawPath,
+      aiRawPath,
       maskPath,
-      workDir,
+      finalPngPath,
       origW,
       origH,
-      prompt,
-      aiRawTarget
+      request.blendMode
     )
-    providerUsed = 'Magpie · GPT Image 2'
-  } else {
-    aiRawPath = await runGflowNano2Inpaint(
-      origRawPath,
-      highlightPath,
-      refItemPath,
-      prompt,
-      aspect,
-      aiRawTarget,
-      request.gflowProfile
-    )
-    providerUsed = 'Google Flow · Nano Banana 2'
-  }
 
-  // 3. FFmpeg 羽化像素锁死合成（确保未涂抹区 100% 与原图一致，同时让灯具光晕自然融出）
-  const cleanTitle = safeName(request.title || '局部精修')
-  const finalPngPath = join(workDir, `${cleanTitle}_${stamp}.png`)
-  await compositeFeatheredPixelLock(
-    origRawPath,
-    aiRawPath,
-    maskPath,
-    finalPngPath,
-    origW,
-    origH,
-    request.blendMode
-  )
+    // 4. 注册进当前项目「成果库 / 生成历史」，并生成立即可用的高清预览 Data URL
+    const asset = await options.registerRenderAsset(finalPngPath)
+    const previewDataUrl = `data:image/png;base64,${readFileSync(finalPngPath).toString('base64')}`
+    const rawMime = /\.jpe?g$/i.test(aiRawPath) ? 'image/jpeg' : 'image/png'
+    const rawAiDataUrl = `data:${rawMime};base64,${readFileSync(aiRawPath).toString('base64')}`
+    const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+    const registeredPath = join(projectDir, 'renders', `${asset.id}.png`)
+    const outputPath = existsSync(registeredPath) ? registeredPath : finalPngPath
 
-  // 4. 注册进当前项目「成果库 / 生成历史」，并生成立即可用的高清预览 Data URL
-  const asset = await options.registerRenderAsset(finalPngPath)
-  const previewDataUrl = `data:image/png;base64,${readFileSync(finalPngPath).toString('base64')}`
-  const rawMime = /\.jpe?g$/i.test(aiRawPath) ? 'image/jpeg' : 'image/png'
-  const rawAiDataUrl = `data:${rawMime};base64,${readFileSync(aiRawPath).toString('base64')}`
-  const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
-
-  return {
-    id: asset.id,
-    title: `${request.title || '局部精修'} (${request.blendMode === 'strict-lock' ? '像素锁死' : request.blendMode === 'light-blend' ? '光影融合' : '全局重打光'})`,
-    outputPath: finalPngPath,
-    previewUrl: previewDataUrl,
-    rawAiPreviewUrl: rawAiDataUrl,
-    asset,
-    elapsedSec,
-    providerUsed,
-    blendMode: request.blendMode
+    return {
+      id: asset.id,
+      title: `${request.title || '局部精修'} (${request.blendMode === 'strict-lock' ? '像素锁死' : request.blendMode === 'light-blend' ? '光影融合' : '全局重打光'})`,
+      outputPath,
+      previewUrl: previewDataUrl,
+      rawAiPreviewUrl: rawAiDataUrl,
+      asset,
+      elapsedSec,
+      providerUsed,
+      blendMode: request.blendMode
+    }
+  } finally {
+    try {
+      rmSync(workDir, { recursive: true, force: true })
+    } catch {
+      // best-effort temp directory cleanup
+    }
   }
 }

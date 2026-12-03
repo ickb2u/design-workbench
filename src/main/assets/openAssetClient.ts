@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { nativeImage } from 'electron'
 import type {
   InspirationCaseSpec,
@@ -11,40 +12,160 @@ import type {
   SaveInspirationRequest
 } from '../../shared/assets/openAssetTypes'
 import { BUNDLED_INSPIRATION_CASES } from '../../shared/assets/inspirationCatalog'
+import { detectImageMimeFromMagic, transcodeWebpToPngViaFfmpeg } from '../security/safeHttpsImageFetch'
 
 const USER_AGENT = 'design-workbench/1.0 (https://github.com/ickb2u/design-workbench)'
+const MAX_OPEN_ASSET_IMAGE_BYTES = 20 * 1024 * 1024
+const MAX_OPEN_ASSET_CACHE_FILES = 200
+const MAX_OPEN_ASSET_REDIRECTS = 5
+
+const ALLOWED_OPEN_ASSET_EXACT_HOSTS = new Set([
+  'cdn.polyhaven.com',
+  'dl.polyhaven.org',
+  'ambientcg.com',
+  'acg-media.struffelproductions.com'
+])
+
+const ALLOWED_OPEN_ASSET_DOMAIN_SUFFIXES = [
+  'polyhaven.com',
+  'polyhaven.org',
+  'ambientcg.com',
+  'struffelproductions.com'
+]
+
+function assertAllowedOpenAssetUrl(rawUrl: string): URL {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new Error('无效的开源素材图片地址')
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('仅支持加载受信任 CDN 的 HTTPS 开源素材图片地址')
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('拒绝包含认证信息的图片地址')
+  }
+  if (parsed.port && parsed.port !== '443') {
+    throw new Error(`拒绝访问非标准端口的图片地址：${parsed.port}`)
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '')
+  const isAllowed =
+    ALLOWED_OPEN_ASSET_EXACT_HOSTS.has(host) ||
+    ALLOWED_OPEN_ASSET_DOMAIN_SUFFIXES.some((domain) => host === domain || host.endsWith(`.${domain}`))
+  if (!isAllowed) {
+    throw new Error(`拒绝访问非白名单图片域名：${host}`)
+  }
+  return parsed
+}
+
+function atomicWriteFile(filePath: string, content: Buffer | string, encoding?: BufferEncoding): void {
+  const tmpPath = `${filePath}.${randomUUID()}.tmp`
+  if (typeof content === 'string') {
+    writeFileSync(tmpPath, content, encoding ?? 'utf8')
+  } else {
+    writeFileSync(tmpPath, content)
+  }
+  renameSync(tmpPath, filePath)
+}
+
+async function readResponseBufferWithLimit(resp: Response, maxBytes: number): Promise<Buffer> {
+  const clHeader = resp.headers.get('content-length')
+  if (clHeader) {
+    const declared = Number.parseInt(clHeader, 10)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new Error(`云端开源素材图片体积超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限`)
+    }
+  }
+  if (resp.body && typeof resp.body.getReader === 'function') {
+    const reader = resp.body.getReader()
+    const chunks: Buffer[] = []
+    let total = 0
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value) {
+          total += value.byteLength
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => {})
+            throw new Error(`云端开源素材图片体积超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限`)
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength))
+        }
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    return Buffer.concat(chunks)
+  }
+  const rawBuf = Buffer.from(await resp.arrayBuffer())
+  if (rawBuf.length > maxBytes) {
+    throw new Error(`云端开源素材图片体积超过 ${Math.round(maxBytes / (1024 * 1024))} MB 上限`)
+  }
+  return rawBuf
+}
+
+function pruneOpenAssetCache(cacheDir: string): void {
+  try {
+    const files = readdirSync(cacheDir)
+      .filter((name) => name.endsWith('.png'))
+      .map((name) => {
+        const fullPath = join(cacheDir, name)
+        try {
+          const st = statSync(fullPath)
+          return st.isFile() ? { fullPath, mtimeMs: st.mtimeMs } : null
+        } catch {
+          return null
+        }
+      })
+      .filter((entry): entry is { fullPath: string; mtimeMs: number } => entry !== null)
+    if (files.length <= MAX_OPEN_ASSET_CACHE_FILES) return
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    const removeCount = files.length - MAX_OPEN_ASSET_CACHE_FILES
+    for (let i = 0; i < removeCount; i++) {
+      try {
+        unlinkSync(files[i].fullPath)
+      } catch {
+        // ignore concurrent cleanup
+      }
+    }
+  } catch {
+    // best-effort cache pruning
+  }
+}
 
 /** 中文建筑/家装关键词 → 英文开源库高精度检索词典 */
 const ZH_TO_EN_DICT: Array<[RegExp, string]> = [
-  [/大理石|黑白根|鱼肚白|爵士白|奢石|潘多拉/g, 'marble'],
-  [/洞石|罗马洞石/g, 'travertine'],
-  [/玉石|玛瑙/g, 'onyx'],
-  [/水磨石/g, 'terrazzo'],
-  [/花岗岩|毛面石/g, 'granite'],
-  [/青石|汀步|石板|石材/g, 'stone'],
-  [/木地板|人字拼|鱼骨拼|实木地板|地板/g, 'wood floor'],
-  [/橡木|胡桃木|柚木|木饰面|木纹|原木|格栅/g, 'wood'],
-  [/微水泥|艺术漆|夯土|肌理漆|灰泥|墙面/g, 'plaster'],
-  [/清水混凝土|混凝土|水泥/g, 'concrete'],
-  [/瓷砖|岩板|大板|地砖|砖/g, 'tiles'],
-  [/红砖|青砖|文化砖/g, 'brick'],
-  [/布艺|雪尼尔|亚麻|棉麻|窗帘|纱帘/g, 'fabric'],
-  [/地毯|羊毛毯/g, 'carpet'],
-  [/皮革|牛皮|鞍革/g, 'leather'],
-  [/黄铜|古铜|香槟金|铜/g, 'brass'],
-  [/不锈钢|金属|黑钛|铁艺/g, 'metal'],
-  [/藤编|竹编/g, 'wicker'],
-  [/庭院|户外|砾石|碎石|草坪/g, 'paving'],
-  [/吊灯|主灯|水晶灯|分子灯|吸顶灯/g, 'chandelier'],
-  [/落地灯|台灯|壁灯|灯具|灯光/g, 'lamp'],
-  [/沙发|单椅|扶手椅|餐椅|椅子/g, 'chair'],
-  [/餐桌|茶几|边几|书桌|桌子/g, 'table'],
-  [/衣柜|橱柜|边柜|柜子|床头柜/g, 'cabinet'],
-  [/床|卧室/g, 'bed'],
-  [/绿植|盆栽|植物|树/g, 'plant'],
-  [/室内|客厅|餐厅|房间/g, 'indoor'],
-  [/夜景|黄昏|蓝调|傍晚/g, 'night'],
-  [/日景|晴天|阳光|午后/g, 'sun']
+  [/大理石|黑白根|鱼肚白|爵士白|奢石|潘多拉/, 'marble'],
+  [/洞石|罗马洞石/, 'travertine'],
+  [/玉石|玛瑙/, 'onyx'],
+  [/水磨石/, 'terrazzo'],
+  [/花岗岩|毛面石/, 'granite'],
+  [/青石|汀步|石板|石材/, 'stone'],
+  [/木地板|人字拼|鱼骨拼|实木地板|地板/, 'wood floor'],
+  [/橡木|胡桃木|柚木|木饰面|木纹|原木|格栅/, 'wood'],
+  [/微水泥|艺术漆|夯土|肌理漆|灰泥|墙面/, 'plaster'],
+  [/清水混凝土|混凝土|水泥/, 'concrete'],
+  [/瓷砖|岩板|大板|地砖|砖/, 'tiles'],
+  [/红砖|青砖|文化砖/, 'brick'],
+  [/布艺|雪尼尔|亚麻|棉麻|窗帘|纱帘/, 'fabric'],
+  [/地毯|羊毛毯/, 'carpet'],
+  [/皮革|牛皮|鞍革/, 'leather'],
+  [/黄铜|古铜|香槟金|铜/, 'brass'],
+  [/不锈钢|金属|黑钛|铁艺/, 'metal'],
+  [/藤编|竹编/, 'wicker'],
+  [/庭院|户外|砾石|碎石|草坪/, 'paving'],
+  [/吊灯|主灯|水晶灯|分子灯|吸顶灯/, 'chandelier'],
+  [/落地灯|台灯|壁灯|灯具|灯光/, 'lamp'],
+  [/沙发|单椅|扶手椅|餐椅|椅子/, 'chair'],
+  [/餐桌|茶几|边几|书桌|桌子/, 'table'],
+  [/衣柜|橱柜|边柜|柜子|床头柜/, 'cabinet'],
+  [/床|卧室/, 'bed'],
+  [/绿植|盆栽|植物|树/, 'plant'],
+  [/室内|客厅|餐厅|房间/, 'indoor'],
+  [/夜景|黄昏|蓝调|傍晚/, 'night'],
+  [/日景|晴天|阳光|午后/, 'sun']
 ]
 
 export function translateZhArchQuery(raw: string): string {
@@ -93,7 +214,7 @@ function searchPolyHavenEntries(
   kind: 'textures' | 'models' | 'hdris',
   queryEn: string,
   limit: number
-): OpenAssetItem[] {
+): { items: OpenAssetItem[]; totalMatched: number } {
   const tokens = queryEn
     .toLowerCase()
     .split(/\s+/)
@@ -130,7 +251,7 @@ function searchPolyHavenEntries(
   }
 
   scored.sort((a, b) => b.score - a.score)
-  return scored.slice(0, limit).map(({ id, entry }) => {
+  const items = scored.slice(0, limit).map(({ id, entry }) => {
     const thumb = entry.thumbnail_url || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=320&height=320`
     const highRes = thumb.replace(/width=\d+&height=\d+/i, 'width=768&height=768')
     const itemKind = kind === 'textures' ? 'material' : kind === 'models' ? 'model' : 'hdri'
@@ -140,9 +261,9 @@ function searchPolyHavenEntries(
       id: `ph_${kind}_${id}`,
       title: label,
       subtitle: `Poly Haven · ${cats.slice(0, 2).join(' / ') || kind}`,
-      source: 'polyhaven',
-      kind: itemKind,
-      license: 'CC0-1.0',
+      source: 'polyhaven' as const,
+      kind: itemKind as 'material' | 'model' | 'hdri',
+      license: 'CC0-1.0' as const,
       thumbnailUrl: thumb,
       highResPreviewUrl: highRes,
       sourcePageUrl: `https://polyhaven.com/a/${id}`,
@@ -156,6 +277,7 @@ function searchPolyHavenEntries(
             : `photorealistic seamless ${label} architectural PBR surface material (${(entry.tags || []).slice(0, 4).join(', ')})`
     }
   })
+  return { items, totalMatched: scored.length }
 }
 
 async function searchAmbientCg(queryEn: string, limit: number): Promise<{ items: OpenAssetItem[]; total: number }> {
@@ -249,8 +371,8 @@ export async function searchOpenAssetLibrary(request: OpenAssetSearchRequest): P
       getPolyHavenCatalog('textures')
         .then((cat) => {
           const found = searchPolyHavenEntries(cat, 'textures', translated, phLimit)
-          items.push(...found)
-          totalMatched += Object.keys(cat).length
+          items.push(...found.items)
+          totalMatched += found.totalMatched
         })
         .catch((err) => {
           errors.push(err instanceof Error ? err.message : String(err))
@@ -264,8 +386,8 @@ export async function searchOpenAssetLibrary(request: OpenAssetSearchRequest): P
       getPolyHavenCatalog('models')
         .then((cat) => {
           const found = searchPolyHavenEntries(cat, 'models', translated, phLimit)
-          items.push(...found)
-          totalMatched += Object.keys(cat).length
+          items.push(...found.items)
+          totalMatched += found.totalMatched
         })
         .catch((err) => {
           errors.push(err instanceof Error ? err.message : String(err))
@@ -278,8 +400,8 @@ export async function searchOpenAssetLibrary(request: OpenAssetSearchRequest): P
       getPolyHavenCatalog('hdris')
         .then((cat) => {
           const found = searchPolyHavenEntries(cat, 'hdris', translated, limit)
-          items.push(...found)
-          totalMatched += Object.keys(cat).length
+          items.push(...found.items)
+          totalMatched += found.totalMatched
         })
         .catch((err) => {
           errors.push(err instanceof Error ? err.message : String(err))
@@ -302,35 +424,84 @@ export async function searchOpenAssetLibrary(request: OpenAssetSearchRequest): P
  * 供「局部重绘工作室」直接作为 --ref 真实材质/灯具参考图使用！
  */
 export async function resolveOpenAssetImageDataUrl(remoteUrl: string, userDataDir: string): Promise<string> {
-  if (!/^https?:\/\//i.test(remoteUrl)) {
-    throw new Error('仅支持加载 HTTPS/HTTP 开源素材图片地址')
-  }
+  const initialUrl = assertAllowedOpenAssetUrl(remoteUrl)
+  const normalizedUrl = initialUrl.toString()
+
   const cacheDir = join(userDataDir, 'open-asset-cache')
   mkdirSync(cacheDir, { recursive: true })
-  const key = createHash('sha1').update(remoteUrl).digest('hex')
+  const key = createHash('sha1').update(normalizedUrl).digest('hex')
   const cachedPng = join(cacheDir, `${key}.png`)
-  if (existsSync(cachedPng)) {
+  if (existsSync(cachedPng) && statSync(cachedPng).isFile()) {
+    try {
+      const now = new Date()
+      utimesSync(cachedPng, now, now)
+    } catch {
+      // best-effort LRU timestamp refresh
+    }
     return `data:image/png;base64,${readFileSync(cachedPng).toString('base64')}`
   }
 
-  const resp = await fetch(remoteUrl, {
-    headers: { 'User-Agent': USER_AGENT },
-    signal: AbortSignal.timeout(20_000)
-  })
+  let currentUrl = normalizedUrl
+  let resp: Response | null = null
+  for (let hop = 0; hop <= MAX_OPEN_ASSET_REDIRECTS; hop++) {
+    resp = await fetch(currentUrl, {
+      headers: { 'User-Agent': USER_AGENT },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20_000)
+    })
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location')
+      if (!location) {
+        throw new Error(`云端开源素材预览图重定向缺少目标地址 (HTTP ${resp.status})`)
+      }
+      if (hop === MAX_OPEN_ASSET_REDIRECTS) {
+        throw new Error('云端开源素材预览图重定向次数过多')
+      }
+      const nextUrl = new URL(location, currentUrl).toString()
+      currentUrl = assertAllowedOpenAssetUrl(nextUrl).toString()
+      continue
+    }
+    break
+  }
+
+  if (!resp) {
+    throw new Error('下载云端开源素材预览图失败')
+  }
+  if (resp.url) {
+    assertAllowedOpenAssetUrl(resp.url)
+  }
   if (!resp.ok) {
     throw new Error(`下载云端开源素材预览图失败 (HTTP ${resp.status})`)
   }
-  const rawBuf = Buffer.from(await resp.arrayBuffer())
-  // 用 Electron nativeImage 统一转成标准 PNG（解决 webp 兼容性问题）
-  const img = nativeImage.createFromBuffer(rawBuf)
-  if (!img.isEmpty()) {
-    const pngBuf = img.toPNG()
-    writeFileSync(cachedPng, pngBuf)
-    return `data:image/png;base64,${pngBuf.toString('base64')}`
+  const contentType = (resp.headers.get('content-type') || '').trim().toLowerCase()
+  if (contentType && !contentType.startsWith('image/')) {
+    throw new Error(`云端返回了非图片内容 (${contentType})`)
   }
 
-  const ct = resp.headers.get('content-type') || 'image/jpeg'
-  return `data:${ct};base64,${rawBuf.toString('base64')}`
+  const rawBuf = await readResponseBufferWithLimit(resp, MAX_OPEN_ASSET_IMAGE_BYTES)
+  if (rawBuf.length === 0) {
+    throw new Error('云端开源素材返回了空图片内容')
+  }
+
+  // 用 Electron nativeImage 严格校验并统一转成标准 PNG，严禁将 HTML/损坏字节编码为 data URL
+  let img = nativeImage.createFromBuffer(rawBuf)
+  if (img.isEmpty() && detectImageMimeFromMagic(rawBuf) === 'image/webp') {
+    const transcoded = transcodeWebpToPngViaFfmpeg(rawBuf)
+    if (transcoded && transcoded.length > 0) {
+      img = nativeImage.createFromBuffer(transcoded)
+    }
+  }
+  if (img.isEmpty()) {
+    throw new Error('云端返回内容无法解析为有效图片，已拒绝加载')
+  }
+  const pngBuf = img.toPNG()
+  if (pngBuf.length === 0) {
+    throw new Error('云端图片转码为标准 PNG 失败')
+  }
+
+  atomicWriteFile(cachedPng, pngBuf)
+  pruneOpenAssetCache(cacheDir)
+  return `data:image/png;base64,${pngBuf.toString('base64')}`
 }
 
 function resolveInspirationDir(): string | null {
@@ -399,55 +570,96 @@ export async function saveToInspirationGallery(
   const customIndex = join(customDir, 'index.json')
 
   let imgBytes: Buffer
-  const src = request.imageSourceUrl.trim()
+  const src = typeof request.imageSourceUrl === 'string' ? request.imageSourceUrl.trim() : ''
+  if (!src) {
+    throw new Error('图片来源地址不能为空')
+  }
   if (src.startsWith('data:image/')) {
     const m = src.match(/^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/)
     if (!m) throw new Error('无效的图片数据')
     imgBytes = Buffer.from(m[1], 'base64')
+  } else if (src.startsWith('file://')) {
+    let localPath: string
+    try {
+      localPath = fileURLToPath(src)
+    } catch {
+      throw new Error('无效的本地图片文件地址')
+    }
+    if (!existsSync(localPath) || !statSync(localPath).isFile()) {
+      throw new Error('找不到本地图片文件或目标不是有效文件')
+    }
+    imgBytes = readFileSync(localPath)
   } else if (resolveProtocolBytes && /^[a-z0-9-]+:\/\//i.test(src)) {
     const fetched = await resolveProtocolBytes(src.replace(/\/thumbnail(\?.*)?$/, '/preview$1'))
     if (!fetched) throw new Error('无法读取项目图片资源')
     imgBytes = Buffer.from(fetched.bytes)
-  } else if (existsSync(src)) {
+  } else if (existsSync(src) && statSync(src).isFile()) {
     imgBytes = readFileSync(src)
   } else {
     throw new Error('不支持的图片来源')
   }
 
+  // 严格校验图片 Magic Bytes + nativeImage 解码（支持 WebP 走 FFmpeg 兜底转码），严禁将非图片写入 .jpg
+  const magicMime = detectImageMimeFromMagic(imgBytes)
+  if (!magicMime) {
+    throw new Error('无效的图片文件，无法写入灵感库')
+  }
+
+  let nImg = nativeImage.createFromBuffer(imgBytes)
+  if (nImg.isEmpty() && magicMime === 'image/webp') {
+    const pngFallback = transcodeWebpToPngViaFfmpeg(imgBytes)
+    if (pngFallback && pngFallback.length > 0) {
+      nImg = nativeImage.createFromBuffer(pngFallback)
+    }
+  }
+  if (nImg.isEmpty()) {
+    throw new Error('无效的图片文件，无法写入灵感库')
+  }
+
   // 压缩至清晰 960px 宽的轻量 JPEG 存入团队灵感库
-  const id = `custom_${Date.now().toString(36)}`
+  const id = `custom_${Date.now().toString(36)}_${randomUUID().slice(0, 10)}`
   const fileName = `${id}.jpg`
-  const nImg = nativeImage.createFromBuffer(imgBytes)
-  const outBuf = !nImg.isEmpty()
-    ? nImg.resize({ width: Math.min(960, Math.max(320, nImg.getSize().width)) }).toJPEG(84)
-    : imgBytes
-  writeFileSync(join(customDir, fileName), outBuf)
+  const outBuf = nImg.resize({ width: Math.min(960, Math.max(320, nImg.getSize().width)) }).toJPEG(84)
+  if (outBuf.length === 0) {
+    throw new Error('无效的图片文件，无法写入灵感库')
+  }
+  atomicWriteFile(join(customDir, fileName), outBuf)
+
+  const safeTitle = (typeof request.title === 'string' ? request.title.trim() : '') || '团队精选成片'
+  const safeProjectLabel = (typeof request.projectLabel === 'string' ? request.projectLabel.trim() : '') || '团队自建灵感库'
+  const safeStyleLabel = (typeof request.styleLabel === 'string' ? request.styleLabel.trim() : '') || '定制风格'
+  const safeFlooringTag = (typeof request.flooringTag === 'string' ? request.flooringTag.trim() : '') || '按成片实景锁定'
+  const safeMarbleWallTag = (typeof request.marbleWallTag === 'string' ? request.marbleWallTag.trim() : '') || '按成片实景锁定'
+  const safeLightingTag = (typeof request.lightingTag === 'string' ? request.lightingTag.trim() : '') || '自然光与暖光氛围'
+  const safeSummary =
+    (typeof request.summary === 'string' ? request.summary.trim() : '') ||
+    '团队沉淀的标杆成片案例，可直接用于一键做同款或局部换灯换材演练。'
 
   const spec: InspirationCaseSpec = {
     id,
-    title: request.title.trim() || '团队精选成片',
-    projectLabel: request.projectLabel?.trim() || '团队自建灵感库',
+    title: safeTitle,
+    projectLabel: safeProjectLabel,
     roomCategory: request.roomCategory,
-    styleLabel: request.styleLabel.trim() || '定制风格',
+    styleLabel: safeStyleLabel,
     styleBibleId: request.styleBibleId || 'bible-italian-hk-luxury',
-    flooringTag: request.flooringTag?.trim() || '按成片实景锁定',
-    marbleWallTag: request.marbleWallTag?.trim() || '按成片实景锁定',
-    lightingTag: request.lightingTag?.trim() || '自然光与暖光氛围',
-    summary: request.summary?.trim() || '团队沉淀的标杆成片案例，可直接用于一键做同款或局部换灯换材演练。',
-    replicatePrompt: `参照团队灵感库「${request.title}」（${request.styleLabel} · ${request.roomCategory}）做同款：沿用其空间材质搭配（${request.flooringTag || '地板'} / ${request.marbleWallTag || '墙面石材'}）与灯光氛围（${request.lightingTag || '暖光'}），保持高级建筑实拍质感。`,
+    flooringTag: safeFlooringTag,
+    marbleWallTag: safeMarbleWallTag,
+    lightingTag: safeLightingTag,
+    summary: safeSummary,
+    replicatePrompt: `参照团队灵感库「${safeTitle}」（${safeStyleLabel} · ${request.roomCategory}）做同款：沿用其空间材质搭配（${safeFlooringTag} / ${safeMarbleWallTag}）与灯光氛围（${safeLightingTag}），保持高级建筑实拍质感。`,
     fileName,
     isCustom: true
   }
 
   let existing: InspirationCaseSpec[] = []
-  if (existsSync(customIndex)) {
+  if (existsSync(customIndex) && statSync(customIndex).isFile()) {
     try {
       existing = JSON.parse(readFileSync(customIndex, 'utf8')) as InspirationCaseSpec[]
     } catch {
       existing = []
     }
   }
-  writeFileSync(customIndex, JSON.stringify([spec, ...existing], null, 2), 'utf8')
+  atomicWriteFile(customIndex, JSON.stringify([spec, ...existing], null, 2), 'utf8')
 
   return {
     ...spec,

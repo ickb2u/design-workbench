@@ -33,8 +33,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
     openInpaintStudio,
     assets,
     assetStatuses,
-    setAssetStatus,
-    syncImageToCanvas
+    setAssetStatus
   } = useWorkbenchStore()
 
   const { open } = compareLightbox
@@ -43,6 +42,8 @@ export const ImageCompareLightboxModal: React.FC = () => {
     () => assets.filter((a) => Boolean(a.previewUrl) && (/\.(png|jpe?g|webp)$/i.test(a.name) || a.category === 'renders')),
     [assets]
   )
+  const imageAssetsRef = useRef(imageAssets)
+  imageAssetsRef.current = imageAssets
 
   const [mode, setMode] = useState<'inspect' | 'compare'>('inspect')
   const [primaryUrl, setPrimaryUrl] = useState('')
@@ -59,20 +60,23 @@ export const ImageCompareLightboxModal: React.FC = () => {
 
   useEffect(() => {
     if (!open) return
-    const pUrl = upgradeToFullPreviewUrl(compareLightbox.primaryUrl || imageAssets[0]?.previewUrl || '')
-    const pTitle = compareLightbox.primaryTitle || imageAssets[0]?.name || '效果图审图'
+    const currentImages = imageAssetsRef.current
+    const hasExplicitPrimary = Boolean(compareLightbox.primaryUrl)
+    const fallbackFirst = hasExplicitPrimary ? undefined : currentImages[0]
+    const pUrl = upgradeToFullPreviewUrl(compareLightbox.primaryUrl || fallbackFirst?.previewUrl || '')
+    const pTitle = compareLightbox.primaryTitle || fallbackFirst?.name || '效果图审图'
     setPrimaryUrl(pUrl)
     setPrimaryTitle(pTitle)
-    setPrimaryAssetId(compareLightbox.primaryAssetId || imageAssets[0]?.id)
+    setPrimaryAssetId(compareLightbox.primaryAssetId ?? (hasExplicitPrimary ? undefined : fallbackFirst?.id))
 
-    const fallbackSecond = imageAssets.find((a) => upgradeToFullPreviewUrl(a.previewUrl) !== pUrl)
+    const fallbackSecond = currentImages.find((a) => upgradeToFullPreviewUrl(a.previewUrl) !== pUrl)
     setSecondaryUrl(upgradeToFullPreviewUrl(compareLightbox.secondaryUrl || fallbackSecond?.previewUrl || pUrl))
     setSecondaryTitle(compareLightbox.secondaryTitle || fallbackSecond?.name || '对比参考图')
     setMode(compareLightbox.mode || (compareLightbox.secondaryUrl ? 'compare' : 'inspect'))
     setSplitPct(50)
     setPins([])
     setPinModeActive(false)
-  }, [open, compareLightbox, imageAssets])
+  }, [open, compareLightbox])
 
   if (!open) return null
 
@@ -104,6 +108,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
   }
 
   const handleSendPinsToInpaint = () => {
+    if (!primaryUrl) return
     const combinedNotes = pins
       .map((p) => (p.note.trim() ? `#${p.index} ${p.note.trim()}` : ''))
       .filter(Boolean)
@@ -184,7 +189,9 @@ export const ImageCompareLightboxModal: React.FC = () => {
             {mode === 'inspect' && (
               <button
                 onClick={() => setPinModeActive((v) => !v)}
-                className={`px-3 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer ${
+                disabled={!primaryUrl}
+                title={!primaryUrl ? '当前暂无可批注图片' : undefined}
+                className={`px-3 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   pinModeActive ? 'wb-btn-primary' : 'wb-btn-secondary'
                 }`}
               >
@@ -195,7 +202,9 @@ export const ImageCompareLightboxModal: React.FC = () => {
 
             <button
               onClick={handleSendPinsToInpaint}
-              className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+              disabled={!primaryUrl}
+              title={!primaryUrl ? '请先导入或生成效果图后再局部重绘' : undefined}
+              className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Paintbrush className="w-3.5 h-3.5" />
               {pins.length > 0 ? `带 ${pins.length} 条批注进局部重绘` : '局部重绘 / 换灯换材'}
@@ -215,8 +224,20 @@ export const ImageCompareLightboxModal: React.FC = () => {
         <div className="flex-1 flex min-h-0 overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
           <div className="flex-1 flex items-center justify-center p-4 min-w-0 overflow-hidden">
             {!primaryUrl ? (
-              <div className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                当前项目暂无可对比图片，请先导入或生成效果图。
+              <div
+                className="rounded-[14px] px-6 py-8 text-center max-w-[420px] space-y-2"
+                style={{
+                  background: 'var(--bg-surface)',
+                  border: '1px dashed var(--border-default)',
+                  color: 'var(--text-muted)'
+                }}
+              >
+                <div className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  当前项目暂无可审图或对比的效果图
+                </div>
+                <div className="text-[11.5px] leading-relaxed">
+                  请先在左侧素材栏导入本地渲染图、通过智能体生成效果图，或在素材中心打开标杆灵感成片进行大图精审与拉杆对比。
+                </div>
               </div>
             ) : mode === 'inspect' ? (
               <div
@@ -246,6 +267,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
               <div
                 ref={stageRef}
                 onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId)
                   setDragging(true)
                   updateSplit(e.clientX)
                 }}
@@ -253,6 +275,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
                   if (dragging) updateSplit(e.clientX)
                 }}
                 onPointerUp={() => setDragging(false)}
+                onPointerCancel={() => setDragging(false)}
                 onPointerLeave={() => setDragging(false)}
                 className="relative max-w-full max-h-[calc(92vh-180px)] overflow-hidden rounded-[12px] shadow-2xl select-none cursor-ew-resize"
               >
@@ -280,7 +303,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
                 <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/75 text-white text-[10.5px] pointer-events-none">
                   左侧 A · {primaryTitle}
                 </span>
-                <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#c8a567]/92 text-[#121316] text-[10.5px] font-semibold pointer-events-none">
+                <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#c8a567]/95 text-[#121316] text-[10.5px] font-semibold pointer-events-none">
                   右侧 B · {secondaryTitle}
                 </span>
               </div>
@@ -318,7 +341,11 @@ export const ImageCompareLightboxModal: React.FC = () => {
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="font-semibold text-red-400">#{p.index} 修改点</span>
                       <button
-                        onClick={() => setPins((prev) => prev.filter((x) => x.id !== p.id))}
+                        onClick={() =>
+                          setPins((prev) =>
+                            prev.filter((x) => x.id !== p.id).map((x, i) => ({ ...x, index: i + 1 }))
+                          )
+                        }
                         className="opacity-60 hover:opacity-100 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -365,6 +392,10 @@ export const ImageCompareLightboxModal: React.FC = () => {
                 <div
                   key={a.id}
                   onClick={() => {
+                    if (full !== primaryUrl) {
+                      setPins([])
+                      setPinModeActive(false)
+                    }
                     setPrimaryUrl(full)
                     setPrimaryTitle(a.name)
                     setPrimaryAssetId(a.id)
@@ -407,15 +438,6 @@ export const ImageCompareLightboxModal: React.FC = () => {
                     >
                       设为右B
                     </button>
-                  )}
-                  {!mode && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        syncImageToCanvas({ id: a.id, title: a.name, url: full })
-                      }}
-                      className="hidden"
-                    />
                   )}
                 </div>
               )

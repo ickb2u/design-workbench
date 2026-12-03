@@ -38,7 +38,9 @@ import { parseDxfModelSpace, type DxfParseResult } from '../shared/geometry/dxfP
 import { readBitmapSource, readDxfSource, validateRenderChannelBytes } from './assetFiles'
 import { exportBlender, type BlenderExportOptions } from './blender/headlessRunner'
 
+/** Registered custom protocol scheme for project asset previews: workbench-asset:// */
 export const ASSET_PREVIEW_SCHEME = 'workbench-asset'
+export const NL_PARAMETRIC_ASSET_ID = 'nl_parametric_prompt'
 
 const INDEX_FILE = 'project.index.json'
 const CANVAS_FILE = 'canvas.workbench.json'
@@ -480,9 +482,36 @@ export class WorkspaceManager {
     return scene
   }
 
-  private async writeScene(active: ActiveProject, scene: FloorplanSceneIR): Promise<SceneRef> {
+  private createParametricPlanAsset(assetId: string, calibrationRevision: number): PlanAsset {
+    return validatePlanAsset({
+      schemaVersion: 1,
+      assetId,
+      format: 'dxf',
+      sourceSha256: createHash('sha256').update(`design-workbench:${assetId}:v1`).digest('hex'),
+      source: { kind: 'dxf', space: 'model', units: 'mm' },
+      calibration: {
+        revision: calibrationRevision,
+        status: 'confirmed',
+        sourceToWorld: [1, 0, 0, 1, 0, 0],
+        basis: { type: 'dxf-units', units: 'mm' }
+      }
+    })
+  }
+
+  private async writeScene(
+    active: ActiveProject,
+    scene: FloorplanSceneIR
+  ): Promise<SceneRef> {
+    let plans = active.index.plans
     if (!this.findPlan(active, scene.source.assetId, scene.source.calibrationRevision)) {
-      throw new Error('Scene source or calibration revision is missing')
+      if (
+        scene.source.assetId === NL_PARAMETRIC_ASSET_ID &&
+        !active.index.assets.some((a) => a.id === scene.source.assetId)
+      ) {
+        plans = [...plans, this.createParametricPlanAsset(scene.source.assetId, scene.source.calibrationRevision)]
+      } else {
+        throw new Error('Scene source or calibration revision is missing')
+      }
     }
     const storageId = randomUUID()
     const folder = await projectFolder(active.project.projectDir, 'scenes')
@@ -490,7 +519,7 @@ export class WorkspaceManager {
     await writeJson(path, scene)
     try {
       const scenes = [...active.index.scenes, { sceneId: scene.sceneId, revision: scene.revision, storageId }]
-      await this.writeIndex(active, { ...active.index, scenes })
+      await this.writeIndex(active, { ...active.index, plans, scenes })
     } catch (error) {
       await rm(path, { force: true })
       throw error
@@ -501,6 +530,20 @@ export class WorkspaceManager {
   saveScene(scene: FloorplanSceneIR, session: ProjectSession): Promise<SceneRef> {
     return this.withSession(session, async (active) => {
       validateFloorplanSceneIR(scene)
+      if (this.latestScene(active, scene.sceneId)) throw new Error('Existing scenes must be edited with a ScenePatch')
+      return this.writeScene(active, scene)
+    })
+  }
+
+  saveParametricScene(scene: FloorplanSceneIR, session: ProjectSession): Promise<SceneRef> {
+    return this.withSession(session, async (active) => {
+      validateFloorplanSceneIR(scene)
+      if (scene.source.assetId !== NL_PARAMETRIC_ASSET_ID) {
+        throw new Error(`Parametric scene must use reserved assetId "${NL_PARAMETRIC_ASSET_ID}"`)
+      }
+      if (active.index.assets.some((a) => a.id === scene.source.assetId)) {
+        throw new Error('Parametric scene assetId collides with an existing project asset')
+      }
       if (this.latestScene(active, scene.sceneId)) throw new Error('Existing scenes must be edited with a ScenePatch')
       return this.writeScene(active, scene)
     })

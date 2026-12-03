@@ -31,6 +31,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
 
   const [title, setTitle] = useState('')
   const [areaM2, setAreaM2] = useState(180)
+  const [areaInput, setAreaInput] = useState('180')
   const [pptxTheme, setPptxTheme] = useState<'obsidian' | 'ivory'>('obsidian')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [fallbackGallery, setFallbackGallery] = useState<InspirationGalleryItem[]>([])
@@ -74,6 +75,13 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
     }))
   }, [projectRenders, fallbackGallery, activeBible.nameZh])
 
+  const candidateIdsKey = useMemo(() => candidateImages.map((c) => c.id).join('|'), [candidateImages])
+
+  useEffect(() => {
+    setLogs([])
+    setErrorMsg(null)
+  }, [projectSession?.projectId])
+
   useEffect(() => {
     if (!open) return
     setTitle(projectName || '全屋空间设计概念提案')
@@ -88,22 +96,47 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
 
   useEffect(() => {
     if (!open) return
-    if (candidateImages.length > 0 && selectedIds.length === 0) {
-      setSelectedIds(candidateImages.slice(0, 8).map((c) => c.id))
-    }
-  }, [open, candidateImages, selectedIds.length])
+    setSelectedIds(candidateImages.slice(0, 8).map((c) => c.id))
+  }, [open, candidateIdsKey])
 
   if (!open) return null
 
-  const pickedImages = candidateImages.filter((c) => selectedIds.includes(c.id))
-  const effectiveImages = pickedImages.length > 0 ? pickedImages : candidateImages.slice(0, 6)
+  const effectiveImages = candidateImages.filter((c) => selectedIds.includes(c.id))
+  const hasExportableImages = effectiveImages.length > 0
+
+  const commitAreaInput = () => {
+    const parsed = Number(areaInput)
+    const clamped =
+      Number.isFinite(parsed) && parsed > 0
+        ? Math.max(25, Math.min(3000, Math.round(parsed)))
+        : 180
+    setAreaM2(clamped)
+    setAreaInput(String(clamped))
+    return clamped
+  }
+
+  const getClampedAreaM2 = () => {
+    const parsed = Number(areaInput)
+    if (areaInput.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+      return Math.max(25, Math.min(3000, Math.round(parsed)))
+    }
+    return Math.max(25, Math.min(3000, areaM2))
+  }
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
   const handleExportPptx = async () => {
-    if (!window.workbenchApi?.workspace?.exportEditablePptx || !projectSession) return
+    if (!window.workbenchApi?.workspace?.exportEditablePptx || !projectSession) {
+      setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出可编辑 PPTX。')
+      return
+    }
+    if (effectiveImages.length === 0) {
+      setErrorMsg('请至少勾选 1 张效果图后再导出可编辑 PPTX。')
+      return
+    }
+    const clampedArea = commitAreaInput()
     setBusyAction('pptx')
     setErrorMsg(null)
     try {
@@ -111,7 +144,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         {
           projectTitle: title.trim() || projectName,
           theme: pptxTheme,
-          areaM2,
+          areaM2: clampedArea,
           styleBibleId: activeBible.id,
           renders: effectiveImages.map((img) => ({
             title: img.title,
@@ -138,14 +171,18 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportExcel = async () => {
-    if (!window.workbenchApi?.workspace?.exportExcelQuote || !projectSession) return
+    if (!window.workbenchApi?.workspace?.exportExcelQuote || !projectSession) {
+      setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出造价 Excel。')
+      return
+    }
+    const clampedArea = commitAreaInput()
     setBusyAction('xlsx')
     setErrorMsg(null)
     try {
       const res = await window.workbenchApi.workspace.exportExcelQuote(
         {
           projectTitle: title.trim() || projectName,
-          areaM2,
+          areaM2: clampedArea,
           styleName: activeBible.nameZh
         },
         projectSession
@@ -166,22 +203,38 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportVrTour = async () => {
-    if (!window.workbenchApi?.workspace?.exportPanoramaTour || !projectSession) return
+    if (!window.workbenchApi?.workspace?.exportPanoramaTour || !projectSession) {
+      setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再生成 720° VR 展厅。')
+      return
+    }
+    if (effectiveImages.length === 0) {
+      setErrorMsg('请至少勾选 1 张效果图后再生成 720° VR 看房展厅。')
+      return
+    }
     setBusyAction('vr')
     setErrorMsg(null)
     try {
+      const n = effectiveImages.length
+      const cols = Math.max(1, Math.min(3, n))
+      const rows = Math.max(1, Math.ceil(n / cols))
       const res = await window.workbenchApi.workspace.exportPanoramaTour(
         {
           projectTitle: title.trim() || projectName,
           floorplanUrl: floorplanAsset?.previewUrl,
-          scenes: effectiveImages.map((img, i) => ({
-            id: img.id,
-            name: img.title,
-            subtitle: img.roomTag,
-            url: img.url,
-            x: 0.18 + ((i % 3) * 0.3),
-            y: i < 3 ? 0.34 : 0.68
-          })),
+          scenes: effectiveImages.map((img, i) => {
+            const col = i % cols
+            const row = Math.floor(i / cols)
+            const x = cols === 1 ? 0.5 : 0.2 + (col / (cols - 1)) * 0.6
+            const y = rows === 1 ? 0.5 : 0.22 + (row / (rows - 1)) * 0.56
+            return {
+              id: img.id,
+              name: img.title,
+              subtitle: img.roomTag,
+              url: img.url,
+              x: Number(x.toFixed(3)),
+              y: Number(y.toFixed(3))
+            }
+          }),
           openInBrowser: true
         },
         projectSession
@@ -202,14 +255,22 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportHtmlDeck = async () => {
-    if (!window.workbenchApi?.workspace?.exportPresentationHtml || !projectSession) return
+    if (!window.workbenchApi?.workspace?.exportPresentationHtml || !projectSession) {
+      setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出暗黑画廊 HTML 提案。')
+      return
+    }
+    if (effectiveImages.length === 0) {
+      setErrorMsg('请至少勾选 1 张效果图后再导出暗黑画廊网页提案。')
+      return
+    }
+    const clampedArea = getClampedAreaM2()
     setBusyAction('html')
     setErrorMsg(null)
     try {
       const res = await window.workbenchApi.workspace.exportPresentationHtml(
         {
           title: title.trim() || projectName,
-          subtitle: `${activeBible.nameZh} · ${areaM2}㎡ 全案交互式暗黑画廊汇报`,
+          subtitle: `${activeBible.nameZh} · ${clampedArea}㎡ 全案交互式暗黑画廊汇报`,
           theme: 'gallery-dark',
           floorplanUrl: floorplanAsset?.previewUrl,
           renders: effectiveImages.map((img) => ({ title: img.title, url: img.url })),
@@ -284,8 +345,22 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                 type="number"
                 min={25}
                 max={3000}
-                value={areaM2}
-                onChange={(e) => setAreaM2(Math.max(25, Number(e.target.value) || 120))}
+                value={areaInput}
+                onChange={(e) => {
+                  const raw = e.target.value
+                  setAreaInput(raw)
+                  const parsed = Number(raw)
+                  if (raw.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+                    setAreaM2(Math.max(25, Math.min(3000, Math.round(parsed))))
+                  }
+                }}
+                onBlur={commitAreaInput}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitAreaInput()
+                    e.currentTarget.blur()
+                  }
+                }}
                 className="apple-input w-full rounded-[9px] px-3 py-2 text-[12px] font-mono"
               />
             </div>
@@ -334,11 +409,16 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
               </div>
               <button
                 onClick={handleExportPptx}
-                disabled={busyAction !== null}
-                className="wb-btn-primary py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                disabled={busyAction !== null || !hasExportableImages}
+                title={!hasExportableImages ? '请先导入或勾选至少 1 张效果图' : undefined}
+                className="wb-btn-primary py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busyAction === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {busyAction === 'pptx' ? '正在排版生成 PPTX...' : `一键导出可编辑 .pptx（${effectiveImages.length + 3} 页）`}
+                {busyAction === 'pptx'
+                  ? '正在排版生成 PPTX...'
+                  : hasExportableImages
+                    ? `一键导出可编辑 .pptx（${effectiveImages.length + 3} 页）`
+                    : '请至少勾选 1 张效果图'}
               </button>
             </div>
 
@@ -390,12 +470,17 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
               </div>
               <button
                 onClick={handleExportVrTour}
-                disabled={busyAction !== null}
-                className="wb-btn-secondary py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                disabled={busyAction !== null || !hasExportableImages}
+                title={!hasExportableImages ? '请先导入或勾选至少 1 张效果图' : undefined}
+                className="wb-btn-secondary py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{ color: 'var(--accent-brass)' }}
               >
                 {busyAction === 'vr' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe2 className="w-3.5 h-3.5" />}
-                {busyAction === 'vr' ? '正在打包 720° VR 展厅...' : `生成 720° VR 看房展厅（${effectiveImages.length} 视角）`}
+                {busyAction === 'vr'
+                  ? '正在打包 720° VR 展厅...'
+                  : hasExportableImages
+                    ? `生成 720° VR 看房展厅（${effectiveImages.length} 视角）`
+                    : '请至少勾选 1 张效果图'}
               </button>
             </div>
 
@@ -409,7 +494,14 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                     <FileCode2 className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
                     暗黑画廊网页提案 (.html)
                   </span>
-                  <span className="text-[9.5px] px-2 py-0.5 rounded-full bg-white/10 font-mono">
+                  <span
+                    className="text-[9.5px] px-2 py-0.5 rounded-full font-mono"
+                    style={{
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-secondary)',
+                      border: '1px solid var(--border-default)'
+                    }}
+                  >
                     PDF 打印就绪
                   </span>
                 </div>
@@ -419,11 +511,16 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
               </div>
               <button
                 onClick={handleExportHtmlDeck}
-                disabled={busyAction !== null}
-                className="wb-btn-secondary py-2 rounded-[10px] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                disabled={busyAction !== null || !hasExportableImages}
+                title={!hasExportableImages ? '请先导入或勾选至少 1 张效果图' : undefined}
+                className="wb-btn-secondary py-2 rounded-[10px] text-[11.5px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busyAction === 'html' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileCode2 className="w-3.5 h-3.5" />}
-                {busyAction === 'html' ? '正在导出...' : '导出暗黑画廊 HTML 提案'}
+                {busyAction === 'html'
+                  ? '正在导出...'
+                  : hasExportableImages
+                    ? '导出暗黑画廊 HTML 提案'
+                    : '请至少勾选 1 张效果图'}
               </button>
             </div>
           </div>
@@ -433,53 +530,68 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
             <div className="flex items-center justify-between text-[11.5px]">
               <span className="font-semibold">
                 勾选纳入本次交付的空间效果图（已选 {effectiveImages.length} / {candidateImages.length}）
-                {projectRenders.length === 0 && (
+                {projectRenders.length === 0 && candidateImages.length > 0 && (
                   <span className="ml-2 text-[10px] font-normal" style={{ color: 'var(--accent-brass)' }}>
                     当前项目暂无自建图，已自动挂载标杆灵感图方便即刻试用导出
                   </span>
                 )}
               </span>
-              <button
-                onClick={() =>
-                  setSelectedIds(selectedIds.length === candidateImages.length ? [] : candidateImages.map((c) => c.id))
-                }
-                className="text-[10.5px] hover:underline cursor-pointer"
-                style={{ color: 'var(--accent-brass)' }}
+              {candidateImages.length > 0 && (
+                <button
+                  onClick={() =>
+                    setSelectedIds(selectedIds.length === candidateImages.length ? [] : candidateImages.map((c) => c.id))
+                  }
+                  className="text-[10.5px] hover:underline cursor-pointer"
+                  style={{ color: 'var(--accent-brass)' }}
+                >
+                  {selectedIds.length === candidateImages.length ? '取消全选' : '全选全部'}
+                </button>
+              )}
+            </div>
+            {candidateImages.length === 0 ? (
+              <div
+                className="rounded-[12px] p-6 text-center text-[11.5px]"
+                style={{
+                  background: 'var(--bg-elevated)',
+                  border: '1px dashed var(--border-default)',
+                  color: 'var(--text-muted)'
+                }}
               >
-                {selectedIds.length === candidateImages.length ? '取消全选' : '全选全部'}
-              </button>
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              {candidateImages.map((img) => {
-                const checked = selectedIds.includes(img.id)
-                return (
-                  <button
-                    key={img.id}
-                    onClick={() => toggleSelect(img.id)}
-                    className="relative rounded-[10px] overflow-hidden aspect-video text-left cursor-pointer group"
-                    style={{
-                      border: checked ? '2px solid var(--accent-brass)' : '1px solid var(--border-default)'
-                    }}
-                  >
-                    <img src={img.url} alt={img.title} className="w-full h-full object-cover" />
-                    <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/85 to-transparent text-white text-[9.5px] truncate">
-                      {img.title}
-                    </div>
-                    <div
-                      className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center ${
-                        checked ? 'bg-[#c8a567] text-[#111]' : 'bg-black/60 text-white/60'
-                      }`}
+                当前项目暂无可交付的效果图，请先在工作台导入或生成效果图后再导出 PPTX / VR / HTML（造价 Excel 报价单仍可独立导出）。
+              </div>
+            ) : (
+              <div className="grid grid-cols-4 gap-2">
+                {candidateImages.map((img) => {
+                  const checked = selectedIds.includes(img.id)
+                  return (
+                    <button
+                      key={img.id}
+                      onClick={() => toggleSelect(img.id)}
+                      className="relative rounded-[10px] overflow-hidden aspect-video text-left cursor-pointer group"
+                      style={{
+                        border: checked ? '2px solid var(--accent-brass)' : '1px solid var(--border-default)'
+                      }}
                     >
-                      <Check className="w-3 h-3" />
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
+                      <img src={img.url} alt={img.title} className="w-full h-full object-cover" />
+                      <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/85 to-transparent text-white text-[9.5px] truncate">
+                        {img.title}
+                      </div>
+                      <div
+                        className={`absolute top-1.5 right-1.5 w-5 h-5 rounded-full flex items-center justify-center ${
+                          checked ? 'bg-[#c8a567] text-[#111]' : 'bg-black/60 text-white/60'
+                        }`}
+                      >
+                        <Check className="w-3 h-3" />
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
 
           {errorMsg && (
-            <div className="rounded-xl p-3 text-[11px] bg-red-500/12 border border-red-500/35 text-red-400">
+            <div className="rounded-xl p-3 text-[11px] bg-red-500/15 border border-red-500/35 text-red-600 dark:text-red-400">
               {errorMsg}
             </div>
           )}

@@ -17,11 +17,11 @@ import { AssetCategory } from '../types/workbench'
 import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
 
 const CATEGORIES: Array<{ key: AssetCategory; label: string; icon: React.ReactNode }> = [
-  { key: 'floorplans', label: '平面图 / CAD', icon: <FileImage className="w-3.5 h-3.5 text-[#5eead4]" /> },
-  { key: 'models3d', label: '3D 原始模型', icon: <Box className="w-3.5 h-3.5 text-[#6ee7b7]" /> },
-  { key: 'renders', label: '空间效果图', icon: <FileImage className="w-3.5 h-3.5 text-[#d4b483]" /> },
-  { key: 'videos', label: '漫游与草稿', icon: <Film className="w-3.5 h-3.5 text-[#a1a1aa]" /> },
-  { key: 'presentations', label: '提案汇报', icon: <Presentation className="w-3.5 h-3.5 text-[#a1a1aa]" /> }
+  { key: 'floorplans', label: '平面图 / CAD', icon: <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--port-plan)' }} /> },
+  { key: 'models3d', label: '3D 原始模型', icon: <Box className="w-3.5 h-3.5" style={{ color: 'var(--port-scene)' }} /> },
+  { key: 'renders', label: '空间效果图', icon: <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} /> },
+  { key: 'videos', label: '漫游与草稿', icon: <Film className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} /> },
+  { key: 'presentations', label: '提案汇报', icon: <Presentation className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} /> }
 ]
 
 interface SidebarProps {

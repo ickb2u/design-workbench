@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import type {
   GflowProbeResult,
@@ -12,6 +12,10 @@ import type {
 import { materializeImageSourceToFile } from './seedanceClient'
 
 const execFileAsync = promisify(execFile)
+
+function sanitizeSegmentId(raw: string | undefined): string {
+  return (typeof raw === 'string' ? raw : '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'seg'
+}
 
 export function resolveGflowCliPath(): string | null {
   const home = homedir()
@@ -115,7 +119,8 @@ export async function generateGflowFirstLastSegment(
   }
 
   const env = buildGflowEnv()
-  const workRoot = join(projectDir, 'videos', 'walkthrough_segments', `gflow_${request.segmentId}_${Date.now()}`)
+  const safeSegId = sanitizeSegmentId(request.segmentId)
+  const workRoot = join(projectDir, 'videos', 'walkthrough_segments', `gflow_${safeSegId}_${Date.now()}`)
   const framesDir = join(workRoot, 'frames')
   const outDir = join(workRoot, 'output')
   mkdirSync(framesDir, { recursive: true })
@@ -142,12 +147,20 @@ export async function generateGflowFirstLastSegment(
         )
       : null
 
-    const rawModel = (request.model || 'omni-1.2-flash').trim()
+    const rawModel = (typeof request.model === 'string' ? request.model : '').trim() || 'omni-1.2-flash'
     const cliModel = rawModel === 'omni_1_2_flash' ? 'omni-1.2-flash' : rawModel
     const maxDur = endPath ? 10 : cliModel === 'omni-1.2-flash' ? 15 : 10
-    const duration = Math.max(3, Math.min(maxDur, Math.round(request.durationSec || 6)))
+    const parsedDur = Number(request.durationSec)
+    const duration = Math.max(
+      4,
+      Math.min(maxDur, Number.isFinite(parsedDur) && parsedDur > 0 ? Math.round(parsedDur) : 6)
+    )
     const resOption = request.resolution === '480p' ? '360p' : '720p'
-    const outFile = join(outDir, `${request.segmentId}.mp4`)
+    const outFile = join(outDir, `${safeSegId}.mp4`)
+    const cleanPrompt = (typeof request.prompt === 'string' ? request.prompt : '').trim().replace(/^-+/, '').trim()
+    if (!cleanPrompt) {
+      throw new Error('漫游提示词不能为空')
+    }
 
     const args: string[] = [
       'video',
@@ -171,7 +184,7 @@ export async function generateGflowFirstLastSegment(
     if (request.gflowProfile && request.gflowProfile.trim()) {
       args.push('--profile', request.gflowProfile.trim())
     }
-    args.push(request.prompt.trim())
+    args.push(cleanPrompt)
 
     options.onProgress?.({
       segmentId: request.segmentId,
@@ -187,15 +200,26 @@ export async function generateGflowFirstLastSegment(
     try {
       const json = parseJsonLoose(stdout)
       const files = Array.isArray(json.files) ? (json.files as string[]) : []
-      if (files[0] && existsSync(files[0])) {
+      if (files[0] && existsSync(files[0]) && statSync(files[0]).isFile()) {
         videoPath = files[0]
       }
     } catch {
       // fallback to explicit --out-file
     }
 
-    if (!existsSync(videoPath)) {
+    if (!existsSync(videoPath) || !statSync(videoPath).isFile()) {
       throw new Error('Google Flow 任务返回完成，但未在输出目录找到 MP4 文件')
+    }
+
+    // 若 gflow 将成片落盘至 projectDir/videos 之外的目录（如 ~/.gflow），拷贝入项目 videos 目录，确保本地视频协议不 404
+    const allowedVideosRoot = resolve(projectDir, 'videos')
+    const resolvedVideoPath = resolve(videoPath)
+    const isInsideProjectVideos =
+      resolvedVideoPath === allowedVideosRoot ||
+      resolvedVideoPath.startsWith(`${allowedVideosRoot}${sep}`)
+    if (!isInsideProjectVideos) {
+      copyFileSync(resolvedVideoPath, outFile)
+      videoPath = outFile
     }
 
     options.onProgress?.({

@@ -1,12 +1,23 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type {
   PresentationExportRequest,
   PresentationExportResult,
   PresentationMinimapScene,
   PresentationRenderItem
 } from '../../shared/bridgeApi'
+import { detectImageMimeFromMagic } from '../security/safeHttpsImageFetch'
+
+export interface PresentationHtmlExportOptions {
+  resolveProtocolBytes?: (
+    url: string
+  ) =>
+    | Promise<{ bytes: Uint8Array | Buffer; mimeType: string } | null>
+    | { bytes: Uint8Array | Buffer; mimeType: string }
+    | null
+}
 
 /**
  * 根据 FloorplanSceneIR 墙体坐标与 CameraSpec 自动生成左下角 SVG 平面小地图 + 红色扇形 FOV 机位视锥
@@ -90,22 +101,70 @@ function sanitizeHexColor(hex: string | undefined): string {
   return HEX_COLOR_RE.test(trimmed) ? trimmed : FALLBACK_HEX
 }
 
-function sanitizeImageUrl(url: string | undefined): string {
+function readLocalImageAsDataUrl(filePath: string): string {
+  try {
+    if (!existsSync(filePath) || !statSync(filePath).isFile()) return ''
+    const buf = readFileSync(filePath)
+    if (buf.length === 0) return ''
+    const mime = detectImageMimeFromMagic(buf)
+    if (!mime) return ''
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch {
+    return ''
+  }
+}
+
+async function resolveImageUrl(
+  url: string | undefined,
+  options?: PresentationHtmlExportOptions
+): Promise<string> {
   if (typeof url !== 'string') return ''
   const trimmed = url.trim()
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return ''
   if (/^data:image\//i.test(trimmed)) {
     return trimmed
   }
-  try {
-    const parsed = new URL(trimmed)
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return trimmed
+  if (/^(?:workbench-asset|wb-asset):\/\//i.test(trimmed)) {
+    if (!options?.resolveProtocolBytes) return ''
+    try {
+      const upgraded = trimmed.replace(/\/thumbnail(\?.*)?$/, '/preview$1')
+      let fetched = await options.resolveProtocolBytes(upgraded)
+      if ((!fetched || fetched.bytes.length === 0) && upgraded !== trimmed) {
+        fetched = await options.resolveProtocolBytes(trimmed)
+      }
+      if (fetched && fetched.bytes.length > 0) {
+        const buf = Buffer.from(fetched.bytes)
+        const mime = detectImageMimeFromMagic(buf)
+        if (!mime) return ''
+        return `data:${mime};base64,${buf.toString('base64')}`
+      }
+    } catch {
+      return ''
     }
-  } catch {
     return ''
   }
-  return ''
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      return readLocalImageAsDataUrl(fileURLToPath(trimmed))
+    } catch {
+      return ''
+    }
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return trimmed
+      }
+    } catch {
+      return ''
+    }
+    return ''
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !/^[a-zA-Z]:[\\/]/.test(trimmed)) {
+    return ''
+  }
+  return readLocalImageAsDataUrl(trimmed)
 }
 
 const DEFAULT_PALETTE = [
@@ -115,10 +174,11 @@ const DEFAULT_PALETTE = [
   { name: '微水泥白', hex: '#f4efe9' }
 ]
 
-export function exportPresentationHtml(
+export async function exportPresentationHtml(
   request: PresentationExportRequest,
-  projectDir: string
-): PresentationExportResult {
+  projectDir: string,
+  options?: PresentationHtmlExportOptions
+): Promise<PresentationExportResult> {
   const outDir = join(projectDir, 'presentations')
   mkdirSync(outDir, { recursive: true })
 
@@ -128,15 +188,17 @@ export function exportPresentationHtml(
     request.narrative?.trim() ||
     '不是把自然搬进室内，而是让空间在材质、光影与尺度的秩序里自然生长。从原始户型动线出发，以胡桃木饰面与微水泥构建静谧基底，通过多视角一致性渲染与3D结构锁定，确保方案所见即所得。'
   const palette = request.palette && request.palette.length > 0 ? request.palette : DEFAULT_PALETTE
-  const renders = request.renders || []
-  const safeFloorplanUrl = sanitizeImageUrl(request.floorplanUrl)
-  const sanitizedRenders = renders.map((img) => ({
-    title: img.title,
-    url: sanitizeImageUrl(img.url),
-    subtitleEn: img.subtitleEn,
-    badge: img.badge,
-    camera: img.camera
-  }))
+  const renders = Array.isArray(request.renders) ? request.renders : []
+  const safeFloorplanUrl = await resolveImageUrl(request.floorplanUrl, options)
+  const sanitizedRenders = await Promise.all(
+    renders.map(async (img) => ({
+      title: img.title,
+      url: await resolveImageUrl(img.url, options),
+      subtitleEn: img.subtitleEn,
+      badge: img.badge,
+      camera: img.camera
+    }))
+  )
   const heroImage = sanitizedRenders.find((img) => img.url.length > 0)?.url || safeFloorplanUrl || ''
   const useGalleryDark =
     request.theme === 'gallery-dark' || sanitizedRenders.some((r) => Boolean(r.camera))
@@ -200,7 +262,7 @@ export function exportPresentationHtml(
   // 动态扩展页 A：全套 CAD 施工图（拆改/水电/吊顶等）
   const cadSheets = request.cadSheets ?? []
   for (const sheet of cadSheets) {
-    const safeUrl = sanitizeImageUrl(sheet.url)
+    const safeUrl = await resolveImageUrl(sheet.url, options)
     if (!safeUrl) continue
     slideIdx++
     const num = String(slideIdx).padStart(2, '0')
@@ -223,9 +285,9 @@ export function exportPresentationHtml(
   // 动态扩展页 B：同机位日夜对比 / 16-bit 深度校验页
   const dayNightPairs = request.dayNightPairs ?? []
   for (const pair of dayNightPairs) {
-    const dayUrl = sanitizeImageUrl(pair.dayUrl)
-    const nightUrl = sanitizeImageUrl(pair.nightUrl)
-    const depthUrl = sanitizeImageUrl(pair.depthUrl)
+    const dayUrl = await resolveImageUrl(pair.dayUrl, options)
+    const nightUrl = await resolveImageUrl(pair.nightUrl, options)
+    const depthUrl = await resolveImageUrl(pair.depthUrl, options)
     if (!dayUrl && !nightUrl && !depthUrl) continue
     slideIdx++
     const num = String(slideIdx).padStart(2, '0')
@@ -243,7 +305,7 @@ export function exportPresentationHtml(
   }
 
   // 动态扩展页 C：CMF 材质物料情绪板
-  const safeCmfUrl = sanitizeImageUrl(request.cmfBoardUrl)
+  const safeCmfUrl = await resolveImageUrl(request.cmfBoardUrl, options)
   if (safeCmfUrl) {
     slideIdx++
     const num = String(slideIdx).padStart(2, '0')

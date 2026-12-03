@@ -33,7 +33,8 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
         id="in:planAsset"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#5eead4] !border-2 !border-[var(--bg-elevated)]"
+        style={{ background: 'var(--port-plan)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
 
       <div
@@ -67,7 +68,7 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
         </div>
 
         <div
-          className="h-30 rounded-xl relative flex items-center justify-center overflow-hidden"
+          className="h-[120px] rounded-xl relative flex items-center justify-center overflow-hidden"
           style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-default)' }}
         >
           {thumbnailUrl ? (
@@ -76,20 +77,22 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
             <svg viewBox="0 0 220 110" className="w-full h-28">
               <polygon
                 points="110,16 190,46 110,76 30,46"
-                fill="rgba(212,180,131,0.08)"
-                stroke="rgba(180,140,86,0.55)"
+                fill="var(--accent-brass-soft)"
+                stroke="var(--accent-brass-border)"
                 strokeWidth="1.1"
               />
               <polygon
                 points="30,46 110,76 110,98 30,68"
-                fill="rgba(212,180,131,0.14)"
-                stroke="rgba(180,140,86,0.42)"
+                fill="var(--accent-brass-soft)"
+                fillOpacity="0.85"
+                stroke="var(--accent-brass-border)"
                 strokeWidth="1"
               />
               <polygon
                 points="190,46 110,76 110,98 190,68"
-                fill="rgba(180,140,86,0.05)"
-                stroke="rgba(180,140,86,0.42)"
+                fill="var(--accent-brass-soft)"
+                fillOpacity="0.45"
+                stroke="var(--accent-brass-border)"
                 strokeWidth="1"
               />
               <text x="110" y="52" textAnchor="middle" fill="var(--accent-brass)" fontSize="10" fontFamily="monospace">
@@ -119,7 +122,7 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
             step={100}
             value={wallHeight}
             onChange={(e) => updateNodeData(id, { wallHeight: Number(e.target.value) })}
-            className="nodrag w-full accent-[#d4b483]"
+            className="nodrag w-full accent-[var(--accent-brass)]"
           />
         </div>
 
@@ -190,15 +193,15 @@ export const Preview3DNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:scene"
         type="source"
         position={Position.Right}
-        style={{ top: '34%' }}
-        className="!w-3 !h-3 !bg-[#6ee7b7] !border-2 !border-[var(--bg-elevated)]"
+        style={{ top: '34%', background: 'var(--port-scene)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
       <Handle
         id="out:renderBundle"
         type="source"
         position={Position.Right}
-        style={{ top: '70%' }}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
+        style={{ top: '70%', background: 'var(--accent-brass)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

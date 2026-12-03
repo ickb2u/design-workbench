@@ -80,16 +80,16 @@ const CHAPTERS: ChapterMeta[] = [
     id: 'workspace',
     num: '02',
     title: '界面分区与 4 套皮肤',
-    subtitle: '五大工作区域 · 日夜主题切换规范',
-    keywords: ['界面', '布局', '顶栏', '侧边栏', '成果库', '皮肤', '换肤', '极简宣纸', '黑金曜石'],
+    subtitle: '五大工作区域 · 顶栏工具胶囊 · 日夜主题切换',
+    keywords: ['界面', '布局', '顶栏', '侧边栏', '素材库', '交付中心', '局部重绘', '拉杆对比', '漫游视频', '成果库', '皮肤', '换肤', '极简宣纸', '黑金曜石'],
     icon: <Layout className="w-3.5 h-3.5" />
   },
   {
     id: 'agent-skills',
     num: '03',
     title: 'AI 智能体与 21 项技能',
-    subtitle: '6 大一键工坊 · 4 位大师人设 · 提示词规范',
-    keywords: ['智能体', 'skill', '技能', '工坊', '提示词', 'prompt', '人设', '语音', '建3D'],
+    subtitle: '10 大一键工坊 · 4 位大师人设 · 局部重绘换材',
+    keywords: ['智能体', 'skill', '技能', '工坊', '10大', '局部重绘', '换灯', '提示词', 'prompt', '人设', '语音', '建3D'],
     icon: <Sparkles className="w-3.5 h-3.5" />
   },
   {
@@ -97,23 +97,23 @@ const CHAPTERS: ChapterMeta[] = [
     num: '04',
     title: '4 阶段多列集成工作流',
     subtitle: '红箭头标位 · 白模深化 · 排除布局 · 反 CG',
-    keywords: ['4阶段', '集成流', '白模', '红箭头', '标记模式', '排除布局', '反CG', 'GI', '灯箱'],
+    keywords: ['4阶段', '集成流', '白模', '红箭头', '标记模式', '排除布局', '反CG', 'GI', '灯箱', '拉杆对比'],
     icon: <Layers className="w-3.5 h-3.5" />
   },
   {
     id: 'canvas-3d',
     num: '05',
-    title: '无限画布与 3D 轻建模',
-    subtitle: '7 大节点 · 强类型端口 · 防幻觉质量门',
-    keywords: ['画布', '节点', '端口', 'planAsset', 'renderBundle', '3D', '层高', 'Blender', 'SketchUp', '右键'],
+    title: '无限画布与 GPU 实时光追 3D',
+    subtitle: '7 大节点 · 强类型端口 · GPU 光追 · 防幻觉质量门',
+    keywords: ['画布', '节点', '端口', 'planAsset', 'renderBundle', '3D', '光追', '层高', 'Blender', 'SketchUp', '右键'],
     icon: <Workflow className="w-3.5 h-3.5" />
   },
   {
     id: 'delivery',
     num: '06',
-    title: 'CAD / BOM / 提案与视频',
-    subtitle: '国标 4 套施工图 · 12 区清单 · 3MB 提案 · 剪映',
-    keywords: ['CAD', 'DXF', 'DraftSeal', 'BOM', '水电', 'PBR', '资产包', 'PPT', 'PDF', '剪映', '视频'],
+    title: '素材库、交付中心与漫游视频',
+    subtitle: '可编辑 .pptx · 带公式 .xlsx · 720° VR · 全屋漫游',
+    keywords: ['CAD', 'DXF', 'DraftSeal', 'BOM', '水电', 'PBR', 'CMF', 'RAL', '素材库', '交付中心', 'PPTX', 'XLSX', 'VR', '720', '漫游视频', '剪映'],
     icon: <FileCode2 className="w-3.5 h-3.5" />
   },
   {
@@ -184,21 +184,21 @@ const SKILL_GROUPS = [
     group: '全案交付、清单与设计品控（7 项）',
     items: [
       { id: 'interior-design-director', name: '全案主案设计总监路由', desc: '端到端编排概念、效果图、CAD 与汇报包' },
-      { id: 'pbr-assets-and-bom-schedule', name: 'PBR 资产库与 12 区 BOM 水电', desc: '24 款 CC0 材质词 + Excel 兼容家具水电表' },
+      { id: 'pbr-assets-and-bom-schedule', name: 'PBR 素材库与 12 区 BOM 水电', desc: '48 CMF + 28 灯具家具 + 48 RAL + 3,000+ 云端 CC0 实拍库' },
       { id: 'cmf-material-board', name: 'CMF 材质物料板生成', desc: '自动排版色卡、石材木皮金属织物拼贴板' },
       { id: 'element-decomposition-4x4', name: '软装单品 4×4 拆解图鉴', desc: '拆解沙发/灯具/主材单品便于甲方采购落地' },
       { id: 'style-ref-extract-zh', name: '中文美学语汇与意向提炼', desc: '将意向图转为可执行中文材质光影描述词' },
       { id: 'consistency-qa-loop', name: '多视角一致性 QA 闭环复检', desc: '自动检查窗洞/色调/拼写偏差并触发修图重试' },
-      { id: 'apple-design-engineering', name: 'Apple 级界面与提案排版品控', desc: '暗黑画廊 HTML/PDF 多页排版与 3MB 微信压缩' }
+      { id: 'apple-design-engineering', name: '多端提案交付品控引擎', desc: '原生可编辑 .pptx / 带公式 .xlsx / 离线 720° VR / 3MB 微信提案' }
     ]
   }
 ]
 
 const QUICK_CHECKLIST_ITEMS = [
-  { id: 'c1', label: '导入一张原始户型平面图（PNG / JPG / DXF）至左侧资产栏', actionLabel: '切到双屏协同' },
-  { id: 'c2', label: '在「智能体」选一个工坊模板或输入语音/文字指令，生成首批方案', actionLabel: '进入智能体' },
-  { id: 'c3', label: '打开「4 阶段集成流」，用红箭头定点人视角并跑通反 CG 精修', actionLabel: '打开 4 阶段集成流' },
-  { id: 'c4', label: '检查 3D 轻建模层高与 CAD/BOM 清单，导出暗黑画廊提案 PPT', actionLabel: '打开资产 & BOM' }
+  { id: 'c1', label: '导入一张原始户型平面图（PNG / JPG / DXF）至左侧资产栏，并锁定「全屋风格圣经」', actionLabel: '切到双屏协同' },
+  { id: 'c2', label: '在「智能体」选 10 大一键工坊模板出图，并用顶栏「局部重绘」画笔/魔棒一键抠选换灯换材', actionLabel: '进入智能体' },
+  { id: 'c3', label: '打开「4 阶段集成流」跑通反 CG 精修，并在「拉杆对比」灯箱钉点审图或制作「漫游视频」', actionLabel: '打开 4 阶段集成流' },
+  { id: 'c4', label: '浏览「素材库」（48 CMF + 28 灯具家具 + 48 RAL + 3,000+ 云端 CC0），再由「交付中心」导出 .pptx / .xlsx / 720° VR', actionLabel: '打开素材库' }
 ]
 
 const SKINS_INFO: Array<{ id: GuideSkinId; name: string; swatch: string; scenario: string }> = [
@@ -226,8 +226,8 @@ const FAQ_ITEMS = [
     a: '工作台内置了暗黑画廊 HTML/PDF 引擎与微信压缩策略：提案导出时会自动优化分页排版并支持压缩至 3MB 以内；同时每页自动附带户型缩略导航图与红色视锥角（FOV），客户手机端滑动即看懂空间方位。'
   },
   {
-    q: '为什么客户端安装包很小？离线 3D 模型和 PBR 贴图包放哪里？',
-    a: '为保证 Mac（.dmg）和 Windows（.exe）轻量秒装，基础版内置 60 款程序化 3D 家具与 24 款 CC0 PBR 参数。后续可随时将扩展包解压至 userData/asset-packs/，重启即自动识别，无需重新安装主程序。'
+    q: '为什么客户端安装包很小？本地素材库与 3,000+ 云端 CC0 实拍库怎么用？',
+    a: '为保证 Mac（.dmg）和 Windows（.exe）轻量秒装，客户端内置 48 款本地 CMF 材质 + 28 款灯具家具 + 48 RAL 色卡 + 18 套实景灵感，并在顶栏「素材库」直连 3,000+ 云端 CC0 实拍库（ambientCG / Poly Haven / Unsplash）。扩展包亦可随时解压至 userData/asset-packs/ 自动识别。'
   },
   {
     q: '团队多人使用时如何管理体验账号和生图额度？',
@@ -469,14 +469,14 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                     从一张原始平面图出发，5 分钟交付可施工落地的全案成果
                   </h2>
                   <p className="text-[12.5px] mt-2.5 leading-relaxed max-w-2xl" style={{ color: 'var(--text-secondary)' }}>
-                    造境工作台将 <strong>对话式 AI 智能体</strong>、<strong>可视化节点无限画布</strong>、<strong>毫米级 3D 轻建模</strong>、<strong>4 阶段多列批处理</strong>、<strong>国标 4 套 CAD 施工图</strong> 与 <strong>暗黑画廊客户提案</strong> 融为一体。即使从未接触过复杂参数或提示词，只需按本手册 4 步即可上手。
+                    造境工作台将 <strong>对话式 AI 智能体（10 大一键工坊）</strong>、<strong>画笔/魔棒一键抠选局部重绘</strong>、<strong>GPU 实时光追 3D 工作室</strong>、<strong>4 阶段多列批处理</strong>、<strong>房主第一视角漫游视频</strong> 与 <strong>可编辑 .pptx / 带公式 .xlsx / 离线 720° VR 交付中心</strong> 融为一体。即使从未接触过复杂参数或提示词，只需按本手册 4 步即可上手。
                   </p>
                   <div className="grid grid-cols-4 gap-2.5 mt-5">
                     {[
-                      { k: '21 项', v: '内置行业专业技能' },
-                      { k: '4 套', v: '国标 CAD 施工图纸' },
-                      { k: '60+24', v: '内置家具与 CC0 PBR' },
-                      { k: '≤ 3 MB', v: '微信直发暗黑提案' }
+                      { k: '10 大工坊', v: '21 项行业专业技能' },
+                      { k: '3,000+', v: '本地 CMF/RAL + 云端 CC0' },
+                      { k: 'GPU 光追', v: '真 3D + 4 套国标 CAD' },
+                      { k: '4 合 1 交付', v: '.pptx / .xlsx / 720° VR' }
                     ].map((stat) => (
                       <div
                         key={stat.v}
@@ -502,7 +502,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                       {
                         mode: 'code' as ViewMode,
                         title: '智能体模式（小白首选）',
-                        desc: '用自然语言或中文语音下达需求，直接套用 6 大一键工坊和 21 项技能，支持左右拉帘对比效果。',
+                        desc: '用自然语言或中文语音下达需求，直接套用 10 大一键工坊和 21 项技能，支持画笔/魔棒局部重绘与拉杆对比审图。',
                         cta: '切到智能体'
                       },
                       {
@@ -609,22 +609,22 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                     {
                       icon: <Layers className="w-4 h-4" />,
                       name: '① 顶部毛玻璃控制栏',
-                      desc: '集成「智能体 / 双屏协同 / 无限画布」分段视图切换、「4 阶段集成流」主入口、以及「资产 & BOM / 成果库 / 提案 PPT / 换肤 / 使用指南 / 用户管理 / 设置」工具组。'
+                      desc: '集成「智能体 / 双屏协同 / 无限画布」分段视图切换、「4 阶段集成流」主入口、工具胶囊（局部重绘 / 拉杆对比 / 漫游视频 / 素材库 / 成果库 / 交付中心）及「换肤 / 使用指南 / 用户管理 / 设置」。'
                     },
                     {
                       icon: <FolderOpen className="w-4 h-4" />,
                       name: '② 左侧项目资产树（Sidebar）',
-                      desc: '自动按「平面图 CAD / 3D 原始模型 / 空间效果图 / 漫游与草稿 / 提案汇报」5 大目录归档本地磁盘文件。悬停任意图片点击右上角箭头即可一键送上无限画布。'
+                      desc: '顶部支持锁定「全屋风格圣经」，下方按 5 大目录自动归档本地文件。悬停任意图片可一键进入「局部重绘」或送入无限画布。'
                     },
                     {
                       icon: <Sparkles className="w-4 h-4" />,
                       name: '③ 中央 AI 智能体协同区',
-                      desc: '包含 6 大一键工坊、21 项技能场景卡片、流式执行进度条、一致性 QA 复检报告、左右拉帘效果对比器，以及底部的语音/技能/人设命令栏。'
+                      desc: '包含 10 大一键工坊、21 项技能场景卡片、流式执行进度条、一致性 QA 复检报告、左右拉帘对比器，以及底部的语音/技能/人设/建 3D 命令栏。'
                     },
                     {
                       icon: <Workflow className="w-4 h-4" />,
                       name: '④ 右侧无限画布 & 成果库抽屉',
-                      desc: '无限画布支持右键径向菜单快速建节点、强类型连线防呆校验和本地原子保存；右上角「成果库」可按图片/视频/文档实时检索历史生成资产。'
+                      desc: '无限画布支持右键径向菜单建节点、强类型连线防呆校验与本地原子保存；顶栏「成果库」按中文分类检索历史资产并支持审图定稿与局部精修。'
                     }
                   ].map((z) => (
                     <div
@@ -910,8 +910,8 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                       className="rounded-[10px] p-3 space-y-1"
                       style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
                     >
-                      <div className="flex items-center gap-2 font-mono font-semibold text-teal-400">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#5eead4]" /> planAsset
+                      <div className="flex items-center gap-2 font-mono font-semibold" style={{ color: 'var(--port-plan)' }}>
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--port-plan)' }} /> planAsset
                       </div>
                       <div style={{ color: 'var(--text-secondary)' }}>
                         已标定比例尺的平面/CAD 源资产。仅允许连接至「3D 预览轻建模」或「5 步流水线」。
@@ -921,8 +921,8 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                       className="rounded-[10px] p-3 space-y-1"
                       style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
                     >
-                      <div className="flex items-center gap-2 font-mono font-semibold text-emerald-400">
-                        <span className="w-2.5 h-2.5 rounded-full bg-[#6ee7b7]" /> scene
+                      <div className="flex items-center gap-2 font-mono font-semibold" style={{ color: 'var(--port-scene)' }}>
+                        <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--port-scene)' }} /> scene
                       </div>
                       <div style={{ color: 'var(--text-secondary)' }}>
                         毫米级闭合 3D 场景 IR（含墙体、门窗洞口、家具包围盒与 `scene@revision` 版本号）。
@@ -976,22 +976,22 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                 >
                   <div className="text-[13px] font-semibold flex items-center gap-2">
                     <Box className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
-                    三、单实例 3D 工作室与防幻觉质量门（Typology Anti-Hallucination Gate）
+                    三、GPU 实时光追 3D 工作室与防幻觉质量门（Typology Anti-Hallucination Gate）
                   </div>
                   <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    在 3D 工作室中导入 DXF 或描墙建模时，必须先完成 <strong>比例尺标定（Calibrate）</strong> 与 <strong>全局层高设定（2000–6500mm，含复式挑空）</strong>。系统内置 CAD-to-3D 户型防幻觉质量门，自动拦截「外墙未闭合、门洞超墙长、楼梯/承重柱越界、面积异常畸变」等错误，并支持一键导出 <strong>.blend / .glb / .obj / .fbx + SketchUp 自动导入脚本</strong>，无缝衔接 SU / D5 / Blender 下游深化。
+                    在 3D 工作室中导入 DXF 或描墙建模时，先完成 <strong>比例尺标定（Calibrate）</strong> 与 <strong>全局层高设定（2000–6500mm，含复式挑空）</strong>，可一键开启 <strong>WebGL GPU 实时路径光追</strong> 预览真实漫反射与自然天光。系统内置 CAD-to-3D 防幻觉质量门，自动拦截外墙未闭合、门洞越界与面积畸变，并一键导出 <strong>.blend / .glb / .obj / .fbx + SketchUp 导入脚本</strong>。
                   </p>
                 </div>
               </div>
             )}
 
-            {/* CHAPTER 06: CAD / BOM / 提案与视频 */}
+            {/* CHAPTER 06: 素材库、交付中心与漫游视频 */}
             {activeChapter === 'delivery' && (
               <div className="space-y-6">
                 <div>
                   <h2 className="font-editorial text-[20px] font-semibold">全链路产品级交付能力矩阵</h2>
                   <p className="text-[12px] mt-1" style={{ color: 'var(--text-secondary)' }}>
-                    造境工作台不仅出「好看的概念图」，更直接打通施工图、工程算量、甲方汇报与短视频宣发四大落地交付件。
+                    造境工作台打通「画笔/魔棒局部重绘 → 素材库实拍选材 → 国标施工图 → 可编辑 .pptx / 带公式 .xlsx / 离线 720° VR 看房 → 房主第一视角全屋漫游视频」完整落地闭环。
                   </p>
                 </div>
 
@@ -1005,7 +1005,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                         <FileCode2 className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
                         1. DraftSeal 国标 4 套 CAD 施工图
                       </span>
-                      <span className="text-[10px] font-mono text-emerald-500">离线直出 DXF</span>
+                      <span className="text-[10px] font-mono text-emerald-700 dark:text-emerald-400">离线直出 DXF</span>
                     </div>
                     <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                       在 3D 工作室顶栏点击「导出全套 CAD」，本地 Python DraftSeal 内核直接生成 <strong>① 平面布置图、② 墙体拆改图、③ 水电点位图、④ 吊顶灯位图</strong> 4 张多图层 DXF，同时输出高清审图 PNG 与几何质量检验 `qa.json`。
@@ -1019,7 +1019,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-[13px] font-semibold flex items-center gap-1.5">
                         <Package className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
-                        2. CC0 资产包 & 全屋 12 区 BOM 水电
+                        2. 素材库（本地 CMF/RAL + 云端 CC0）&amp; 12 区 BOM
                       </span>
                       <button
                         onClick={() => {
@@ -1029,11 +1029,11 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                         className="text-[10.5px] hover:underline cursor-pointer"
                         style={{ color: 'var(--accent-brass)' }}
                       >
-                        打开资产中心 →
+                        打开素材库 →
                       </button>
                     </div>
                     <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                      内置 24 款 CC0 PBR 物理材质（一键复制控图词）与 4 套轻量离线扩展包规范；一键基于当前 3D 场景导出 Excel UTF-8 BOM 兼容的 <strong>《全屋 12 区家具 BOM 清单.csv》</strong> 与 <strong>《水电点位汇总表.csv》</strong>，自动核查 600mm/400mm 定制柜体模数。
+                      顶栏「素材库」内置 <strong>48 款本地 CMF + 28 款灯具家具 + 48 RAL 色卡 + 18 套实景灵感</strong> 并直连 <strong>3,000+ 云端 CC0 实拍库</strong>，支持一键做同款与局部重绘试搭；同步导出 <strong>12 区家具 BOM 清单</strong> 与水电点位汇总表。
                     </p>
                   </div>
 
@@ -1044,12 +1044,12 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-[13px] font-semibold flex items-center gap-1.5">
                         <Presentation className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
-                        3. 暗黑画廊交互式提案 PPT（HTML / PDF）
+                        3. 交付中心（.pptx / .xlsx / 720° VR / 微信画册）
                       </span>
-                      <span className="text-[10px] font-mono" style={{ color: 'var(--accent-brass)' }}>≤ 3 MB 微信直发</span>
+                      <span className="text-[10px] font-mono" style={{ color: 'var(--accent-brass)' }}>四合一交付</span>
                     </div>
                     <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                      点击顶栏「提案 PPT」一键生成画册级多页提案，自动在每张效果图旁嵌入 <strong>SVG 平面缩略导航图 + 红色相机 FOV 视锥角</strong>，并经由交付质检门核查房间覆盖率与中英双语零错别字，打印 PDF 时自动分页不截断。
+                      点击顶栏「交付中心」一键导出 <strong>原生可编辑 .pptx 汇报稿</strong>、<strong>带公式自动汇总的 .xlsx 三档报价单</strong>、<strong>离线 720° VR 全景看房（HTML 单文件）</strong> 与 ≤ 3MB 微信暗黑画廊提案（每页自带平面小地图与红色 FOV 视锥）。
                     </p>
                   </div>
 
@@ -1060,7 +1060,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="text-[13px] font-semibold flex items-center gap-1.5">
                         <FolderOpen className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
-                        4. 漫游分镜与剪映草稿 & 成果库归档
+                        4. 房主第一视角全屋动态漫游视频 &amp; 局部重绘审图
                       </span>
                       <button
                         onClick={() => {
@@ -1074,7 +1074,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                       </button>
                     </div>
                     <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                      画布「分镜板 · 剪映成片」节点支持 3×3/6 镜拆切与一键写入本地 JianyingPro Drafts 目录；所有生成的图片、视频、DXF、PDF 均自动归档至「成果库」，支持按类型筛选并再次推上画布迭代。
+                      顶栏「漫游视频」支持在户型图上串联房主第一视角动线，由 Google Flow Omni / 小云雀 Seedance 生成全屋动态漫游短片并写入剪映草稿；搭配「局部重绘」画笔/魔棒抠选换灯换材与「拉杆对比」全屏审图，成果全部自动归档至「成果库」。
                     </p>
                   </div>
                 </div>
@@ -1206,7 +1206,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
                     </thead>
                     <tbody>
                       {[
-                        { key: 'Esc', scope: '全局任意界面', desc: '按层级由顶向下关闭：灯箱 → 换肤弹层 → 弹窗 → 成果库抽屉 / 径向菜单' },
+                        { key: 'Esc', scope: '全局任意界面', desc: '严格按视觉层级由顶向下关闭：审图灯箱 → 局部重绘 → 交付中心 → 换肤弹层 → 弹窗 → 成果库抽屉 / 径向菜单' },
                         { key: 'Enter / Shift+Enter', scope: '智能体命令栏', desc: '直接发送执行指令（自动兼容中文输入法组词）；Shift+Enter 换行' },
                         { key: '画布右键', scope: '无限画布', desc: '原地呼出 7 节点圆形径向菜单，快速新建节点（自动防边缘溢出）' },
                         { key: '滚轮 / 空格+拖拽', scope: '无限画布', desc: '滚轮无极缩放视野，按住空格并拖拽平滑漫游画布' },
@@ -1265,7 +1265,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
               type="checkbox"
               checked={autoShowOnStart}
               onChange={(e) => onToggleAutoShow(e.target.checked)}
-              className="accent-[#d4b483] cursor-pointer"
+              className="accent-[var(--accent-brass)] cursor-pointer"
             />
             <span>下次打开工作台时自动展示此引导手册（随时可在顶栏「使用指南」重开）</span>
           </label>

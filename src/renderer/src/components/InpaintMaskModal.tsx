@@ -104,6 +104,7 @@ export const InpaintMaskModal: React.FC = () => {
   // 双画布：displayCanvas 显示原图 + 红色半透明涂抹层；maskCanvas 内部保持 100% 原图分辨率的黑白蒙版（白=改，黑=锁）
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const tintCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const undoStackRef = useRef<ImageData[]>([])
   const [undoCount, setUndoCount] = useState(0)
   const [hasMaskStroke, setHasMaskStroke] = useState(false)
@@ -136,7 +137,17 @@ export const InpaintMaskModal: React.FC = () => {
   const [cloudSource, setCloudSource] = useState<OpenAssetSource>('all')
   const [cloudItems, setCloudItems] = useState<OpenAssetItem[]>([])
   const [cloudLoading, setCloudLoading] = useState(false)
+  const [cloudError, setCloudError] = useState<string | null>(null)
   const [resolvingCloudId, setResolvingCloudId] = useState<string | null>(null)
+
+  const hasFetchedCloudRef = useRef(false)
+  const cloudQueryRef = useRef(cloudQuery)
+  cloudQueryRef.current = cloudQuery
+  const cloudSourceRef = useRef(cloudSource)
+  cloudSourceRef.current = cloudSource
+  const cloudItemsLenRef = useRef(cloudItems.length)
+  cloudItemsLenRef.current = cloudItems.length
+  const prevProjectIdRef = useRef<string | undefined>(projectSession?.projectId)
 
   const [taskMode, setTaskMode] = useState<InpaintTaskMode>('fixture-swap')
   const [blendMode, setBlendMode] = useState<InpaintBlendMode>('light-blend')
@@ -168,6 +179,20 @@ export const InpaintMaskModal: React.FC = () => {
     [assets]
   )
 
+  // 切换项目时重置源图与蒙版，防止跨项目串联
+  useEffect(() => {
+    if (prevProjectIdRef.current !== projectSession?.projectId) {
+      prevProjectIdRef.current = projectSession?.projectId
+      setSourceUrl('')
+      setSourceTitle('效果图局部精修')
+      setNaturalSize({ w: 0, h: 0 })
+      setResult(null)
+      setHasMaskStroke(false)
+      undoStackRef.current = []
+      setUndoCount(0)
+    }
+  }, [projectSession?.projectId])
+
   // 打开时同步初始载荷 + 探测 gflow
   useEffect(() => {
     if (!open) return
@@ -175,29 +200,32 @@ export const InpaintMaskModal: React.FC = () => {
     setResult(null)
     setShowRawAi(false)
 
+    // 重置跨次打开的选中项与参考图，避免脏状态泄漏
+    setSelectedFixture(null)
+    setSelectedMaterial(null)
+    setRefItemUrl('')
+    setRefItemName('')
+    setPrompt(inpaintModal.initialPrompt ?? '')
+
     if (inpaintModal.imageUrl) {
       setSourceUrl(upgradeToFullPreviewUrl(inpaintModal.imageUrl))
       setSourceTitle(inpaintModal.title || '效果图局部精修')
     }
-    if (inpaintModal.initialPrompt) {
-      setPrompt(inpaintModal.initialPrompt)
-    }
+
     if (inpaintModal.initialRefItemUrl) {
       setRefItemUrl(inpaintModal.initialRefItemUrl)
       setRefItemName(inpaintModal.initialRefItemName || '云端 CC0 实拍参考图')
-      setRightTab('fixtures')
-      setTaskMode('fixture-swap')
-      setBlendMode('light-blend')
-    }
-    if (inpaintModal.initialFixtureId) {
+      setRightTab(inpaintModal.initialTaskMode === 'material-swap' ? 'materials' : 'fixtures')
+      setTaskMode(inpaintModal.initialTaskMode || 'fixture-swap')
+      setBlendMode(inpaintModal.initialBlendMode || 'light-blend')
+    } else if (inpaintModal.initialFixtureId) {
       const f = FIXTURE_STYLE_CATALOG.find((x) => x.id === inpaintModal.initialFixtureId)
       if (f) {
         setSelectedFixture(f)
-        setSelectedMaterial(null)
         setRightTab('fixtures')
         setFixtureCat(f.category)
-        setTaskMode('fixture-swap')
-        setBlendMode(f.recommendedBlend)
+        setTaskMode(inpaintModal.initialTaskMode || 'fixture-swap')
+        setBlendMode(inpaintModal.initialBlendMode || f.recommendedBlend)
         if (!inpaintModal.initialPrompt) {
           setPrompt(`将涂抹区域替换为「${f.nameZh}」，保持原有房间透视、周边墙体与家具完全一致，自然融入室内光线。`)
         }
@@ -206,15 +234,17 @@ export const InpaintMaskModal: React.FC = () => {
       const m = CC0_PBR_MATERIALS.find((x) => x.id === inpaintModal.initialMaterialId)
       if (m) {
         setSelectedMaterial(m)
-        setSelectedFixture(null)
         setRightTab('materials')
         setMaterialCat(m.category)
-        setTaskMode('material-swap')
-        setBlendMode('strict-lock')
+        setTaskMode(inpaintModal.initialTaskMode || 'material-swap')
+        setBlendMode(inpaintModal.initialBlendMode || 'strict-lock')
         if (!inpaintModal.initialPrompt) {
           setPrompt(`仅将涂抹区域材质替换为「${m.nameZh}」，严格锁定周边家具、门窗与空间透视不变。`)
         }
       }
+    } else {
+      if (inpaintModal.initialTaskMode) setTaskMode(inpaintModal.initialTaskMode)
+      if (inpaintModal.initialBlendMode) setBlendMode(inpaintModal.initialBlendMode)
     }
 
     if (window.workbenchApi?.gateway?.probeGflow) {
@@ -239,19 +269,30 @@ export const InpaintMaskModal: React.FC = () => {
       const disp = displayCanvasRef.current
       const mask = maskCanvasRef.current
       const img = imgElementRef.current
-      if (!disp || !mask || !img || !naturalSize.w || !naturalSize.h) return
+      if (!disp || !mask || !img || !mask.width || !mask.height || !img.naturalWidth || !img.naturalHeight) return
+      if (disp.width !== mask.width || disp.height !== mask.height) {
+        disp.width = mask.width
+        disp.height = mask.height
+      }
       const ctx = disp.getContext('2d')
       if (!ctx) return
 
       ctx.clearRect(0, 0, disp.width, disp.height)
       ctx.drawImage(img, 0, 0, disp.width, disp.height)
 
-      // 用离屏缓存把白色蒙版染成醒目半透明红覆盖层（带轻微发光边，一眼看清涂抹范围）
-      const tint = document.createElement('canvas')
-      tint.width = disp.width
-      tint.height = disp.height
+      // 复用单一离屏缓存画布把白色蒙版染成醒目半透明红覆盖层（避免每次 pointermove 重新分配）
+      let tint = tintCanvasRef.current
+      if (!tint) {
+        tint = document.createElement('canvas')
+        tintCanvasRef.current = tint
+      }
+      if (tint.width !== disp.width || tint.height !== disp.height) {
+        tint.width = disp.width
+        tint.height = disp.height
+      }
       const tctx = tint.getContext('2d')
       if (tctx) {
+        tctx.clearRect(0, 0, tint.width, tint.height)
         tctx.drawImage(mask, 0, 0, disp.width, disp.height)
         const idata = tctx.getImageData(0, 0, disp.width, disp.height)
         const d = idata.data
@@ -285,10 +326,13 @@ export const InpaintMaskModal: React.FC = () => {
         ctx.restore()
       }
     },
-    [naturalSize.h, naturalSize.w]
+    []
   )
 
-  // 加载源图并初始化双画布
+  const redrawDisplayCanvasRef = useRef(redrawDisplayCanvas)
+  redrawDisplayCanvasRef.current = redrawDisplayCanvas
+
+  // 加载源图并初始化双画布（仅依赖 open & sourceUrl，避免自然尺寸变化触发二次重载）
   useEffect(() => {
     if (!open || !sourceUrl) return
     let cancelled = false
@@ -321,7 +365,7 @@ export const InpaintMaskModal: React.FC = () => {
       undoStackRef.current = []
       setUndoCount(0)
       setHasMaskStroke(false)
-      setTimeout(() => redrawDisplayCanvas(), 0)
+      setTimeout(() => redrawDisplayCanvasRef.current(), 0)
     }
     img.onerror = () => {
       if (!cancelled) setErrorMsg('源图加载失败，请重新上传本地图片或从成果库选择。')
@@ -330,7 +374,7 @@ export const InpaintMaskModal: React.FC = () => {
     return () => {
       cancelled = true
     }
-  }, [open, sourceUrl, redrawDisplayCanvas])
+  }, [open, sourceUrl])
 
   useEffect(() => {
     if (naturalSize.w > 0 && !result) {
@@ -412,7 +456,12 @@ export const InpaintMaskModal: React.FC = () => {
     return { x, y, clientX: e.clientX - rect.left, clientY: e.clientY - rect.top, scaleX: canvas.width / Math.max(1, rect.width) }
   }
 
-  const drawMaskStroke = (from: { x: number; y: number }, to: { x: number; y: number }, erase: boolean) => {
+  const drawMaskStroke = (
+    from: { x: number; y: number },
+    to: { x: number; y: number },
+    erase: boolean,
+    scaleX = 1
+  ) => {
     const mask = maskCanvasRef.current
     if (!mask) return
     const ctx = mask.getContext('2d')
@@ -420,7 +469,7 @@ export const InpaintMaskModal: React.FC = () => {
     ctx.save()
     ctx.strokeStyle = erase ? '#000000' : '#ffffff'
     ctx.fillStyle = erase ? '#000000' : '#ffffff'
-    ctx.lineWidth = brushSize * (mask.width / 820)
+    ctx.lineWidth = Math.max(1, brushSize * scaleX)
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
     ctx.beginPath()
@@ -451,9 +500,18 @@ export const InpaintMaskModal: React.FC = () => {
       const mctx = mask.getContext('2d')
       if (!sctx || !mctx) return
 
-      sctx.drawImage(img, 0, 0, w, h)
-      const srcData = sctx.getImageData(0, 0, w, h).data
-      const maskImg = mctx.getImageData(0, 0, w, h)
+      let srcData: Uint8ClampedArray
+      let maskImg: ImageData
+      try {
+        sctx.drawImage(img, 0, 0, w, h)
+        srcData = sctx.getImageData(0, 0, w, h).data
+        maskImg = mctx.getImageData(0, 0, w, h)
+      } catch {
+        undoStackRef.current = undoStackRef.current.slice(0, -1)
+        setUndoCount(undoStackRef.current.length)
+        setErrorMsg('当前图片因跨域安全策略无法读取像素，暂不支持魔棒点选；请改用涂抹画笔或重新上传本地图片。')
+        return
+      }
       const mData = maskImg.data
 
       const seedIdx = (sy * w + sx) * 4
@@ -502,17 +560,17 @@ export const InpaintMaskModal: React.FC = () => {
         }
       }
 
-      // 1 轮轻微 3x3 膨胀平滑锯齿与孤立噪点，并叠加写入现有蒙版（支持连续点选多个灯球/色块！）
-      for (let y = 1; y < h - 1; y++) {
+      // 1 轮轻微 3x3 膨胀平滑锯齿与孤立噪点，覆盖 0..w-1 / 0..h-1 含图像边缘像素
+      for (let y = 0; y < h; y++) {
         const rowOff = y * w
-        for (let x = 1; x < w - 1; x++) {
+        for (let x = 0; x < w; x++) {
           const idx = rowOff + x
           if (
             selected[idx] ||
-            selected[idx - 1] ||
-            selected[idx + 1] ||
-            selected[idx - w] ||
-            selected[idx + w]
+            (x > 0 && selected[idx - 1]) ||
+            (x < w - 1 && selected[idx + 1]) ||
+            (y > 0 && selected[idx - w]) ||
+            (y < h - 1 && selected[idx + w])
           ) {
             const p = idx * 4
             mData[p] = 255
@@ -545,7 +603,7 @@ export const InpaintMaskModal: React.FC = () => {
       rectStartRef.current = { x: pt.x, y: pt.y }
     } else {
       lastPtRef.current = { x: pt.x, y: pt.y }
-      drawMaskStroke(pt, { x: pt.x + 0.1, y: pt.y + 0.1 }, tool === 'eraser')
+      drawMaskStroke(pt, { x: pt.x + 0.1, y: pt.y + 0.1 }, tool === 'eraser', pt.scaleX)
       setHasMaskStroke(true)
       redrawDisplayCanvas()
     }
@@ -564,7 +622,7 @@ export const InpaintMaskModal: React.FC = () => {
         y1: pt.y
       })
     } else if (lastPtRef.current) {
-      drawMaskStroke(lastPtRef.current, pt, tool === 'eraser')
+      drawMaskStroke(lastPtRef.current, pt, tool === 'eraser', pt.scaleX)
       lastPtRef.current = { x: pt.x, y: pt.y }
       redrawDisplayCanvas()
     }
@@ -613,6 +671,8 @@ export const InpaintMaskModal: React.FC = () => {
     if (!file) return
     try {
       const url = await fileToDataUrl(file)
+      setSelectedFixture(null)
+      setSelectedMaterial(null)
       setRefItemUrl(url)
       setRefItemName(file.name)
       setTaskMode('fixture-swap')
@@ -629,6 +689,8 @@ export const InpaintMaskModal: React.FC = () => {
   const handlePickFixture = (f: FixtureStyleSpec) => {
     setSelectedFixture(f)
     setSelectedMaterial(null)
+    setRefItemUrl('')
+    setRefItemName('')
     setTaskMode('fixture-swap')
     setBlendMode(f.recommendedBlend)
     setPrompt(`将涂抹区域替换为「${f.nameZh}」（${f.summary}），自然匹配原有空间的透视比例与真实灯光光晕，其余未涂抹区域严格保持不变。`)
@@ -637,6 +699,7 @@ export const InpaintMaskModal: React.FC = () => {
   const handleSearchCloudInModal = useCallback(async (q: string, src: OpenAssetSource) => {
     if (!window.workbenchApi?.workspace?.searchOpenAssetLibrary) return
     setCloudLoading(true)
+    setCloudError(null)
     try {
       const res = await window.workbenchApi.workspace.searchOpenAssetLibrary({
         query: q,
@@ -644,18 +707,28 @@ export const InpaintMaskModal: React.FC = () => {
         limit: 16
       })
       setCloudItems(res.items)
-    } catch {
-      // ignore
+      if (res.errors?.length && res.items.length === 0) {
+        setCloudError(res.errors.join('；'))
+      }
+    } catch (err) {
+      setCloudError(err instanceof Error ? err.message : '云端实拍库检索失败')
     } finally {
       setCloudLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    if (open && rightTab === 'cloud' && cloudItems.length === 0 && !cloudLoading) {
-      handleSearchCloudInModal(cloudQuery, cloudSource)
+    if (!open) {
+      hasFetchedCloudRef.current = false
+      return
     }
-  }, [open, rightTab, cloudItems.length, cloudLoading, cloudQuery, cloudSource, handleSearchCloudInModal])
+    if (rightTab === 'cloud' && !hasFetchedCloudRef.current) {
+      hasFetchedCloudRef.current = true
+      if (cloudItemsLenRef.current === 0) {
+        handleSearchCloudInModal(cloudQueryRef.current, cloudSourceRef.current)
+      }
+    }
+  }, [open, rightTab, handleSearchCloudInModal])
 
   const handleAttachCloudAsset = async (item: OpenAssetItem) => {
     setResolvingCloudId(item.id)
@@ -664,6 +737,8 @@ export const InpaintMaskModal: React.FC = () => {
       const dataUrl = window.workbenchApi?.workspace?.resolveOpenAssetImage
         ? await window.workbenchApi.workspace.resolveOpenAssetImage(item.highResPreviewUrl)
         : item.highResPreviewUrl
+      setSelectedFixture(null)
+      setSelectedMaterial(null)
       setRefItemUrl(dataUrl)
       setRefItemName(`${item.title} (${item.source})`)
       if (item.kind === 'model') {
@@ -685,6 +760,8 @@ export const InpaintMaskModal: React.FC = () => {
   const handlePickMaterial = (m: PbrMaterialSpec) => {
     setSelectedMaterial(m)
     setSelectedFixture(null)
+    setRefItemUrl('')
+    setRefItemName('')
     setTaskMode('material-swap')
     setBlendMode('strict-lock')
     setPrompt(`仅将涂抹区域的表面材质替换为「${m.nameZh}」（${m.nameEn}），严格保持原有空间结构、家具与光影关系不变。`)
@@ -715,9 +792,15 @@ export const InpaintMaskModal: React.FC = () => {
     setRunning(true)
     setErrorMsg(null)
     try {
-      redrawDisplayCanvas()
-      const maskDataUrl = mask.toDataURL('image/png')
-      const highlightOverlayDataUrl = disp.toDataURL('image/png')
+      let maskDataUrl: string
+      let highlightOverlayDataUrl: string
+      try {
+        redrawDisplayCanvas()
+        maskDataUrl = mask.toDataURL('image/png')
+        highlightOverlayDataUrl = disp.toDataURL('image/png')
+      } catch {
+        throw new Error('当前源图受跨域安全策略限制，无法导出蒙版画布；请先将图片保存到本地后重新上传。')
+      }
 
       const promptEnHint = [
         selectedFixture?.promptSnippet,
@@ -914,7 +997,7 @@ export const InpaintMaskModal: React.FC = () => {
                           max={68}
                           value={wandTolerance}
                           onChange={(e) => setWandTolerance(Number(e.target.value))}
-                          className="w-24 accent-[#c8a567] cursor-pointer"
+                          className="w-24 accent-[var(--accent-brass)] cursor-pointer"
                         />
                         <span className="text-[10.5px] font-mono w-7 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                           {wandTolerance}
@@ -931,7 +1014,7 @@ export const InpaintMaskModal: React.FC = () => {
                           max={130}
                           value={brushSize}
                           onChange={(e) => setBrushSize(Number(e.target.value))}
-                          className="w-24 accent-[#c8a567] cursor-pointer"
+                          className="w-24 accent-[var(--accent-brass)] cursor-pointer"
                         />
                         <span className="text-[10.5px] font-mono w-7 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                           {brushSize}
@@ -1116,6 +1199,7 @@ export const InpaintMaskModal: React.FC = () => {
                 <div
                   ref={compareBoxRef}
                   onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId)
                     setDraggingSplit(true)
                     updateCompareFromPointer(e.clientX)
                   }}
@@ -1123,6 +1207,7 @@ export const InpaintMaskModal: React.FC = () => {
                     if (draggingSplit) updateCompareFromPointer(e.clientX)
                   }}
                   onPointerUp={() => setDraggingSplit(false)}
+                  onPointerCancel={() => setDraggingSplit(false)}
                   onPointerLeave={() => setDraggingSplit(false)}
                   className="relative max-w-full max-h-[calc(92vh-225px)] overflow-hidden rounded-[10px] shadow-xl select-none cursor-ew-resize"
                 >
@@ -1150,10 +1235,10 @@ export const InpaintMaskModal: React.FC = () => {
                       ⇄
                     </div>
                   </div>
-                  <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/72 text-white text-[10.5px] font-medium pointer-events-none">
+                  <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/75 text-white text-[10.5px] font-medium pointer-events-none">
                     修改前 · 原图
                   </span>
-                  <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#c8a567]/92 text-[#121316] text-[10.5px] font-semibold pointer-events-none">
+                  <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-[#c8a567]/95 text-[#121316] text-[10.5px] font-semibold pointer-events-none">
                     修改后 · 局部精修
                   </span>
                 </div>
@@ -1283,7 +1368,7 @@ export const InpaintMaskModal: React.FC = () => {
                             setRefItemUrl('')
                             setRefItemName('')
                           }}
-                          className="text-[10px] text-red-400 hover:underline cursor-pointer"
+                          className="text-[10px] text-red-600 dark:text-red-400 hover:underline cursor-pointer"
                         >
                           清除
                         </button>
@@ -1491,16 +1576,44 @@ export const InpaintMaskModal: React.FC = () => {
                           setRefItemUrl('')
                           setRefItemName('')
                         }}
-                        className="text-[10px] text-red-400 cursor-pointer shrink-0"
+                        className="text-[10px] text-red-600 dark:text-red-400 cursor-pointer shrink-0"
                       >
                         移除
                       </button>
                     </div>
                   )}
 
+                  {cloudError && (
+                    <div className="rounded-[9px] px-2.5 py-1.5 text-[10px] bg-amber-500/15 border border-amber-500/35 text-amber-400">
+                      云端检索提示：{cloudError}
+                    </div>
+                  )}
+
                   {cloudLoading ? (
                     <div className="py-10 flex items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       <Loader2 className="w-4 h-4 animate-spin" /> 实时拉取全球 CC0 实拍图...
+                    </div>
+                  ) : cloudItems.length === 0 ? (
+                    <div
+                      className="py-10 px-4 rounded-[10px] text-center space-y-2"
+                      style={{
+                        background: 'var(--bg-elevated)',
+                        border: '1px dashed var(--border-default)',
+                        color: 'var(--text-muted)'
+                      }}
+                    >
+                      <div className="text-[11.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                        暂未找到匹配的云端 CC0 实拍参考图
+                      </div>
+                      <div className="text-[10px]">
+                        可尝试更换关键词（如「大理石」「木地板」「吊灯」）或点击下方重新拉取。
+                      </div>
+                      <button
+                        onClick={() => handleSearchCloudInModal(cloudQuery, cloudSource)}
+                        className="wb-btn-secondary px-3 py-1 rounded-[7px] text-[10.5px] cursor-pointer"
+                      >
+                        重新检索
+                      </button>
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 gap-2">
@@ -1544,6 +1657,10 @@ export const InpaintMaskModal: React.FC = () => {
                       <button
                         key={chip.id}
                         onClick={() => {
+                          setSelectedFixture(null)
+                          setSelectedMaterial(null)
+                          setRefItemUrl('')
+                          setRefItemName('')
                           setTaskMode(chip.mode)
                           setBlendMode(chip.blendMode)
                           setPrompt(chip.promptTemplate)
@@ -1575,7 +1692,7 @@ export const InpaintMaskModal: React.FC = () => {
                         type="checkbox"
                         checked={useStyleBible}
                         onChange={(e) => setUseStyleBible(e.target.checked)}
-                        className="accent-[#c8a567]"
+                        className="accent-[var(--accent-brass)]"
                       />
                       风格圣经：{activeBible.nameZh.split('·')[0]}
                     </label>
@@ -1640,7 +1757,7 @@ export const InpaintMaskModal: React.FC = () => {
               </div>
 
               {errorMsg && (
-                <div className="rounded-[9px] px-2.5 py-1.5 text-[10.5px] bg-red-500/12 border border-red-500/35 text-red-400">
+                <div className="rounded-[9px] px-2.5 py-1.5 text-[10.5px] bg-red-500/15 border border-red-500/35 text-red-600 dark:text-red-400">
                   {errorMsg}
                 </div>
               )}

@@ -79,6 +79,9 @@ const DXF_UNIT_TO_MM: Record<string, number> = {
   unitless: 1
 }
 
+const DETECT_LUMA_W = 160
+const DETECT_LUMA_H = 120
+
 export const Studio3DModal: React.FC = () => {
   const {
     activeStudioNodeId,
@@ -138,6 +141,7 @@ export const Studio3DModal: React.FC = () => {
   const [exportingCad, setExportingCad] = useState(false)
   // Core Feature 1 攻坚：全局层高实时调节 + 一键当前视角截图出实拍效果图
   const [globalWallHeightMm, setGlobalWallHeightMm] = useState(2800)
+  const [wallHeightDraft, setWallHeightDraft] = useState('2800')
   const [quickRenderStyle, setQuickRenderStyle] = useState('意式极简豪宅 · 洞石与烟熏橡木')
   const [renderingSnapshot, setRenderingSnapshot] = useState(false)
   const [snapshotCompare, setSnapshotCompare] = useState<{
@@ -153,6 +157,7 @@ export const Studio3DModal: React.FC = () => {
   const [baselineScene, setBaselineScene] = useState<FloorplanSceneIR | null>(null)
   const [impactDiffs, setImpactDiffs] = useState<CameraImpactDiff[]>([])
   const [walkTick, setWalkTick] = useState(0)
+  const [bgLoadedTick, setBgLoadedTick] = useState(0)
   const [view2d, setView2d] = useState<{ zoom: number; panXMm: number; panYMm: number }>({
     zoom: 1,
     panXMm: 0,
@@ -179,8 +184,14 @@ export const Studio3DModal: React.FC = () => {
   const pathTracerRef = useRef<WebGLPathTracer | null>(null)
   const ptEnvRef = useRef<GradientEquirectTexture | null>(null)
   const ptRafRef = useRef<number | null>(null)
+  const ptExportPausedRef = useRef(false)
   const kickPtLoopRef = useRef<() => void>(() => {})
   const renderOnceRef = useRef<() => void>(() => {})
+  const calibratedMmPerPxRef = useRef<number | null>(null)
+  const skipWallHeightCommitRef = useRef(false)
+  const wallHeightInputRef = useRef<HTMLInputElement>(null)
+  const globalWallHeightMmRef = useRef(globalWallHeightMm)
+  globalWallHeightMmRef.current = globalWallHeightMm
   const orbitRef = useRef({ yaw: 0.75, pitch: 0.45, dist: 9.5, dragging: false, lastX: 0, lastY: 0, movedPx: 0 })
   const walkRef = useRef<{ eyeMm: Vec3; yawRad: number; pitchRad: number }>({
     eyeMm: [1400, 1400, 1600],
@@ -203,6 +214,24 @@ export const Studio3DModal: React.FC = () => {
   })
   const bgImageRef = useRef<HTMLImageElement | null>(null)
   const canvas2dRef = useRef<HTMLCanvasElement>(null)
+  const sunHourRef = useRef(sunHour)
+  sunHourRef.current = sunHour
+  const isNightRef = useRef(isNight)
+  isNightRef.current = isNight
+  const escapeStateRef = useRef({
+    drawStartMm: null as [number, number] | null,
+    calibCount: 0,
+    selectedFurnitureId: null as string | null,
+    tool: 'select' as ToolMode,
+    hasSnapshotCompare: false
+  })
+  escapeStateRef.current = {
+    drawStartMm,
+    calibCount: calibPts.length,
+    selectedFurnitureId,
+    tool,
+    hasSnapshotCompare: Boolean(snapshotCompare)
+  }
 
   // 动态场景包围盒（覆盖顶点、家具与候选墙，用于 2D 自适应 viewBox 与 3D 轨道/阴影适配）
   const sceneBounds = useMemo(() => {
@@ -284,6 +313,8 @@ export const Studio3DModal: React.FC = () => {
         wallHeight
       )
       setScene(starter)
+      setGlobalWallHeightMm(wallHeight)
+      setWallHeightDraft(String(wallHeight))
       setCameras(starter.cameras.length > 0 ? starter.cameras : createDefaultCameras())
       setActiveCameraIdx(0)
       setStatusMsg('单实例 3D 工作室已就绪（按需渲染，离线可用）')
@@ -298,6 +329,12 @@ export const Studio3DModal: React.FC = () => {
     setCadQaResult(null)
     setSelectedFurnitureId(null)
     setDragFurnPreview(null)
+    setSnapshotCompare(null)
+    setLastExportPreviews([])
+    setOpenDoorIds(new Set())
+    setCalibPts([])
+    calibratedMmPerPxRef.current = null
+    ptExportPausedRef.current = false
     setView2d({ zoom: 1, panXMm: 0, panYMm: 0 })
     setErrorMsg('')
 
@@ -307,7 +344,10 @@ export const Studio3DModal: React.FC = () => {
         .then((loaded) => {
           if (cancelled) return
           if (loaded) {
+            const loadedH = loaded.walls[0]?.heightMm ?? wallHeight
             setScene(loaded)
+            setGlobalWallHeightMm(loadedH)
+            setWallHeightDraft(String(loadedH))
             setCameras(loaded.cameras.length > 0 ? loaded.cameras : createDefaultCameras())
             setActiveCameraIdx(0)
             setStatusMsg(`已恢复已保存场景 ${loaded.sceneId}@${loaded.revision}`)
@@ -348,17 +388,25 @@ export const Studio3DModal: React.FC = () => {
     }
   }, [baselineScene, scene, cameras])
 
-  // 加载底图用于 2D 画布与离线识墙
+  // 加载底图用于 2D 画布与离线识墙（开启 CORS 避免画布污染，并在加载完成后触发 2D 立即重绘）
   useEffect(() => {
     if (!planPreviewUrl) {
       bgImageRef.current = null
+      setBgLoadedTick((t) => t + 1)
       return
     }
+    let cancelled = false
     const img = new Image()
+    img.crossOrigin = 'anonymous'
     img.onload = () => {
+      if (cancelled) return
       bgImageRef.current = img
+      setBgLoadedTick((t) => t + 1)
     }
     img.src = planPreviewUrl
+    return () => {
+      cancelled = true
+    }
   }, [planPreviewUrl])
 
   // 按需渲染单帧（支持锁定机位 / 轨道环绕 / 第一人称漫游三种模式）
@@ -367,11 +415,15 @@ export const Studio3DModal: React.FC = () => {
     const threeScene = threeSceneRef.current
     const cam = cameraRef.current
     if (!renderer || !threeScene || !cam) return
+    const w = mountRef.current?.clientWidth || 540
+    const h = mountRef.current?.clientHeight || 420
 
     if (viewMode === 'locked') {
       const targetCam = cameras[activeCameraIdx] ?? cameras[0]
       if (targetCam) {
         applyCameraSpecToThree(cam, targetCam, STUDIO_RENDER_PROFILE)
+        cam.aspect = w / h
+        cam.updateProjectionMatrix()
       }
     } else if (viewMode === 'walk') {
       const walkCam = cameraSpecFromWalkState(
@@ -381,8 +433,6 @@ export const Studio3DModal: React.FC = () => {
         'walk-live'
       )
       applyCameraSpecToThree(cam, walkCam, STUDIO_RENDER_PROFILE)
-      const w = mountRef.current?.clientWidth || 540
-      const h = mountRef.current?.clientHeight || 420
       cam.aspect = w / h
       cam.updateProjectionMatrix()
     } else {
@@ -395,13 +445,16 @@ export const Studio3DModal: React.FC = () => {
         cy + Math.sin(pitch) * dist,
         cz + Math.sin(yaw) * Math.cos(pitch) * dist
       )
+      cam.aspect = w / h
       cam.lookAt(cx, cy, cz)
       cam.updateProjectionMatrix()
     }
     if (pathTracerRef.current) {
       pathTracerRef.current.updateCamera()
       setPathTraceSamples(0)
-      kickPtLoopRef.current()
+      if (!ptExportPausedRef.current) {
+        kickPtLoopRef.current()
+      }
     } else {
       renderer.render(threeScene, cam)
     }
@@ -417,7 +470,7 @@ export const Studio3DModal: React.FC = () => {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(container.clientWidth || 540, container.clientHeight || 420)
     renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    renderer.shadowMap.type = THREE.PCFShadowMap
     renderer.setClearColor(0x161b26, 1)
     container.innerHTML = ''
     container.appendChild(renderer.domElement)
@@ -475,9 +528,15 @@ export const Studio3DModal: React.FC = () => {
       cameraRef.current.updateProjectionMatrix()
       renderOnceRef.current()
     }
+    const handleWindowMouseUp = () => {
+      orbitRef.current.dragging = false
+      pan2dRef.current.dragging = false
+    }
+    window.addEventListener('mouseup', handleWindowMouseUp)
     window.addEventListener('resize', handleResize)
 
     return () => {
+      window.removeEventListener('mouseup', handleWindowMouseUp)
       window.removeEventListener('resize', handleResize)
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost)
       if (ptRafRef.current !== null) {
@@ -488,6 +547,8 @@ export const Studio3DModal: React.FC = () => {
         pathTracerRef.current.dispose()
         pathTracerRef.current = null
       }
+      threeScene.environment = null
+      threeScene.background = null
       if (ptEnvRef.current) {
         ptEnvRef.current.dispose()
         ptEnvRef.current = null
@@ -543,37 +604,45 @@ export const Studio3DModal: React.FC = () => {
     }
   }, [sceneBounds])
 
-  // 日照时段 & 夜景暖光实时联动
+  // 日照时段 & 夜景暖光实时联动（不依赖 renderOnce，避免切换机位重复触发）
   useEffect(() => {
     if (!sunLightRef.current || !hemiLightRef.current || !rendererRef.current || !threeSceneRef.current) return
+    const threeScene = threeSceneRef.current
     applyDaylightAndNight(
       sunLightRef.current,
       hemiLightRef.current,
       nightLightsRef.current,
       rendererRef.current,
-      threeSceneRef.current,
+      threeScene,
       sunHour,
       isNight
     )
-    if (pathTracerRef.current && ptEnvRef.current) {
-      const env = ptEnvRef.current
+    if (pathTracerRef.current) {
+      const oldEnv = ptEnvRef.current
+      const nextEnv = new GradientEquirectTexture(256)
       if (isNight) {
-        env.topColor.set(0x10182b)
-        env.bottomColor.set(0x1d1610)
+        nextEnv.topColor.set(0x10182b)
+        nextEnv.bottomColor.set(0x1d1610)
       } else {
         const daylightFactor = Math.max(0.25, Math.min(1, 1 - Math.abs(sunHour - 12.5) / 8))
-        env.topColor.set(daylightFactor > 0.6 ? 0xdbeafe : 0xfde68a)
-        env.bottomColor.set(0xebe3d5)
+        nextEnv.topColor.set(daylightFactor > 0.6 ? 0xdbeafe : 0xfde68a)
+        nextEnv.bottomColor.set(0xebe3d5)
       }
-      env.update()
+      nextEnv.update()
+      threeScene.environment = nextEnv
+      threeScene.background = nextEnv
+      ptEnvRef.current = nextEnv
+      if (oldEnv) {
+        oldEnv.dispose()
+      }
       pathTracerRef.current.updateEnvironment()
       pathTracerRef.current.updateLights()
       setPathTraceSamples(0)
       kickPtLoopRef.current()
     } else {
-      renderOnce()
+      renderOnceRef.current()
     }
-  }, [sunHour, isNight, renderOnce])
+  }, [sunHour, isNight])
 
   // GPU 实时物理路径追踪（three-gpu-pathtracer + three-mesh-bvh）：支持渐进收敛 0→96 SPP，收敛后自动停帧零空转
   useEffect(() => {
@@ -591,11 +660,12 @@ export const Studio3DModal: React.FC = () => {
         pathTracerRef.current.dispose()
         pathTracerRef.current = null
       }
+      threeScene.environment = null
+      threeScene.background = new THREE.Color(isNightRef.current ? 0x0b0e17 : 0x161b26)
       if (ptEnvRef.current) {
         ptEnvRef.current.dispose()
         ptEnvRef.current = null
       }
-      threeScene.environment = null
       if (gridRef.current) gridRef.current.visible = true
       if (sunLightRef.current && hemiLightRef.current) {
         applyDaylightAndNight(
@@ -604,8 +674,8 @@ export const Studio3DModal: React.FC = () => {
           nightLightsRef.current,
           renderer,
           threeScene,
-          sunHour,
-          isNight
+          sunHourRef.current,
+          isNightRef.current
         )
       }
       setPathTraceSamples(0)
@@ -617,8 +687,14 @@ export const Studio3DModal: React.FC = () => {
     try {
       if (gridRef.current) gridRef.current.visible = false
       const env = new GradientEquirectTexture(256)
-      env.topColor.set(isNight ? 0x10182b : 0xdbeafe)
-      env.bottomColor.set(isNight ? 0x1d1610 : 0xebe3d5)
+      if (isNightRef.current) {
+        env.topColor.set(0x10182b)
+        env.bottomColor.set(0x1d1610)
+      } else {
+        const daylightFactor = Math.max(0.25, Math.min(1, 1 - Math.abs(sunHourRef.current - 12.5) / 8))
+        env.topColor.set(daylightFactor > 0.6 ? 0xdbeafe : 0xfde68a)
+        env.bottomColor.set(0xebe3d5)
+      }
       env.update()
       ptEnvRef.current = env
       threeScene.environment = env
@@ -663,7 +739,7 @@ export const Studio3DModal: React.FC = () => {
       }
 
       kickPtLoopRef.current = () => {
-        if (cancelled || !pathTracerRef.current) return
+        if (cancelled || !pathTracerRef.current || ptExportPausedRef.current) return
         if (ptRafRef.current === null) {
           lastReported = -1
           ptRafRef.current = requestAnimationFrame(loop)
@@ -686,12 +762,13 @@ export const Studio3DModal: React.FC = () => {
         pathTracerRef.current.dispose()
         pathTracerRef.current = null
       }
+      if (threeSceneRef.current) {
+        threeSceneRef.current.environment = null
+        threeSceneRef.current.background = new THREE.Color(isNightRef.current ? 0x0b0e17 : 0x161b26)
+      }
       if (ptEnvRef.current) {
         ptEnvRef.current.dispose()
         ptEnvRef.current = null
-      }
-      if (threeSceneRef.current) {
-        threeSceneRef.current.environment = null
       }
       if (gridRef.current) gridRef.current.visible = true
     }
@@ -703,25 +780,63 @@ export const Studio3DModal: React.FC = () => {
     del: () => void
   }>({ undo: () => {}, rotate: () => {}, del: () => {} })
 
-  // 第一人称漫游 WASD / 方向键移动 + Q/E 调高 + 选中家具 R 旋转 / Delete 删除 / Ctrl+Z 撤销 / Esc 取消
+  // 第一人称漫游 WASD / 方向键移动 + Q/E 调高 + 选中家具 R 旋转 / Delete 删除 / Ctrl+Z 撤销 / 捕获阶段 Esc 分层取消
   useEffect(() => {
     if (!activeStudioNodeId) return
     const handleKeyDown = (e: KeyboardEvent) => {
+      const st = useWorkbenchStore.getState()
+      if (st.inpaintModal.open || st.compareLightbox.open) return
+
       const target = e.target as HTMLElement | null
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) return
+      const isNonTextInput =
+        target instanceof HTMLInputElement &&
+        (target.type === 'range' || target.type === 'checkbox' || target.type === 'button')
+      const inEditable = Boolean(
+        target &&
+          !isNonTextInput &&
+          (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      )
+
+      if (e.key === 'Escape') {
+        if (inEditable && target) {
+          if (target === wallHeightInputRef.current) {
+            skipWallHeightCommitRef.current = true
+            setWallHeightDraft(String(globalWallHeightMmRef.current))
+          }
+          target.blur()
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          return
+        }
+        const esc = escapeStateRef.current
+        if (
+          esc.drawStartMm ||
+          esc.calibCount > 0 ||
+          esc.selectedFurnitureId ||
+          esc.tool !== 'select' ||
+          esc.hasSnapshotCompare
+        ) {
+          setDrawStartMm(null)
+          setCalibPts([])
+          setSelectedFurnitureId(null)
+          setTool('select')
+          setSnapshotCompare(null)
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          return
+        }
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        closeStudio3D()
+        return
+      }
+
+      if (inEditable) return
 
       const key = e.key.toLowerCase()
       if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
         e.preventDefault()
         shortcutHandlersRef.current.undo()
-        return
-      }
-
-      if (e.key === 'Escape') {
-        setDrawStartMm(null)
-        setCalibPts([])
-        setSelectedFurnitureId(null)
-        setTool('select')
         return
       }
 
@@ -771,16 +886,16 @@ export const Studio3DModal: React.FC = () => {
         }
         if (moved) {
           e.preventDefault()
-          renderOnce()
+          renderOnceRef.current()
           setWalkTick((t) => t + 1)
         }
       }
     }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [activeStudioNodeId, viewMode, selectedFurnitureId, renderOnce])
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [activeStudioNodeId, viewMode, selectedFurnitureId, closeStudio3D])
 
-  // 当 FloorplanSceneIR / 选中家具 / 门扇开关态变更时，重新编译确定性几何并刷新单帧
+  // 当 FloorplanSceneIR / 选中家具 / 门扇开关态变更时，重新编译确定性几何并刷新单帧（绝不依赖 renderOnce）
   useEffect(() => {
     const threeScene = threeSceneRef.current
     if (!threeScene) return
@@ -814,12 +929,12 @@ export const Studio3DModal: React.FC = () => {
           setPathTraceEnabled(false)
         }
       } else {
-        renderOnce()
+        renderOnceRef.current()
       }
     } catch (err) {
       setErrorMsg(`几何编译校验失败：${err instanceof Error ? err.message : String(err)}`)
     }
-  }, [scene, selectedFurnitureId, openDoorIds, renderOnce])
+  }, [scene, selectedFurnitureId, openDoorIds])
 
   useEffect(() => {
     renderOnce()
@@ -849,6 +964,21 @@ export const Studio3DModal: React.FC = () => {
     [sceneBounds, view2d]
   )
 
+  // 2D 底图世界尺寸（按 sceneBounds 与自然宽高比对齐，供缩放平移联动及两点标定共用）
+  const getUnderlayWorldSize = useCallback(() => {
+    const img = bgImageRef.current
+    const baseW = Math.max(2000, sceneBounds.width)
+    const baseH = Math.max(2000, sceneBounds.height)
+    if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const aspect = img.naturalWidth / img.naturalHeight
+      if (baseW / baseH > aspect) {
+        return { widthMm: baseH * aspect, heightMm: baseH }
+      }
+      return { widthMm: baseW, heightMm: baseW / aspect }
+    }
+    return { widthMm: baseW, heightMm: baseH }
+  }, [sceneBounds])
+
   // 绘制 2D 平面图编辑器
   useEffect(() => {
     const canvas = canvas2dRef.current
@@ -861,11 +991,20 @@ export const Studio3DModal: React.FC = () => {
     ctx.fillStyle = '#0b0e14'
     ctx.fillRect(0, 0, W, H)
 
-    const { pad, scale, toPx, fromPx } = compute2DTransform(W, H)
+    const { scale, toPx, fromPx } = compute2DTransform(W, H)
 
     if (bgImageRef.current) {
+      const { widthMm: underlayWidthMm, heightMm: underlayHeightMm } = getUnderlayWorldSize()
+      const [x0, y0] = toPx(0, 0)
+      const [x1, y1] = toPx(underlayWidthMm, underlayHeightMm)
       ctx.globalAlpha = 0.28
-      ctx.drawImage(bgImageRef.current, pad, pad, W - pad * 2, H - pad * 2)
+      ctx.drawImage(
+        bgImageRef.current,
+        Math.min(x0, x1),
+        Math.min(y0, y1),
+        Math.abs(x1 - x0),
+        Math.abs(y1 - y0)
+      )
       ctx.globalAlpha = 1
     }
 
@@ -1040,8 +1179,10 @@ export const Studio3DModal: React.FC = () => {
     selectedFurnitureId,
     viewMode,
     compute2DTransform,
+    getUnderlayWorldSize,
     dragFurnPreview,
-    walkTick
+    walkTick,
+    bgLoadedTick
   ])
 
   if (!activeStudioNodeId || !activeNode) return null
@@ -1067,6 +1208,9 @@ export const Studio3DModal: React.FC = () => {
     const prev = undoStack[undoStack.length - 1]
     setUndoStack((s) => s.slice(0, -1))
     setScene(prev)
+    const h = prev.walls[0]?.heightMm ?? 2800
+    setGlobalWallHeightMm(h)
+    setWallHeightDraft(String(h))
     setStatusMsg(`已撤销至 scene@${prev.revision}`)
   }
 
@@ -1315,7 +1459,20 @@ export const Studio3DModal: React.FC = () => {
     if (tool === 'calibrate') {
       const nextPts: Array<[number, number]> = [...calibPts, [xMm, yMm]]
       if (nextPts.length === 2) {
-        setStatusMsg(`两点标定已锁定：参考距离 ${calibDistanceMm} mm`)
+        const { widthMm: underlayWidthMm, heightMm: underlayHeightMm } = getUnderlayWorldSize()
+        const duPx = ((nextPts[1][0] - nextPts[0][0]) / underlayWidthMm) * DETECT_LUMA_W
+        const dvPx = ((nextPts[1][1] - nextPts[0][1]) / underlayHeightMm) * DETECT_LUMA_H
+        const lumaDistPx = Math.hypot(duPx, dvPx)
+        if (lumaDistPx >= 1 && Number.isFinite(calibDistanceMm) && calibDistanceMm > 0) {
+          const calibratedMmPerPx = Math.max(2, Math.min(500, calibDistanceMm / lumaDistPx))
+          calibratedMmPerPxRef.current = calibratedMmPerPx
+          setErrorMsg('')
+          setStatusMsg(
+            `两点标定已锁定：参考距离 ${calibDistanceMm} mm（比例 ${calibratedMmPerPx.toFixed(1)} mm/px）`
+          )
+        } else {
+          setErrorMsg('两点距离过近，请在平面图上点击两个不同标定点')
+        }
         setCalibPts([])
         setTool('select')
       } else {
@@ -1471,8 +1628,8 @@ export const Studio3DModal: React.FC = () => {
 
   // 一键离线墙体候选检测
   const handleDetectWalls = () => {
-    const w = 160
-    const h = 120
+    const w = DETECT_LUMA_W
+    const h = DETECT_LUMA_H
     const luma = new Uint8Array(w * h).fill(255)
     if (bgImageRef.current) {
       const tmp = document.createElement('canvas')
@@ -1500,15 +1657,16 @@ export const Studio3DModal: React.FC = () => {
       }
     }
 
+    const mmPerPx = calibratedMmPerPxRef.current ?? 40
     const found = detectWallProposalsFromLuma(luma, w, h, scene.source.assetId, {
       revision: scene.source.calibrationRevision,
       status: 'confirmed',
-      sourceToWorld: [40, 0, 0, 40, 0, 0],
-      basis: { type: 'two-point', sourcePoints: [[0, 0], [100, 0]], distanceMm: 4000 }
+      sourceToWorld: [mmPerPx, 0, 0, mmPerPx, 0, 0],
+      basis: { type: 'two-point', sourcePoints: [[0, 0], [100, 0]], distanceMm: mmPerPx * 100 }
     })
     setProposals(found)
     const highCount = found.filter((p) => p.confidence === 'high').length
-    setStatusMsg(`离线检测完成：发现 ${found.length} 段候选墙（高置信 ${highCount} 段）`)
+    setStatusMsg(`离线检测完成：发现 ${found.length} 段候选墙（高置信 ${highCount} 段 · ${mmPerPx.toFixed(1)} mm/px）`)
   }
 
   // 导入受限 DXF 并按 parsed.units 换算到 mm 且归零原点偏移
@@ -1559,6 +1717,7 @@ export const Studio3DModal: React.FC = () => {
   const handleApplyGlobalWallHeight = (rawMm: number) => {
     const nextH = Math.max(2000, Math.min(6500, Math.round(rawMm)))
     setGlobalWallHeightMm(nextH)
+    setWallHeightDraft(String(nextH))
     if (scene.walls.length === 0) return
     const ops: Parameters<typeof applyScenePatch>[1]['operations'] = [
       ...scene.walls.map((w) => ({
@@ -1625,8 +1784,43 @@ export const Studio3DModal: React.FC = () => {
     setRenderingSnapshot(true)
     setErrorMsg('')
     try {
-      renderer.render(threeScene, cam)
-      const whiteboxUrl = renderer.domElement.toDataURL('image/png')
+      const wasPtActive = Boolean(pathTracerRef.current)
+      let whiteboxUrl = ''
+      try {
+        if (wasPtActive) {
+          ptExportPausedRef.current = true
+          if (ptRafRef.current !== null) {
+            cancelAnimationFrame(ptRafRef.current)
+            ptRafRef.current = null
+          }
+          threeScene.environment = null
+          if (gridRef.current) gridRef.current.visible = true
+          if (sunLightRef.current && hemiLightRef.current) {
+            applyDaylightAndNight(
+              sunLightRef.current,
+              hemiLightRef.current,
+              nightLightsRef.current,
+              renderer,
+              threeScene,
+              sunHour,
+              isNight
+            )
+          }
+        }
+        renderer.setRenderTarget(null)
+        renderer.render(threeScene, cam)
+        whiteboxUrl = renderer.domElement.toDataURL('image/png')
+      } finally {
+        if (wasPtActive) {
+          ptExportPausedRef.current = false
+        }
+        if (wasPtActive && pathTracerRef.current && threeSceneRef.current) {
+          threeSceneRef.current.environment = ptEnvRef.current
+          threeSceneRef.current.background = ptEnvRef.current
+          if (gridRef.current) gridRef.current.visible = false
+          kickPtLoopRef.current()
+        }
+      }
       const prompt = `严格锁定输入 3D 空间白模图的墙体结构、门窗位置、家具摆场与相机透视（层高 ${globalWallHeightMm}mm，${isNight ? '2700K 夜景暖光氛围' : `${Math.floor(sunHour)}:00 自然采光`}），渲染为实拍级室内设计效果图，风格：${quickRenderStyle}，真实 PBR 材质与光影，无文字水印。`
       let renderUrl = whiteboxUrl
       if (window.workbenchApi?.gateway) {
@@ -1731,10 +1925,34 @@ export const Studio3DModal: React.FC = () => {
 
   // 发布场景 + 导出双锁定机位包（RGB + 16-bit Depth + 自动红字标注 JSON）
   const handleExportDualBundles = async () => {
-    if (!rendererRef.current || !threeSceneRef.current) return
+    const renderer = rendererRef.current
+    const threeScene = threeSceneRef.current
+    if (!renderer || !threeScene) return
     setExporting(true)
     setErrorMsg('')
+    const wasPtActive = Boolean(pathTracerRef.current)
     try {
+      if (wasPtActive) {
+        ptExportPausedRef.current = true
+        if (ptRafRef.current !== null) {
+          cancelAnimationFrame(ptRafRef.current)
+          ptRafRef.current = null
+        }
+        threeScene.environment = null
+        if (gridRef.current) gridRef.current.visible = true
+        if (sunLightRef.current && hemiLightRef.current) {
+          applyDaylightAndNight(
+            sunLightRef.current,
+            hemiLightRef.current,
+            nightLightsRef.current,
+            renderer,
+            threeScene,
+            sunHour,
+            isNight
+          )
+        }
+      }
+
       const projectId = projectSession?.projectId ?? 'local_demo'
       if (window.workbenchApi && projectSession) {
         await window.workbenchApi.workspace.saveScene(scene, projectSession)
@@ -1747,8 +1965,8 @@ export const Studio3DModal: React.FC = () => {
 
       for (const camSpec of cameras) {
         const result = await exportCameraRenderBundle({
-          renderer: rendererRef.current,
-          threeScene: threeSceneRef.current,
+          renderer,
+          threeScene,
           floorplan: scene,
           cameraSpec: camSpec,
           projectId
@@ -1792,44 +2010,98 @@ export const Studio3DModal: React.FC = () => {
     } catch (err) {
       setErrorMsg(`导出失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
+      if (wasPtActive) {
+        ptExportPausedRef.current = false
+      }
+      if (wasPtActive && pathTracerRef.current && threeSceneRef.current) {
+        threeSceneRef.current.environment = ptEnvRef.current
+        threeSceneRef.current.background = ptEnvRef.current
+        if (gridRef.current) gridRef.current.visible = false
+        kickPtLoopRef.current()
+      }
       setExporting(false)
     }
   }
 
+  const commitWallHeightDraft = () => {
+    if (skipWallHeightCommitRef.current) {
+      skipWallHeightCommitRef.current = false
+      return
+    }
+    const parsed = Number(wallHeightDraft)
+    if (wallHeightDraft.trim() !== '' && Number.isFinite(parsed) && parsed > 0) {
+      handleApplyGlobalWallHeight(parsed)
+    } else {
+      setWallHeightDraft(String(globalWallHeightMm))
+    }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-[1280px] h-[88vh] rounded-2xl bg-[#101218] border border-white/15 shadow-2xl flex flex-col overflow-hidden">
-        {/* 顶栏 */}
-        <div className="px-4 py-2.5 border-b border-white/10 flex items-center justify-between bg-[#151821]">
-          <div className="flex items-center gap-2.5">
-            <Box className="w-4 h-4 text-emerald-400" />
-            <span className="text-sm font-semibold text-slate-100">单实例 3D 轻建模工作室</span>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div
+        className="apple-modal-panel w-full max-w-[1320px] h-[90vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        {/* 顶栏（紧凑单行 + 4 皮肤自适应） */}
+        <div
+          className="px-4 py-2 flex items-center justify-between gap-2 shrink-0 overflow-x-auto"
+          style={{ background: 'var(--bg-elevated)', borderBottom: '1px solid var(--border-default)' }}
+        >
+          <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+            <Box className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+            <span className="text-[13px] font-semibold whitespace-nowrap">3D 轻建模工作室</span>
+            <span
+              className="text-[10.5px] font-mono px-2 py-0.5 rounded whitespace-nowrap"
+              style={{
+                background: 'var(--accent-brass-soft)',
+                color: 'var(--accent-brass)',
+                border: '1px solid var(--accent-brass-border)'
+              }}
+            >
               {scene.sceneId}@{scene.revision}
             </span>
-            <span className="text-[11px] text-slate-400">
+            <span className="text-[11px] whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
               {scene.walls.length} 墙 · {scene.openings.length} 洞口 · {scene.furnitureBoxes.length} 家具
             </span>
-            <div className="flex items-center gap-1 bg-white/5 border border-white/10 rounded-lg px-2 py-0.5 text-[11px]">
-              <span className="text-slate-400">层高</span>
+            <div className="apple-input flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] shrink-0 whitespace-nowrap">
+              <span style={{ color: 'var(--text-muted)' }}>层高</span>
               <input
+                ref={wallHeightInputRef}
                 type="number"
                 min={2000}
                 max={6500}
                 step={100}
-                value={globalWallHeightMm}
-                onChange={(e) => handleApplyGlobalWallHeight(Number(e.target.value) || 2800)}
-                className="w-14 bg-transparent text-[#e4c99b] font-mono text-right focus:outline-none"
+                value={wallHeightDraft}
+                onFocus={() => {
+                  skipWallHeightCommitRef.current = false
+                }}
+                onChange={(e) => setWallHeightDraft(e.target.value)}
+                onBlur={commitWallHeightDraft}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitWallHeightDraft()
+                    skipWallHeightCommitRef.current = true
+                    e.currentTarget.blur()
+                  } else if (e.key === 'Escape') {
+                    skipWallHeightCommitRef.current = true
+                    setWallHeightDraft(String(globalWallHeightMm))
+                    e.preventDefault()
+                    e.stopPropagation()
+                    e.currentTarget.blur()
+                  }
+                }}
+                className="w-14 bg-transparent font-mono text-right focus:outline-none"
+                style={{ color: 'var(--accent-brass)' }}
               />
-              <span className="text-slate-500 font-mono">mm</span>
+              <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                mm
+              </span>
               {[2800, 3200, 5400].map((hPreset) => (
                 <button
                   key={hPreset}
                   onClick={() => handleApplyGlobalWallHeight(hPreset)}
-                  className={`px-1 rounded text-[10px] font-mono ${
-                    globalWallHeightMm === hPreset
-                      ? 'bg-[#d4b483] text-[#09090b] font-semibold'
-                      : 'text-slate-400 hover:text-white'
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono whitespace-nowrap cursor-pointer ${
+                    globalWallHeightMm === hPreset ? 'wb-btn-primary' : 'opacity-70 hover:opacity-100'
                   }`}
                 >
                   {(hPreset / 1000).toFixed(1)}m
@@ -1837,58 +2109,60 @@ export const Studio3DModal: React.FC = () => {
               ))}
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
             <button
               onClick={handleImportDxf}
-              className="px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-xs flex items-center gap-1"
+              className="wb-btn-secondary px-2.5 py-1.5 rounded-lg text-[11px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
             >
-              <FileCode2 className="w-3.5 h-3.5" /> 导入 DXF
+              <FileCode2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} /> 导入 DXF
             </button>
             <button
               onClick={handleExportDraftSealCad}
               disabled={exportingCad}
               title={draftSealProbe?.available ? `DraftSeal v${draftSealProbe.version} · 一键导出平面/拆改/水电/吊顶 4 张国标 DXF` : '未检测到 DraftSeal'}
-              className="px-2.5 py-1.5 rounded-lg bg-[#d4b483]/15 hover:bg-[#d4b483]/25 text-[#e4c99b] border border-[#d4b483]/40 text-xs font-medium flex items-center gap-1 disabled:opacity-50"
+              className="wb-btn-secondary px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
+              style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
             >
-              <FileCode2 className="w-3.5 h-3.5" />
-              {exportingCad
-                ? '全套施工图出图中...'
-                : '导出全套 CAD (平面/拆改/水电/吊顶)'}
+              <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+              {exportingCad ? '施工图出图中...' : '全套 CAD (4图)'}
             </button>
             <button
               onClick={handleExportBlender}
               disabled={exportingBlender}
               title={blenderProbe?.available ? `本机 Blender ${blenderProbe.version} · 导出 .blend/.glb/.obj/.fbx + SketchUp 导入脚本` : '未检测到可用 Blender'}
-              className="px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white flex items-center gap-1"
+              className="wb-btn-secondary px-2.5 py-1.5 rounded-lg text-[11px] font-medium flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
-              <Layers3 className="w-3.5 h-3.5" />
-              {exportingBlender
-                ? '模型导出中...'
-                : '导出 SU/D5/Blender (.fbx/.obj/.glb)'}
+              <Layers3 className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+              {exportingBlender ? '模型导出中...' : 'SU/D5/Blender'}
             </button>
             <button
               onClick={handleExportDualBundles}
               disabled={exporting}
-              className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-medium text-white flex items-center gap-1.5"
+              className="wb-btn-primary px-3 py-1.5 rounded-lg disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              {exporting ? '正在离屏导出双机位包...' : '导出双机位包 (RGB+16bit Depth+红字)'}
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              {exporting ? '离屏导出中...' : '导出双机位包'}
             </button>
-            <button onClick={closeStudio3D} className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white">
+            <button
+              onClick={closeStudio3D}
+              className="wb-btn-secondary p-1.5 rounded-lg cursor-pointer shrink-0"
+              title="关闭 (Esc)"
+            >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* 工具栏：建模 + 60+家具摆场 + 机位/第一人称漫游 + 日照/夜景 */}
-        <div className="px-4 py-2 border-b border-white/10 bg-[#12151e] flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div
+          className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+          style={{ background: 'var(--bg-base)', borderBottom: '1px solid var(--border-default)' }}
+        >
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               onClick={() => setShowFurnitureDrawer((v) => !v)}
-              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 ${
-                showFurnitureDrawer
-                  ? 'bg-[#d4b483]/20 text-[#e4c99b] border border-[#d4b483]/40 font-medium'
-                  : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                showFurnitureDrawer ? 'wb-btn-primary' : 'wb-btn-secondary'
               }`}
             >
               <Armchair className="w-3.5 h-3.5" /> 家具库 ({FURNITURE_CATALOG.length})
@@ -1896,10 +2170,10 @@ export const Studio3DModal: React.FC = () => {
             <button
               onClick={() => setWallSnapEnabled((v) => !v)}
               title="拖拽家具靠近墙体时自动贴齐墙面"
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                 wallSnapEnabled
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/35'
-                  : 'bg-white/5 text-slate-400 hover:bg-white/10'
+                  ? 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/35 font-medium'
+                  : 'wb-btn-secondary'
               }`}
             >
               <Magnet className="w-3.5 h-3.5" /> 贴墙吸附
@@ -1908,43 +2182,45 @@ export const Studio3DModal: React.FC = () => {
               <>
                 <button
                   onClick={() => handleRotateSelectedFurniture(90)}
-                  className="px-2 py-1 rounded-lg bg-[#d4b483]/15 hover:bg-[#d4b483]/25 text-[#e4c99b] border border-[#d4b483]/35 flex items-center gap-1"
+                  className="wb-btn-secondary px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                  style={{ color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' }}
                 >
                   <RotateCw className="w-3.5 h-3.5" /> +90°
                 </button>
                 <button
                   onClick={() => handleRotateSelectedFurniture(15)}
-                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-200 flex items-center gap-1"
+                  className="wb-btn-secondary px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 >
                   +15°
                 </button>
                 <button
                   onClick={handleDeleteSelectedFurniture}
-                  className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 flex items-center gap-1"
+                  className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-500 border border-rose-500/35 flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> 删除
                 </button>
               </>
             )}
-            <div className="h-4 w-px bg-white/10 mx-0.5" />
+            <div className="h-4 w-px mx-0.5" style={{ background: 'var(--border-default)' }} />
             <button
               onClick={() => setTool('calibrate')}
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                tool === 'calibrate' ? 'bg-amber-500 text-black font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                tool === 'calibrate' ? 'wb-btn-primary' : 'wb-btn-secondary'
               }`}
             >
               <Ruler className="w-3.5 h-3.5" /> 标定
             </button>
             <button
               onClick={handleDetectWalls}
-              className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 flex items-center gap-1"
+              className="wb-btn-secondary px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              style={{ color: 'var(--accent-brass)' }}
             >
               <Wand2 className="w-3.5 h-3.5" /> 识墙
             </button>
             {proposals.some((p) => p.status === 'pending') && (
               <button
                 onClick={handleConvertProposalsTo3D}
-                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#09090b] font-semibold flex items-center gap-1 shadow-lg shadow-emerald-500/20"
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#09090b] font-semibold flex items-center gap-1 shadow-lg shadow-emerald-500/20 whitespace-nowrap cursor-pointer"
               >
                 <CheckCheck className="w-3.5 h-3.5" /> 一键转闭合 3D 体块 ({proposals.filter((p) => p.status === 'pending').length})
               </button>
@@ -1954,46 +2230,48 @@ export const Studio3DModal: React.FC = () => {
                 setTool('drawWall')
                 setDrawStartMm(null)
               }}
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                tool === 'drawWall' ? 'bg-emerald-500 text-black font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                tool === 'drawWall' ? 'wb-btn-primary' : 'wb-btn-secondary'
               }`}
             >
               <Pencil className="w-3.5 h-3.5" /> 补墙
             </button>
             <button
               onClick={() => setTool('eraser')}
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                tool === 'eraser' ? 'bg-rose-500 text-white font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                tool === 'eraser'
+                  ? 'bg-rose-500 text-white font-medium border border-rose-500'
+                  : 'wb-btn-secondary'
               }`}
             >
               <Eraser className="w-3.5 h-3.5" /> 删墙
             </button>
             <button
               onClick={() => setTool('doorStamp')}
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                tool === 'doorStamp' ? 'bg-amber-500 text-black font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                tool === 'doorStamp' ? 'wb-btn-primary' : 'wb-btn-secondary'
               }`}
             >
               <DoorOpen className="w-3.5 h-3.5" /> 放门
             </button>
             <button
               onClick={() => setTool('windowStamp')}
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                tool === 'windowStamp' ? 'bg-sky-500 text-black font-medium' : 'bg-white/5 text-slate-300 hover:bg-white/10'
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                tool === 'windowStamp' ? 'wb-btn-primary' : 'wb-btn-secondary'
               }`}
             >
               <Square className="w-3.5 h-3.5" /> 放窗
             </button>
             <button
               onClick={handleShiftMainWindow}
-              className="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 flex items-center gap-1"
+              className="wb-btn-secondary px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer"
             >
-              <MoveHorizontal className="w-3.5 h-3.5" /> 窗+300
+              <MoveHorizontal className="w-3.5 h-3.5 text-sky-500" /> 窗+300
             </button>
             <button
               onClick={handleUndo}
               disabled={undoStack.length === 0}
-              className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 disabled:opacity-40 text-slate-300 flex items-center gap-1"
+              className="wb-btn-secondary px-2 py-1 rounded-lg disabled:opacity-40 flex items-center gap-1 whitespace-nowrap cursor-pointer"
             >
               <Undo2 className="w-3.5 h-3.5" /> 撤销
             </button>
@@ -2007,10 +2285,8 @@ export const Studio3DModal: React.FC = () => {
                   setViewMode('locked')
                   setActiveCameraIdx(idx)
                 }}
-                className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                  viewMode === 'locked' && activeCameraIdx === idx
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-white/5 text-slate-300 hover:bg-white/10'
+                className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                  viewMode === 'locked' && activeCameraIdx === idx ? 'wb-btn-primary' : 'wb-btn-secondary'
                 }`}
               >
                 <Camera className="w-3.5 h-3.5" /> {cam.cameraId}
@@ -2021,10 +2297,10 @@ export const Studio3DModal: React.FC = () => {
                 setViewMode((m) => (m === 'walk' ? 'orbit' : 'walk'))
                 setStatusMsg('第一人称漫游：WASD 移动 · Q/E 调高 · 拖拽环视 · 点击门扇开关门')
               }}
-              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 ${
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                 viewMode === 'walk'
-                  ? 'bg-emerald-500 text-black font-medium'
-                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25'
+                  ? 'bg-emerald-500 text-[#09090b] font-semibold border border-emerald-500'
+                  : 'wb-btn-secondary'
               }`}
             >
               <Footprints className="w-3.5 h-3.5" /> {viewMode === 'walk' ? '漫游中 (WASD)' : '第一人称漫游'}
@@ -2032,27 +2308,29 @@ export const Studio3DModal: React.FC = () => {
             {viewMode === 'walk' && (
               <button
                 onClick={handleSaveWalkCamera}
-                className="px-2.5 py-1 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] text-[#09090b] font-semibold flex items-center gap-1"
+                className="wb-btn-primary px-2.5 py-1 rounded-lg font-semibold flex items-center gap-1 whitespace-nowrap cursor-pointer"
               >
                 <BookmarkPlus className="w-3.5 h-3.5" /> 存为 AI 机位
               </button>
             )}
             <button
               onClick={() => setPathTraceEnabled((v) => !v)}
+              disabled={exporting || renderingSnapshot}
               title="启用 three-gpu-pathtracer 浏览器端物理实时路径追踪（全局光照 GI + 软阴影 + 96 SPP 自动收敛）"
-              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 ${
-                pathTraceEnabled
-                  ? 'bg-[#d4b483] text-[#09090b] font-semibold shadow-sm'
-                  : 'bg-[#d4b483]/15 text-[#e4c99b] border border-[#d4b483]/35 hover:bg-[#d4b483]/25'
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                pathTraceEnabled ? 'wb-btn-primary shadow-sm' : 'wb-btn-secondary'
               }`}
+              style={!pathTraceEnabled ? { color: 'var(--accent-brass)', borderColor: 'var(--accent-brass-border)' } : undefined}
             >
               <Sparkles className="w-3.5 h-3.5" />
               {pathTraceEnabled ? `实时光追 · ${pathTraceSamples}/96 SPP` : 'GPU 实时光追'}
             </button>
             <button
               onClick={() => setShowRedOverlay((v) => !v)}
-              className={`px-2 py-1 rounded-lg flex items-center gap-1 ${
-                showRedOverlay ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-white/5 text-slate-400'
+              className={`px-2 py-1 rounded-lg flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                showRedOverlay
+                  ? 'bg-rose-500/15 text-rose-500 border border-rose-500/35 font-medium'
+                  : 'wb-btn-secondary'
               }`}
             >
               <Tag className="w-3.5 h-3.5" /> 红字
@@ -2061,19 +2339,23 @@ export const Studio3DModal: React.FC = () => {
         </div>
 
         {/* 主分屏区：左（60+家具库抽屉 + 2D 拓扑画布）+ 右（单实例 Three.js 3D 视口 + 日照/夜景） */}
-        <div className="flex-1 grid grid-cols-2 min-h-0">
-          <div className="border-r border-white/10 p-3 flex gap-2.5 min-h-0">
+        <div className="flex-1 grid grid-cols-2 min-h-0" style={{ background: 'var(--bg-canvas)' }}>
+          <div className="p-3 flex gap-2.5 min-h-0" style={{ borderRight: '1px solid var(--border-default)' }}>
             {showFurnitureDrawer && (
-              <div className="w-44 shrink-0 rounded-xl bg-[#0d1017] border border-white/10 flex flex-col overflow-hidden">
-                <div className="px-2.5 py-1.5 border-b border-white/10 flex flex-wrap gap-1">
+              <div
+                className="w-44 shrink-0 rounded-xl flex flex-col overflow-hidden"
+                style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
+              >
+                <div
+                  className="px-2.5 py-1.5 flex flex-wrap gap-1"
+                  style={{ borderBottom: '1px solid var(--border-default)' }}
+                >
                   {FURNITURE_CATEGORIES.map((cat) => (
                     <button
                       key={cat}
                       onClick={() => setActiveFurnCategory(cat)}
-                      className={`px-1.5 py-0.5 rounded text-[10px] transition ${
-                        activeFurnCategory === cat
-                          ? 'bg-[#d4b483] text-[#09090b] font-semibold'
-                          : 'bg-white/5 text-slate-400 hover:text-slate-200'
+                      className={`px-1.5 py-0.5 rounded text-[10px] transition cursor-pointer ${
+                        activeFurnCategory === cat ? 'wb-btn-primary' : 'wb-btn-secondary'
                       }`}
                     >
                       {cat}
@@ -2085,17 +2367,20 @@ export const Studio3DModal: React.FC = () => {
                     <button
                       key={`${item.type}-${item.name}`}
                       onClick={() => handleAddCatalogFurniture(item)}
-                      className="w-full text-left px-2 py-1.5 rounded-lg bg-white/[0.03] hover:bg-[#d4b483]/15 border border-white/5 hover:border-[#d4b483]/35 transition flex items-center justify-between gap-1"
+                      className="wb-card-interactive w-full text-left px-2 py-1.5 rounded-lg transition flex items-center justify-between gap-1 cursor-pointer"
+                      style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
                     >
                       <div className="min-w-0">
-                        <div className="text-[11px] text-slate-200 truncate">{item.name}</div>
-                        <div className="text-[9px] font-mono text-slate-500">
+                        <div className="text-[11px] truncate" style={{ color: 'var(--text-primary)' }}>
+                          {item.name}
+                        </div>
+                        <div className="text-[9px] font-mono" style={{ color: 'var(--text-muted)' }}>
                           {item.widthMm}×{item.depthMm}
                         </div>
                       </div>
                       <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/20"
-                        style={{ backgroundColor: item.colorHex }}
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: item.colorHex, border: '1px solid var(--border-strong)' }}
                       />
                     </button>
                   ))}
@@ -2104,14 +2389,15 @@ export const Studio3DModal: React.FC = () => {
             )}
 
             <div className="flex-1 flex flex-col gap-2 min-w-0 min-h-0">
-              <div className="flex items-center justify-between text-[11px] text-slate-400">
+              <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                 <span>2D 平面（选中拖拽家具可贴墙吸附 · 蓝=窗 / 橙=门）</span>
                 {tool === 'calibrate' && (
                   <input
                     type="number"
                     value={calibDistanceMm}
                     onChange={(e) => setCalibDistanceMm(Number(e.target.value) || 4000)}
-                    className="w-24 bg-[#151821] border border-amber-400/50 rounded px-1.5 py-0.5 text-amber-200 font-mono"
+                    className="apple-input w-24 rounded px-1.5 py-0.5 font-mono"
+                    style={{ color: 'var(--accent-brass)' }}
                   />
                 )}
               </div>
@@ -2125,13 +2411,14 @@ export const Studio3DModal: React.FC = () => {
                 onMouseUp={handleCanvas2DMouseUp}
                 onMouseLeave={handleCanvas2DMouseUp}
                 onClick={handleCanvas2DClick}
-                className="w-full flex-1 rounded-xl border border-white/10 cursor-crosshair bg-[#0b0e14]"
+                className="w-full flex-1 rounded-xl cursor-crosshair bg-[#0b0e14]"
+                style={{ border: '1px solid var(--border-default)' }}
               />
             </div>
           </div>
 
           <div className="p-3 flex flex-col gap-2 min-h-0">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
               <span className="truncate">
                 {viewMode === 'walk'
                   ? '第一人称漫游（WASD 走动 · 拖拽转头 · 点击门扇开关门）'
@@ -2141,22 +2428,22 @@ export const Studio3DModal: React.FC = () => {
                 <select
                   value={quickRenderStyle}
                   onChange={(e) => setQuickRenderStyle(e.target.value)}
-                  className="bg-white/5 border border-white/10 rounded-lg px-1.5 py-0.5 text-[10px] text-slate-200 max-w-[115px] focus:outline-none"
+                  className="apple-input rounded-lg px-1.5 py-0.5 text-[10px] max-w-[115px] focus:outline-none"
                 >
-                  <option value="意式极简豪宅 · 洞石与烟熏橡木" className="bg-[#141418]">意式极简</option>
-                  <option value="法式中古美学 · 鱼骨胡桃木与黄铜" className="bg-[#141418]">法式中古</option>
-                  <option value="宋氏原木侘寂 · 微水泥与亚麻" className="bg-[#141418]">原木侘寂</option>
-                  <option value="现代高端商业空间 · 哑光金属与洗墙光" className="bg-[#141418]">商业公装</option>
+                  <option value="意式极简豪宅 · 洞石与烟熏橡木">意式极简</option>
+                  <option value="法式中古美学 · 鱼骨胡桃木与黄铜">法式中古</option>
+                  <option value="宋氏原木侘寂 · 微水泥与亚麻">原木侘寂</option>
+                  <option value="现代高端商业空间 · 哑光金属与洗墙光">商业公装</option>
                 </select>
                 <button
                   onClick={handleQuickRenderCurrentView}
                   disabled={renderingSnapshot}
-                  className="px-2 py-0.5 rounded-lg bg-[#d4b483] hover:bg-[#e4c99b] disabled:opacity-50 text-[#09090b] font-semibold text-[10px] flex items-center gap-1"
+                  className="wb-btn-primary px-2 py-0.5 rounded-lg disabled:opacity-50 font-semibold text-[10px] flex items-center gap-1 whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-3 h-3" /> {renderingSnapshot ? '渲染中...' : '当前视角出效果图'}
                 </button>
-                <label className="flex items-center gap-1.5 bg-white/5 border border-white/10 rounded-lg px-2 py-0.5 text-[10px] text-slate-300">
-                  <Sun className="w-3 h-3 text-amber-300" />
+                <label className="apple-input flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[10px]">
+                  <Sun className="w-3 h-3 text-amber-500" />
                   <input
                     type="range"
                     min={7}
@@ -2164,18 +2451,16 @@ export const Studio3DModal: React.FC = () => {
                     step={0.5}
                     value={sunHour}
                     onChange={(e) => setSunHour(Number(e.target.value))}
-                    className="w-14 accent-[#d4b483]"
+                    className="w-14 accent-[var(--accent-brass)] cursor-pointer"
                   />
-                  <span className="font-mono text-[#e4c99b]">
+                  <span className="font-mono" style={{ color: 'var(--accent-brass)' }}>
                     {`${String(Math.floor(sunHour)).padStart(2, '0')}:${sunHour % 1 ? '30' : '00'}`}
                   </span>
                 </label>
                 <button
                   onClick={() => setIsNight((v) => !v)}
-                  className={`px-2 py-0.5 rounded-lg text-[10px] flex items-center gap-1 border ${
-                    isNight
-                      ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/40'
-                      : 'bg-white/5 text-slate-300 border-white/10 hover:bg-white/10'
+                  className={`px-2 py-0.5 rounded-lg text-[10px] flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                    isNight ? 'wb-btn-primary' : 'wb-btn-secondary'
                   }`}
                 >
                   <Moon className="w-3 h-3" /> {isNight ? '夜景' : '日间'}
@@ -2184,12 +2469,20 @@ export const Studio3DModal: React.FC = () => {
             </div>
             <div className="relative flex-1 min-h-0 flex flex-col">
               {snapshotCompare && (
-                <div className="absolute inset-0 z-20 rounded-xl bg-[#09090b]/95 border border-[#d4b483]/50 p-2.5 flex flex-col gap-2">
+                <div
+                  className="absolute inset-0 z-20 rounded-xl p-2.5 flex flex-col gap-2"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--accent-brass-border)'
+                  }}
+                >
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#e4c99b] font-medium">3D 体块白模 vs 实拍效果图（左右拖动对比结构对齐）</span>
+                    <span className="font-medium" style={{ color: 'var(--accent-brass)' }}>
+                      3D 体块白模 vs 实拍效果图（左右拖动对比结构对齐）
+                    </span>
                     <button
                       onClick={() => setSnapshotCompare(null)}
-                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-slate-200 text-[10px]"
+                      className="wb-btn-secondary px-2 py-0.5 rounded text-[10px] cursor-pointer"
                     >
                       返回 3D 视口
                     </button>
@@ -2211,10 +2504,10 @@ export const Studio3DModal: React.FC = () => {
                       />
                     </div>
                     <div
-                      className="absolute top-0 bottom-0 w-0.5 bg-[#d4b483] pointer-events-none"
-                      style={{ left: `${snapshotCompare.splitPct}%` }}
+                      className="absolute top-0 bottom-0 w-0.5 pointer-events-none"
+                      style={{ left: `${snapshotCompare.splitPct}%`, background: 'var(--accent-brass)' }}
                     />
-                    <span className="absolute left-2 bottom-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-slate-200">
+                    <span className="absolute left-2 bottom-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-white">
                       3D 毫米体块
                     </span>
                     <span className="absolute right-2 bottom-2 px-2 py-0.5 rounded bg-black/75 text-[10px] text-[#e4c99b]">
@@ -2229,72 +2522,83 @@ export const Studio3DModal: React.FC = () => {
                     onChange={(e) =>
                       setSnapshotCompare((prev) => (prev ? { ...prev, splitPct: Number(e.target.value) } : null))
                     }
-                    className="w-full accent-[#d4b483] cursor-ew-resize"
+                    className="w-full accent-[var(--accent-brass)] cursor-ew-resize"
                   />
                 </div>
               )}
               <div
                 ref={mountRef}
-              onMouseDown={(e) => {
-                orbitRef.current.dragging = true
-                orbitRef.current.movedPx = 0
-                if (viewMode === 'locked') setViewMode('orbit')
-                orbitRef.current.lastX = e.clientX
-                orbitRef.current.lastY = e.clientY
-              }}
-              onMouseMove={(e) => {
-                if (!orbitRef.current.dragging) return
-                const dx = e.clientX - orbitRef.current.lastX
-                const dy = e.clientY - orbitRef.current.lastY
-                orbitRef.current.movedPx += Math.hypot(dx, dy)
-                orbitRef.current.lastX = e.clientX
-                orbitRef.current.lastY = e.clientY
-                if (viewMode === 'walk') {
-                  walkRef.current.yawRad -= dx * 0.006
-                  walkRef.current.pitchRad = Math.max(-1.4, Math.min(1.4, walkRef.current.pitchRad - dy * 0.005))
-                  setWalkTick((t) => t + 1)
-                } else {
-                  orbitRef.current.yaw += dx * 0.008
-                  orbitRef.current.pitch = Math.max(0.08, Math.min(1.4, orbitRef.current.pitch + dy * 0.008))
-                }
-                renderOnce()
-              }}
-              onMouseUp={(e) => {
-                const moved = orbitRef.current.movedPx
-                orbitRef.current.dragging = false
-                if (moved < 5) {
-                  handle3DClickDoor(e)
-                }
-              }}
-              onWheel={(e) => {
-                if (viewMode === 'walk') {
-                  const dir = e.deltaY < 0 ? 1 : -1
-                  walkRef.current.eyeMm[0] += Math.cos(walkRef.current.yawRad) * 200 * dir
-                  walkRef.current.eyeMm[1] += Math.sin(walkRef.current.yawRad) * 200 * dir
+                onMouseDown={(e) => {
+                  orbitRef.current.dragging = true
+                  orbitRef.current.movedPx = 0
+                  if (viewMode === 'locked') setViewMode('orbit')
+                  orbitRef.current.lastX = e.clientX
+                  orbitRef.current.lastY = e.clientY
+                }}
+                onMouseMove={(e) => {
+                  if (!orbitRef.current.dragging) return
+                  const dx = e.clientX - orbitRef.current.lastX
+                  const dy = e.clientY - orbitRef.current.lastY
+                  orbitRef.current.movedPx += Math.hypot(dx, dy)
+                  orbitRef.current.lastX = e.clientX
+                  orbitRef.current.lastY = e.clientY
+                  if (viewMode === 'walk') {
+                    walkRef.current.yawRad -= dx * 0.006
+                    walkRef.current.pitchRad = Math.max(-1.4, Math.min(1.4, walkRef.current.pitchRad - dy * 0.005))
+                    setWalkTick((t) => t + 1)
+                  } else {
+                    orbitRef.current.yaw += dx * 0.008
+                    orbitRef.current.pitch = Math.max(0.08, Math.min(1.4, orbitRef.current.pitch + dy * 0.008))
+                  }
                   renderOnce()
-                  setWalkTick((t) => t + 1)
-                  return
-                }
-                if (viewMode === 'locked') setViewMode('orbit')
-                const maxOrbitDist = Math.max(24, (Math.max(sceneBounds.width, sceneBounds.height) / 1000) * 3)
-                orbitRef.current.dist = Math.max(2.5, Math.min(maxOrbitDist, orbitRef.current.dist + e.deltaY * 0.005))
-                renderOnce()
-              }}
-              className="w-full flex-1 rounded-xl border border-white/10 overflow-hidden bg-[#0d1017] cursor-grab active:cursor-grabbing"
+                }}
+                onMouseUp={(e) => {
+                  const moved = orbitRef.current.movedPx
+                  orbitRef.current.dragging = false
+                  if (moved < 5) {
+                    handle3DClickDoor(e)
+                  }
+                }}
+                onMouseLeave={() => {
+                  orbitRef.current.dragging = false
+                }}
+                onWheel={(e) => {
+                  if (viewMode === 'walk') {
+                    const dir = e.deltaY < 0 ? 1 : -1
+                    walkRef.current.eyeMm[0] += Math.cos(walkRef.current.yawRad) * 200 * dir
+                    walkRef.current.eyeMm[1] += Math.sin(walkRef.current.yawRad) * 200 * dir
+                    renderOnce()
+                    setWalkTick((t) => t + 1)
+                    return
+                  }
+                  if (viewMode === 'locked') setViewMode('orbit')
+                  const maxOrbitDist = Math.max(24, (Math.max(sceneBounds.width, sceneBounds.height) / 1000) * 3)
+                  orbitRef.current.dist = Math.max(2.5, Math.min(maxOrbitDist, orbitRef.current.dist + e.deltaY * 0.005))
+                  renderOnce()
+                }}
+                className="w-full flex-1 rounded-xl overflow-hidden bg-[#0d1017] cursor-grab active:cursor-grabbing"
+                style={{ border: '1px solid var(--border-default)' }}
               />
             </div>
           </div>
         </div>
 
         {/* 底部状态、固定机位变更对照与导出预览条 */}
-        <div className="px-4 py-2.5 border-t border-white/10 bg-[#151821] space-y-2">
+        <div
+          className="px-4 py-2.5 space-y-2 shrink-0"
+          style={{ background: 'var(--bg-elevated)', borderTop: '1px solid var(--border-default)' }}
+        >
           {impactDiffs.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-[11px] bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">
-              <span className="font-semibold text-amber-300">固定机位变更对照：</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] bg-amber-500/15 border border-amber-500/35 rounded-lg px-2.5 py-1.5">
+              <span className="font-semibold text-amber-500">固定机位变更对照：</span>
               {impactDiffs.map((diff) => {
                 const topComp = diff.components[0]
                 return (
-                  <span key={diff.cameraId} className="px-2 py-0.5 rounded bg-[#0d0f15] text-slate-200 font-mono text-[10px]">
+                  <span
+                    key={diff.cameraId}
+                    className="px-2 py-0.5 rounded font-mono text-[10px]"
+                    style={{ background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
+                  >
                     {diff.cameraId}: {topComp ? `${topComp.status} (${topComp.changedPixelCount}px)` : diff.summary}
                   </span>
                 )
@@ -2303,7 +2607,7 @@ export const Studio3DModal: React.FC = () => {
           )}
 
           {dxfInfo && dxfInfo.diagnostics.length > 0 && (
-            <div className="text-[10px] text-amber-300/90 bg-amber-500/5 border border-amber-500/20 rounded px-2 py-1 truncate">
+            <div className="text-[10px] text-amber-500 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 truncate">
               DXF 诊断 ({dxfInfo.diagnostics.length} 项)：{dxfInfo.diagnostics.slice(0, 2).map((d) => d.message).join('；')}
             </div>
           )}
@@ -2311,11 +2615,11 @@ export const Studio3DModal: React.FC = () => {
           <div className="flex items-center justify-between gap-4">
             <div className="text-xs flex items-center gap-2 truncate">
               {errorMsg ? (
-                <span className="text-rose-400 flex items-center gap-1">
+                <span className="text-rose-500 flex items-center gap-1">
                   <AlertCircle className="w-4 h-4 shrink-0" /> {errorMsg}
                 </span>
               ) : (
-                <span className="text-emerald-300 flex items-center gap-1">
+                <span className="text-emerald-500 flex items-center gap-1">
                   <CheckCircle2 className="w-4 h-4 shrink-0" /> {statusMsg}
                 </span>
               )}
@@ -2324,11 +2628,16 @@ export const Studio3DModal: React.FC = () => {
             {(lastExportPreviews.length > 0 || cadPreviewUrl) && (
               <div className="flex items-center gap-2 shrink-0">
                 {cadPreviewUrl && (
-                  <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#0d0f15] border border-[#d4b483]/35">
+                  <div
+                    className="flex items-center gap-1.5 px-2 py-1 rounded-lg"
+                    style={{ background: 'var(--bg-base)', border: '1px solid var(--accent-brass-border)' }}
+                  >
                     <img src={cadPreviewUrl} alt="DraftSeal 国标施工图" className="w-16 h-9 object-cover rounded bg-white" />
                     <div className="text-[10px] leading-tight">
-                      <div className="text-[#e4c99b] font-mono">plan.dxf</div>
-                      <div className={cadQaResult?.qaPassed ? 'text-[#6ee7b7]' : 'text-amber-400'}>
+                      <div className="font-mono" style={{ color: 'var(--accent-brass)' }}>
+                        plan.dxf
+                      </div>
+                      <div className={cadQaResult?.qaPassed ? 'text-emerald-500' : 'text-amber-500'}>
                         {cadQaResult
                           ? cadQaResult.qaPassed
                             ? 'DraftSeal QA✓'
@@ -2342,7 +2651,11 @@ export const Studio3DModal: React.FC = () => {
                   const matchedDiff = impactDiffs.find((d) => d.cameraId === item.cameraId)
                   const bbox = matchedDiff?.components.find((c) => c.changedBBoxPx)?.changedBBoxPx
                   return (
-                    <div key={item.bundleId} className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-[#0d0f15] border border-white/10">
+                    <div
+                      key={item.bundleId}
+                      className="flex items-center gap-1.5 px-2 py-1 rounded-lg"
+                      style={{ background: 'var(--bg-base)', border: '1px solid var(--border-default)' }}
+                    >
                       <div className="relative w-16 h-9 rounded overflow-hidden">
                         <img
                           src={showRedOverlay ? item.overlayUrl : item.rgbUrl}
@@ -2362,8 +2675,10 @@ export const Studio3DModal: React.FC = () => {
                         )}
                       </div>
                       <div className="text-[10px] leading-tight">
-                        <div className="text-slate-200 font-mono">{item.cameraId}</div>
-                        <div className="text-rose-300">红字标注: {item.labelCount} 项</div>
+                        <div className="font-mono" style={{ color: 'var(--text-primary)' }}>
+                          {item.cameraId}
+                        </div>
+                        <div className="text-rose-500">红字标注: {item.labelCount} 项</div>
                       </div>
                     </div>
                   )

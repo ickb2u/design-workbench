@@ -22,6 +22,8 @@ import {
 } from '../types/workbench'
 import type {
   AgentProgressEvent,
+  InpaintBlendMode,
+  InpaintTaskMode,
   LocalAsset,
   ProjectSession,
   ProjectSnapshot,
@@ -29,6 +31,8 @@ import type {
 } from '../../../shared/bridgeApi'
 import type { RenderBundleRef, SceneRef } from '../../../shared/sceneContract'
 import { checkTypedConnection } from '../utils/portRegistry'
+
+let unsubscribeAgentProgress: (() => void) | null = null
 
 const INITIAL_NODES: Node[] = [
   {
@@ -132,6 +136,8 @@ interface WorkbenchState {
     initialMaterialId?: string
     initialRefItemUrl?: string
     initialRefItemName?: string
+    initialTaskMode?: InpaintTaskMode
+    initialBlendMode?: InpaintBlendMode
   }
   /** 全屏审图灯箱 + 拉杆对比 + 钉点批注状态 */
   compareLightbox: {
@@ -155,6 +161,8 @@ interface WorkbenchState {
     initialMaterialId?: string
     initialRefItemUrl?: string
     initialRefItemName?: string
+    initialTaskMode?: InpaintTaskMode
+    initialBlendMode?: InpaintBlendMode
   }) => void
   closeInpaintStudio: () => void
   openCompareLightbox: (payload?: {
@@ -240,6 +248,11 @@ function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
     scenes: snapshot.scenes ?? [],
     renderBundles: snapshot.renderBundles ?? [],
     connectionError: null,
+    activeStudioNodeId: null,
+    inpaintModal: { open: false },
+    compareLightbox: { open: false },
+    activeTaskId: null,
+    liveProgressEvents: [],
     assets,
     nodes: restoredNodes,
     edges: Array.isArray(edges) ? edges as Edge[] : useStarterCanvas && canvas === null ? INITIAL_EDGES : [],
@@ -325,7 +338,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         initialFixtureId: payload?.initialFixtureId,
         initialMaterialId: payload?.initialMaterialId,
         initialRefItemUrl: payload?.initialRefItemUrl,
-        initialRefItemName: payload?.initialRefItemName
+        initialRefItemName: payload?.initialRefItemName,
+        initialTaskMode: payload?.initialTaskMode,
+        initialBlendMode: payload?.initialBlendMode
       }
     }),
 
@@ -365,7 +380,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       window.workbenchApi.gateway.getConfig(),
       window.workbenchApi.gateway.listSkills()
     ])
-    window.workbenchApi.gateway.onAgentProgress((event) => {
+    if (unsubscribeAgentProgress) {
+      unsubscribeAgentProgress()
+      unsubscribeAgentProgress = null
+    }
+    unsubscribeAgentProgress = window.workbenchApi.gateway.onAgentProgress((event) => {
       const state = get()
       if (state.projectSession && event.sessionId !== state.projectSession.sessionId) return
       if (state.activeTaskId && event.taskId !== state.activeTaskId) return
@@ -382,10 +401,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     if (!projectSession) return
     const snapshot = await window.workbenchApi.workspace.getSnapshot(projectSession)
     if (get().projectSession === projectSession) {
-      set({
-        scenes: snapshot.scenes ?? [],
-        renderBundles: snapshot.renderBundles ?? [],
-        assets: snapshot.assets.map(mapLocalAsset)
+      set((state) => {
+        const diskAssets = snapshot.assets.map(mapLocalAsset)
+        const diskIds = new Set(diskAssets.map((a) => a.id))
+        const diskUrls = new Set(diskAssets.map((a) => a.previewUrl).filter(Boolean))
+        const preservedCodeAssets = state.assets.filter(
+          (a) =>
+            a.source === 'code' &&
+            !diskIds.has(a.id) &&
+            (!a.previewUrl || !diskUrls.has(a.previewUrl))
+        )
+        return {
+          scenes: snapshot.scenes ?? [],
+          renderBundles: snapshot.renderBundles ?? [],
+          assets: [...preservedCodeAssets, ...diskAssets]
+        }
       })
     }
   },
@@ -396,7 +426,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   buildSceneFromNaturalLanguage: async (prompt) => {
     const trimmed = prompt.trim()
     if (!trimmed) return
-    const { projectSession, nodes } = get()
+    const { projectSession } = get()
     const userMsg: AgentMessage = {
       id: `m_nl_u_${Date.now()}`,
       role: 'user',
@@ -416,11 +446,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
 
       if (window.workbenchApi?.workspace && projectSession) {
         const res = await window.workbenchApi.workspace.generateSceneFromPrompt(trimmed, projectSession)
+        if (get().projectSession !== projectSession) return
         sceneRef = res.sceneRef
         summary = res.summary
         wallHeight = res.specs.heightMm
         boxes = res.specs.furnitureNames
         await get().refreshProjectSnapshot()
+        if (get().projectSession !== projectSession) return
       } else {
         const built = generateFloorplanFromPrompt(trimmed)
         sceneRef = {
@@ -433,8 +465,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         boxes = built.specs.furnitureNames
       }
 
+      if (get().projectSession !== projectSession) return
+      const latestNodes = get().nodes
       // 复用已有 3D 预览节点或新建一个，自动绑定 sceneRef 并直接打开 3D 工作室
-      const existing3d = nodes.find((n) => n.type === 'preview3d')
+      const existing3d = latestNodes.find((n) => n.type === 'preview3d')
       let targetNodeId = existing3d?.id
       if (existing3d) {
         get().updateNodeData(existing3d.id, {
@@ -475,6 +509,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         activeStudioNodeId: targetNodeId ?? null
       }))
     } catch (err) {
+      if (get().projectSession !== projectSession) return
       const errMsg: AgentMessage = {
         id: `m_nl_e_${Date.now()}`,
         role: 'assistant',
@@ -553,7 +588,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
       isRunningAgent: true,
       activeTaskId: taskId,
       liveProgressEvents: [],
-      pendingCodePrompt: ''
+      pendingCodePrompt: '',
+      viewMode: s.viewMode === 'canvas' ? 'split' : s.viewMode
     }))
 
     try {

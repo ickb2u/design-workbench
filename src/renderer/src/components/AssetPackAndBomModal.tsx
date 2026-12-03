@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   X,
   Package,
@@ -128,6 +128,7 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
   const [saveMarble, setSaveMarble] = useState('黑白根天然大理石')
   const [saveLighting, setSaveLighting] = useState('极简双环吊灯')
   const [savingInsp, setSavingInsp] = useState(false)
+  const [saveInspError, setSaveInspError] = useState<string | null>(null)
 
   // Step 1: 云端 CC0 开源实拍库 (ambientCG + Poly Haven)
   const [cloudQuery, setCloudQuery] = useState('大理石')
@@ -139,13 +140,41 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
   const [cloudError, setCloudError] = useState<string | null>(null)
   const [resolvingId, setResolvingId] = useState<string | null>(null)
 
+  const hasFetchedCloudRef = useRef(false)
+  const hasFetchedInspRef = useRef(false)
+  const cloudQueryRef = useRef(cloudQuery)
+  cloudQueryRef.current = cloudQuery
+  const cloudSourceRef = useRef(cloudSource)
+  cloudSourceRef.current = cloudSource
+  const cloudItemsLenRef = useRef(cloudItems.length)
+  cloudItemsLenRef.current = cloudItems.length
+  const inspLenRef = useRef(inspirations.length)
+  inspLenRef.current = inspirations.length
+
   const projectImageAssets = useMemo(
     () => assets.filter((a) => Boolean(a.previewUrl) && (/\.(png|jpe?g|webp)$/i.test(a.name) || a.category === 'renders')),
     [assets]
   )
 
   useEffect(() => {
-    if (open && initialTab) setTab(initialTab)
+    if (projectImageAssets.length === 0) {
+      setSavePickUrl('')
+      return
+    }
+    if (!savePickUrl || !projectImageAssets.some((a) => a.previewUrl === savePickUrl)) {
+      const first = projectImageAssets[0]
+      if (first?.previewUrl) {
+        setSavePickUrl(first.previewUrl)
+        setSaveTitle((prev) => prev || first.name.replace(/\.[^.]+$/, ''))
+      }
+    }
+  }, [projectImageAssets, savePickUrl])
+
+  useEffect(() => {
+    if (open && initialTab) {
+      setTab(initialTab)
+      setSearch('')
+    }
   }, [open, initialTab])
 
   const loadInspirations = useCallback(async () => {
@@ -185,14 +214,25 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
   }, [])
 
   useEffect(() => {
-    if (!open) return
-    if (tab === 'inspiration' && inspirations.length === 0) {
-      loadInspirations()
+    if (!open) {
+      hasFetchedCloudRef.current = false
+      hasFetchedInspRef.current = false
+      setSaveInspError(null)
+      return
     }
-    if (tab === 'cloud' && cloudItems.length === 0 && !cloudLoading) {
-      runCloudSearch(cloudQuery, cloudSource)
+    if (tab === 'inspiration' && !hasFetchedInspRef.current) {
+      hasFetchedInspRef.current = true
+      if (inspLenRef.current === 0) {
+        loadInspirations()
+      }
     }
-  }, [open, tab, inspirations.length, cloudItems.length, cloudLoading, cloudQuery, cloudSource, loadInspirations, runCloudSearch])
+    if (tab === 'cloud' && !hasFetchedCloudRef.current) {
+      hasFetchedCloudRef.current = true
+      if (cloudItemsLenRef.current === 0) {
+        runCloudSearch(cloudQueryRef.current, cloudSourceRef.current)
+      }
+    }
+  }, [open, tab, loadInspirations, runCloudSearch])
 
   const visibleInspirations = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -261,10 +301,13 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
       const dataUrl = window.workbenchApi?.workspace?.resolveOpenAssetImage
         ? await window.workbenchApi.workspace.resolveOpenAssetImage(item.highResPreviewUrl)
         : item.highResPreviewUrl
+      const isMaterial = item.source === 'ambientcg' || item.kind === 'material'
       onClose()
       openInpaintStudio({
         initialRefItemUrl: dataUrl,
         initialRefItemName: `${item.title} (${item.source})`,
+        initialTaskMode: isMaterial ? 'material-swap' : 'fixture-swap',
+        initialBlendMode: isMaterial ? 'strict-lock' : 'light-blend',
         initialPrompt:
           item.kind === 'model'
             ? `将涂抹区域的灯具/家具替换为参考图中的「${item.title}」（${item.promptSnippet}），自然匹配透视尺度与室内灯光。`
@@ -278,8 +321,13 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
   }
 
   const handleSaveCustomInspiration = async () => {
-    if (!savePickUrl || !saveTitle.trim() || !window.workbenchApi?.workspace?.saveToInspirationGallery) return
+    if (!savePickUrl || !saveTitle.trim()) return
+    if (!window.workbenchApi?.workspace?.saveToInspirationGallery) {
+      setSaveInspError('当前未连接桌面端工作区接口，无法保存至团队灵感库。')
+      return
+    }
     setSavingInsp(true)
+    setSaveInspError(null)
     try {
       const added = await window.workbenchApi.workspace.saveToInspirationGallery({
         title: saveTitle.trim(),
@@ -293,6 +341,8 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
       setInspirations((prev) => [added, ...prev])
       setShowSaveDrawer(false)
       setSaveTitle('')
+    } catch (err) {
+      setSaveInspError(err instanceof Error ? err.message : '保存成片至灵感库失败，请重试。')
     } finally {
       setSavingInsp(false)
     }
@@ -341,7 +391,7 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
         >
           <div className="flex items-center gap-1.5 flex-wrap">
             {[
-              { id: 'inspiration' as const, label: `成片灵感库 (${inspirations.length || 18})`, icon: <Sparkles className="w-3.5 h-3.5" /> },
+              { id: 'inspiration' as const, label: `成片灵感库 (${inspirations.length})`, icon: <Sparkles className="w-3.5 h-3.5" /> },
               { id: 'cloud' as const, label: '云端 CC0 实拍库 (3,000+)', icon: <Globe className="w-3.5 h-3.5" /> },
               { id: 'pbr' as const, label: `本地 CMF (${CC0_PBR_MATERIALS.length})`, icon: <Palette className="w-3.5 h-3.5" /> },
               { id: 'fixtures' as const, label: `灯具家具 (${FIXTURE_STYLE_CATALOG.length})`, icon: <Lamp className="w-3.5 h-3.5" /> },
@@ -351,7 +401,10 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
             ].map((t) => (
               <button
                 key={t.id}
-                onClick={() => setTab(t.id)}
+                onClick={() => {
+                  setTab(t.id)
+                  setSearch('')
+                }}
                 className={`px-2.5 py-1.5 rounded-lg text-[11.5px] flex items-center gap-1.5 cursor-pointer ${
                   tab === t.id ? 'wb-btn-primary' : 'wb-btn-secondary'
                 }`}
@@ -473,12 +526,42 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                     <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>吊灯 / 灯光标签</div>
                     <input value={saveLighting} onChange={(e) => setSaveLighting(e.target.value)} className="apple-input w-full rounded-lg px-2 py-1 text-[10.5px]" />
                   </div>
+                  {saveInspError && (
+                    <div className="col-span-12 rounded-lg px-3 py-2 text-[11px] bg-red-500/15 border border-red-500/35 text-red-400">
+                      {saveInspError}
+                    </div>
+                  )}
                 </div>
               )}
 
               {loadingInsp ? (
                 <div className="py-16 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
                   <Loader2 className="w-4 h-4 animate-spin" /> 正在载入成片方案灵感库...
+                </div>
+              ) : visibleInspirations.length === 0 ? (
+                <div
+                  className="py-14 px-6 rounded-xl text-center space-y-2"
+                  style={{ background: 'var(--bg-base)', border: '1px dashed var(--border-default)', color: 'var(--text-muted)' }}
+                >
+                  <div className="text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                    未找到匹配的成片方案灵感
+                  </div>
+                  <div className="text-[11px]">
+                    {search.trim() || roomCat !== '全部'
+                      ? '请尝试切换空间分类或清空搜索词。'
+                      : '当前暂无本地灵感案例，可先收藏当前项目成片或点击上方标签探索云端 CC0 实拍库。'}
+                  </div>
+                  {(search.trim() || roomCat !== '全部') && (
+                    <button
+                      onClick={() => {
+                        setRoomCat('全部')
+                        setSearch('')
+                      }}
+                      className="wb-btn-secondary mt-1 px-3 py-1 rounded-lg text-[11px] cursor-pointer"
+                    >
+                      重置筛选条件
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-4">
@@ -648,7 +731,7 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
               )}
 
               {cloudError && (
-                <div className="rounded-xl p-3 text-[11px] bg-amber-500/12 border border-amber-500/35 text-amber-400">
+                <div className="rounded-xl p-3 text-[11px] bg-amber-500/15 border border-amber-500/35 text-amber-400">
                   云端接口提示：{cloudError}
                 </div>
               )}
@@ -657,6 +740,24 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                 <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
                   <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--accent-brass)' }} />
                   <span>正在实时查询 ambientCG &amp; Poly Haven 全球 CC0 开源实拍库...</span>
+                </div>
+              ) : cloudItems.length === 0 ? (
+                <div
+                  className="py-14 px-6 rounded-xl text-center space-y-2"
+                  style={{ background: 'var(--bg-base)', border: '1px dashed var(--border-default)', color: 'var(--text-muted)' }}
+                >
+                  <div className="text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                    暂未检索到匹配的云端 CC0 实拍资产
+                  </div>
+                  <div className="text-[11px]">
+                    请更换中英文关键词（如「大理石」「木地板」「吊灯」「sofa」）、切换开源源或点击下方重试。
+                  </div>
+                  <button
+                    onClick={() => runCloudSearch(cloudQuery, cloudSource)}
+                    className="wb-btn-secondary mt-1 px-3 py-1 rounded-lg text-[11px] cursor-pointer"
+                  >
+                    重新检索云端库
+                  </button>
                 </div>
               ) : (
                 <div className="grid grid-cols-4 gap-3">
@@ -673,7 +774,7 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                           loading="lazy"
                           className="w-full h-full object-cover"
                         />
-                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/72 text-emerald-400 text-[9px] font-mono">
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 text-emerald-400 text-[9px] font-mono">
                           CC0
                         </span>
                         <a
@@ -739,8 +840,28 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                {visibleMats.map((m) => (
+              {visibleMats.length === 0 ? (
+                <div
+                  className="py-14 px-6 rounded-xl text-center space-y-2"
+                  style={{ background: 'var(--bg-base)', border: '1px dashed var(--border-default)', color: 'var(--text-muted)' }}
+                >
+                  <div className="text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                    没有匹配的本地 CMF 材质
+                  </div>
+                  <div className="text-[11px]">请尝试清空搜索词或切换材质分类。</div>
+                  <button
+                    onClick={() => {
+                      setCat('全部')
+                      setSearch('')
+                    }}
+                    className="wb-btn-secondary mt-1 px-3 py-1 rounded-lg text-[11px] cursor-pointer"
+                  >
+                    显示全部材质
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-3">
+                  {visibleMats.map((m) => (
                   <div
                     key={m.id}
                     className="rounded-xl p-3 flex flex-col gap-2"
@@ -786,7 +907,8 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                     </div>
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -806,8 +928,28 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                {visibleFixtures.map((f) => (
+              {visibleFixtures.length === 0 ? (
+                <div
+                  className="py-14 px-6 rounded-xl text-center space-y-2"
+                  style={{ background: 'var(--bg-base)', border: '1px dashed var(--border-default)', color: 'var(--text-muted)' }}
+                >
+                  <div className="text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                    没有匹配的灯具与软装款式
+                  </div>
+                  <div className="text-[11px]">请尝试更换搜索词或切回「全部」分类。</div>
+                  <button
+                    onClick={() => {
+                      setFixtureCat('全部')
+                      setSearch('')
+                    }}
+                    className="wb-btn-secondary mt-1 px-3 py-1 rounded-lg text-[11px] cursor-pointer"
+                  >
+                    显示全部款式
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-3">
+                  {visibleFixtures.map((f) => (
                   <div
                     key={f.id}
                     className="rounded-xl p-3 flex flex-col gap-2"
@@ -857,7 +999,8 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                     </div>
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -877,8 +1020,28 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-4 gap-3">
-                {visibleRal.map((r) => (
+              {visibleRal.length === 0 ? (
+                <div
+                  className="py-14 px-6 rounded-xl text-center space-y-2"
+                  style={{ background: 'var(--bg-base)', border: '1px dashed var(--border-default)', color: 'var(--text-muted)' }}
+                >
+                  <div className="text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                    没有匹配的 RAL 建筑色卡
+                  </div>
+                  <div className="text-[11px]">请尝试清空搜索词或切回「全部」色系。</div>
+                  <button
+                    onClick={() => {
+                      setRalGroup('全部')
+                      setSearch('')
+                    }}
+                    className="wb-btn-secondary mt-1 px-3 py-1 rounded-lg text-[11px] cursor-pointer"
+                  >
+                    显示全部色卡
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-4 gap-3">
+                  {visibleRal.map((r) => (
                   <div
                     key={r.code}
                     className="rounded-xl overflow-hidden flex flex-col"
@@ -902,6 +1065,8 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                           onClick={() => {
                             onClose()
                             openInpaintStudio({
+                              initialTaskMode: 'material-swap',
+                              initialBlendMode: 'strict-lock',
                               initialPrompt: `仅将涂抹区域的墙面/柜门颜色精准替换为国际标准色号「${r.code} ${r.nameZh}」（${r.hex} · ${r.promptSnippet}），保持质感哑光自然、周边家具与光线不变。`
                             })
                           }}
@@ -922,7 +1087,8 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
                     </div>
                   </div>
                 ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 

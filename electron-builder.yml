@@ -9,6 +9,12 @@ files:
 extraResources:
   - from: scripts/blender_build_scene.py
     to: blender/blender_build_scene.py
+  - from: scripts/draftseal_specialty_sheets.py
+    to: scripts/draftseal_specialty_sheets.py
+  - from: skills
+    to: skills
+  - from: build/icon.png
+    to: build/icon.png
   - from: resources/audio/showroom_lounge_bgm.mp3
     to: audio/showroom_lounge_bgm.mp3
   - from: resources/inspiration

@@ -1,7 +1,40 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, writeFileSync, renameSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { JianyingDraftExportRequest, JianyingDraftExportResult } from '../../shared/bridgeApi'
+
+export type JianyingDraftShotInput = JianyingDraftExportRequest['shots'][number] & {
+  videoPath?: string
+}
+
+export type JianyingDraftExportInput = Omit<JianyingDraftExportRequest, 'shots'> & {
+  shots: JianyingDraftShotInput[]
+}
+
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.m4v', '.mkv', '.webm', '.avi'])
+
+function resolveExistingLocalFile(source: string): string | null {
+  if (!source) return null
+  let candidate = source
+  if (source.startsWith('file://')) {
+    try {
+      candidate = fileURLToPath(source)
+    } catch {
+      return null
+    }
+  } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(source)) {
+    return null
+  }
+  try {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      return candidate
+    }
+  } catch {
+    return null
+  }
+  return null
+}
 
 function atomicWriteJson(filePath: string, data: unknown): void {
   const tmp = `${filePath}.${randomUUID()}.tmp`
@@ -37,7 +70,7 @@ function normalizeDurationSec(value: number | undefined, fallbackSec: number): n
 }
 
 export function exportJianyingDraft(
-  request: JianyingDraftExportRequest,
+  request: JianyingDraftExportInput,
   projectDir: string
 ): JianyingDraftExportResult {
   const safeName = truncateSafeName(request.draftName)
@@ -48,7 +81,7 @@ export function exportJianyingDraft(
   mkdirSync(materialsDir, { recursive: true })
 
   const defaultShotDurationSec = normalizeDurationSec(request.shotDurationSec, DEFAULT_SHOT_DURATION_SEC)
-  const shots = request.shots.length > 0
+  const shots: JianyingDraftShotInput[] = request.shots.length > 0
     ? request.shots
     : [
         { id: 'shot_1', title: '客厅主视角慢推', prompt: 'slow dolly in living room', durationSec: 3.5 },
@@ -70,22 +103,52 @@ export function exportJianyingDraft(
     const segId = randomUUID()
     const textMatId = randomUUID()
     const textSegId = randomUUID()
+    const padIdx = String(i + 1).padStart(2, '0')
 
-    let localFilePath = join(materialsDir, `shot_${String(i + 1).padStart(2, '0')}.png`)
-    if (shot.imageUrl && shot.imageUrl.startsWith('data:image/')) {
-      const base64Part = shot.imageUrl.split(',')[1]
-      if (base64Part) {
-        const ext = shot.imageUrl.includes('svg+xml') ? 'svg' : 'png'
-        localFilePath = join(materialsDir, `shot_${String(i + 1).padStart(2, '0')}.${ext}`)
-        writeFileSync(localFilePath, Buffer.from(base64Part, 'base64'))
+    let localFilePath = ''
+    let materialType: 'video' | 'photo' = 'photo'
+    const rawMedia = (shot.videoPath || shot.imageUrl || '').trim()
+
+    if (rawMedia.startsWith('data:image/')) {
+      const match = rawMedia.match(/^data:image\/([a-zA-Z0-9.+-]+);base64,(.+)$/)
+      if (match && match[2]) {
+        const mimeSub = match[1].toLowerCase()
+        const ext = mimeSub.includes('svg')
+          ? 'svg'
+          : mimeSub === 'jpeg' || mimeSub === 'jpg'
+            ? 'jpg'
+            : mimeSub === 'webp'
+              ? 'webp'
+              : 'png'
+        const destPath = join(materialsDir, `shot_${padIdx}.${ext}`)
+        writeFileSync(destPath, Buffer.from(match[2], 'base64'))
+        localFilePath = destPath
+        materialType = 'photo'
+      }
+    } else if (rawMedia) {
+      const existingLocal = resolveExistingLocalFile(rawMedia)
+      if (existingLocal) {
+        const rawExt = extname(existingLocal).toLowerCase()
+        if (VIDEO_EXTENSIONS.has(rawExt)) {
+          const destPath = join(materialsDir, `shot_${padIdx}${rawExt}`)
+          copyFileSync(existingLocal, destPath)
+          localFilePath = destPath
+          materialType = 'video'
+        } else {
+          const safeExt = rawExt || '.png'
+          const destPath = join(materialsDir, `shot_${padIdx}${safeExt}`)
+          copyFileSync(existingLocal, destPath)
+          localFilePath = destPath
+          materialType = 'photo'
+        }
       }
     }
 
     videoMaterials.push({
       id: matId,
-      type: 'photo',
+      type: materialType,
       material_name: shot.title,
-      path: localFilePath,
+      path: localFilePath && existsSync(localFilePath) ? localFilePath : '',
       width: 1920,
       height: 1080,
       duration: durUs

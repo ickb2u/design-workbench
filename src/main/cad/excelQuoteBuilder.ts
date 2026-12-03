@@ -1,9 +1,17 @@
-import { mkdirSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import type { ExcelQuoteExportRequest, ExcelQuoteExportResult } from '../../shared/bridgeApi'
 import { SCENE_COORDINATES, type FloorplanSceneIR } from '../../shared/sceneContract'
 import { generateHouseBomAndMep } from './bomMepGenerator'
+
+function normalizeAreaM2(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 160
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return 160
+  return Math.max(25, Math.min(10000, n))
+}
 
 function safeFileName(raw: string): string {
   return (
@@ -22,8 +30,8 @@ export async function exportExcelQuotationAndBom(
   request: ExcelQuoteExportRequest,
   projectDir: string
 ): Promise<ExcelQuoteExportResult> {
-  const areaM2 = Math.max(25, Number(request.areaM2 || 160))
-  const projectTitle = request.projectTitle || '全屋空间设计方案'
+  const areaM2 = normalizeAreaM2(request.areaM2)
+  const projectTitle = request.projectTitle?.trim() || '全屋空间设计方案'
 
   const wb = new ExcelJS.Workbook()
   wb.creator = '造境工作台 Design Workbench'
@@ -137,10 +145,11 @@ export async function exportExcelQuotationAndBom(
   unitRow.height = 24
   unitRow.getCell(1).value = '折合每平米综合造价 (元/㎡)'
   unitRow.getCell(2).value = '总价 ÷ 套内面积'
-  unitRow.getCell(3).value = { formula: 'C13/$B$4', result: 2200 }
-  unitRow.getCell(4).value = { formula: 'D13/$B$4', result: 3800 }
-  unitRow.getCell(5).value = { formula: 'E13/$B$4', result: 6200 }
-  unitRow.eachCell((cell, colNumber) => {
+  unitRow.getCell(3).value = { formula: 'IF($B$4>0,C13/$B$4,0)', result: 2200 }
+  unitRow.getCell(4).value = { formula: 'IF($B$4>0,D13/$B$4,0)', result: 3800 }
+  unitRow.getCell(5).value = { formula: 'IF($B$4>0,E13/$B$4,0)', result: 6200 }
+  unitRow.getCell(6).value = ''
+  unitRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
     cell.border = borderThin
     cell.font = { bold: true, color: { argb: 'FF6A5326' } }
     if (colNumber >= 3 && colNumber <= 5) {
@@ -150,7 +159,7 @@ export async function exportExcelQuotationAndBom(
   })
 
   // =========================================================================
-  // Sheet 2: 分项主材参考单价明细（直接带 =D*F 公式）
+  // Sheet 2: 分项主材参考单价明细（工程量动态联动 Sheet 1 $B$4，小计 =D*F）
   // =========================================================================
   const s2 = wb.addWorksheet('核心主材估算明细')
   s2.columns = [
@@ -173,28 +182,108 @@ export async function exportExcelQuotationAndBom(
     c.border = borderThin
   })
 
-  const matRows: Array<[string, string, number, string, number, string]> = [
-    ['石材与岩板', '哑光深灰石灰岩大板（客餐厨地面）', Math.round(areaM2 * 0.55), '㎡', 560, '含密缝铺贴与同色哑光美缝'],
-    ['木饰面与地板', '暖橡木 / 黑胡桃鱼骨拼地板（卧室/书房）', Math.round(areaM2 * 0.42), '㎡', 650, '含自流平基层找平与极窄收边条'],
-    ['石材与岩板', '黑白根天然奢石大理石（电视/壁炉主墙）', Math.max(8, Math.round(areaM2 * 0.10)), '㎡', 1680, '六面防护+金属干挂基层'],
-    ['木饰面与地板', '烟熏深灰直纹橡木护墙板与隐形门', Math.max(18, Math.round(areaM2 * 0.25)), '㎡', 680, '开放漆哑光质感，预留灯槽'],
-    ['墙面与微水泥', '暖米灰微水泥 / 蛋壳光艺术漆通刷', Math.round(areaM2 * 1.8), '㎡', 240, '顶墙通刷耐擦洗无接缝'],
-    ['定制柜体与门板', '肤感深灰烤漆橱柜 + 茶玻背光高柜', Math.max(16, Math.round(areaM2 * 0.22)), '㎡', 1420, '按投影面积计，含阻尼五金与层板灯'],
-    ['金属与玻璃', '超白长虹玻璃 / 极窄黑框联动移门', Math.max(6, Math.round(areaM2 * 0.06)), '㎡', 520, '地轨极简暗埋或吊轨无下轨'],
-    ['灯具与灯光', '全屋无主灯磁吸轨道 + 3000K 洗墙灯带', 1, '套', Math.round(areaM2 * 145), '含深防眩射灯、线性灯槽与调光电源'],
-    ['灯具与灯光', '客餐厅及主卧雕塑主吊灯/落地灯组合', 1, '套', 18500, '分子玻璃球吊灯/双环灯/黄铜穹顶灯']
+  const matRows: Array<{
+    cat: string
+    name: string
+    qtyFormula: string
+    qtyResult: number
+    unit: string
+    price: number
+    note: string
+  }> = [
+    {
+      cat: '石材与岩板',
+      name: '哑光深灰石灰岩大板（客餐厨地面）',
+      qtyFormula: "ROUND('三档造价总览'!$B$4*0.55,0)",
+      qtyResult: Math.round(areaM2 * 0.55),
+      unit: '㎡',
+      price: 560,
+      note: '含密缝铺贴与同色哑光美缝'
+    },
+    {
+      cat: '木饰面与地板',
+      name: '暖橡木 / 黑胡桃鱼骨拼地板（卧室/书房）',
+      qtyFormula: "ROUND('三档造价总览'!$B$4*0.42,0)",
+      qtyResult: Math.round(areaM2 * 0.42),
+      unit: '㎡',
+      price: 650,
+      note: '含自流平基层找平与极窄收边条'
+    },
+    {
+      cat: '石材与岩板',
+      name: '黑白根天然奢石大理石（电视/壁炉主墙）',
+      qtyFormula: "MAX(8,ROUND('三档造价总览'!$B$4*0.1,0))",
+      qtyResult: Math.max(8, Math.round(areaM2 * 0.1)),
+      unit: '㎡',
+      price: 1680,
+      note: '六面防护+金属干挂基层'
+    },
+    {
+      cat: '木饰面与地板',
+      name: '烟熏深灰直纹橡木护墙板与隐形门',
+      qtyFormula: "MAX(18,ROUND('三档造价总览'!$B$4*0.25,0))",
+      qtyResult: Math.max(18, Math.round(areaM2 * 0.25)),
+      unit: '㎡',
+      price: 680,
+      note: '开放漆哑光质感，预留灯槽'
+    },
+    {
+      cat: '墙面与微水泥',
+      name: '暖米灰微水泥 / 蛋壳光艺术漆通刷',
+      qtyFormula: "ROUND('三档造价总览'!$B$4*1.8,0)",
+      qtyResult: Math.round(areaM2 * 1.8),
+      unit: '㎡',
+      price: 240,
+      note: '顶墙通刷耐擦洗无接缝'
+    },
+    {
+      cat: '定制柜体与门板',
+      name: '肤感深灰烤漆橱柜 + 茶玻背光高柜',
+      qtyFormula: "MAX(16,ROUND('三档造价总览'!$B$4*0.22,0))",
+      qtyResult: Math.max(16, Math.round(areaM2 * 0.22)),
+      unit: '㎡',
+      price: 1420,
+      note: '按投影面积计，含阻尼五金与层板灯'
+    },
+    {
+      cat: '金属与玻璃',
+      name: '超白长虹玻璃 / 极窄黑框联动移门',
+      qtyFormula: "MAX(6,ROUND('三档造价总览'!$B$4*0.06,0))",
+      qtyResult: Math.max(6, Math.round(areaM2 * 0.06)),
+      unit: '㎡',
+      price: 520,
+      note: '地轨极简暗埋或吊轨无下轨'
+    },
+    {
+      cat: '灯具与灯光',
+      name: '全屋无主灯磁吸轨道 + 3000K 洗墙灯带',
+      qtyFormula: "ROUND('三档造价总览'!$B$4*1,0)",
+      qtyResult: Math.round(areaM2),
+      unit: '㎡',
+      price: 145,
+      note: '含深防眩射灯、线性灯槽与调光电源'
+    },
+    {
+      cat: '灯具与灯光',
+      name: '客餐厅及主卧雕塑主吊灯/落地灯组合',
+      qtyFormula: "MAX(1,ROUND('三档造价总览'!$B$4/160,0))",
+      qtyResult: Math.max(1, Math.round(areaM2 / 160)),
+      unit: '套',
+      price: 18500,
+      note: '分子玻璃球吊灯/双环灯/黄铜穹顶灯'
+    }
   ]
 
-  matRows.forEach(([cat, name, qty, unit, price, note], i) => {
+  matRows.forEach(({ cat, name, qtyFormula, qtyResult, unit, price, note }, i) => {
     const r = s2.getRow(2 + i)
     r.height = 22
     r.getCell(1).value = i + 1
     r.getCell(2).value = cat
     r.getCell(3).value = name
-    r.getCell(4).value = qty
+    r.getCell(4).value = { formula: qtyFormula, result: qtyResult }
     r.getCell(5).value = unit
     r.getCell(6).value = price
-    r.getCell(7).value = { formula: `D${2 + i}*F${2 + i}`, result: qty * price }
+    r.getCell(7).value = { formula: `D${2 + i}*F${2 + i}`, result: qtyResult * price }
     r.getCell(8).value = note
     r.eachCell((cell, col) => {
       cell.border = borderThin
@@ -211,22 +300,25 @@ export async function exportExcelQuotationAndBom(
   const s2SumRow = s2.getRow(2 + matRows.length)
   s2SumRow.height = 26
   s2SumRow.getCell(1).value = '合计'
-  s2SumRow.getCell(3).value = '核心主材与灯光分项汇总（可按实测工程量直接改 D/F 列）'
+  s2SumRow.getCell(3).value = '核心主材与灯光分项汇总（修改 Sheet 1 B4 自动联动重算）'
   s2SumRow.getCell(7).value = {
     formula: `SUM(G2:G${1 + matRows.length})`,
-    result: matRows.reduce((acc, m) => acc + m[2] * m[4], 0)
+    result: matRows.reduce((acc, m) => acc + m.qtyResult * m.price, 0)
   }
-  s2SumRow.eachCell((c, col) => {
+  s2SumRow.getCell(8).value = ''
+  s2SumRow.eachCell({ includeEmpty: true }, (c, col) => {
     c.fill = brassFill
     c.font = { bold: true }
     c.border = borderThin
-    if (col === 7) c.numFmt = '¥#,##0'
+    if (col === 7) {
+      c.numFmt = '¥#,##0'
+      c.alignment = { horizontal: 'right', vertical: 'middle' }
+    }
   })
 
   // =========================================================================
   // Sheet 3 & 4: 12 区家具 BOM 与全屋水电点位表
   // =========================================================================
-  const bomOutTmp = join(projectDir, 'presentations', '_bom_cache')
   const defaultScene: FloorplanSceneIR = request.scene || {
     schemaVersion: 1,
     sceneId: 'default',
@@ -250,7 +342,13 @@ export async function exportExcelQuotationAndBom(
     ],
     cameras: []
   }
-  const bomData = generateHouseBomAndMep(defaultScene, bomOutTmp, projectTitle)
+  const bomOutTmp = mkdtempSync(join(tmpdir(), 'dw-bom-cache-'))
+  let bomData: ReturnType<typeof generateHouseBomAndMep>
+  try {
+    bomData = generateHouseBomAndMep(defaultScene, bomOutTmp, projectTitle)
+  } finally {
+    rmSync(bomOutTmp, { recursive: true, force: true })
+  }
 
   const s3 = wb.addWorksheet('12区家具BOM清单')
   s3.columns = [
@@ -332,7 +430,8 @@ export async function exportExcelQuotationAndBom(
   const outDir = join(projectDir, 'presentations')
   mkdirSync(outDir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const xlsxPath = join(outDir, `${safeFileName(projectTitle)}_三档造价与BOM清单_${stamp}.xlsx`)
+  const rand = Math.random().toString(36).slice(2, 6).padEnd(4, '0')
+  const xlsxPath = join(outDir, `${safeFileName(projectTitle)}_三档造价与BOM清单_${stamp}_${rand}.xlsx`)
   await wb.xlsx.writeFile(xlsxPath)
 
   return {

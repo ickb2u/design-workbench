@@ -65,7 +65,8 @@ export const AiGenerateNode: React.FC<NodeProps> = ({ id, data }) => {
         id="in:renderBundle"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
+        style={{ background: 'var(--accent-brass)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
 
       <div
@@ -168,7 +169,7 @@ export const AiGenerateNode: React.FC<NodeProps> = ({ id, data }) => {
         )}
 
         {consumption && consumption.status === 'rejected' && (
-          <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 p-2.5 text-[10px] text-rose-500 flex items-start gap-1.5">
+          <div className="rounded-xl bg-rose-500/15 border border-rose-500/35 p-2.5 text-[10px] text-rose-500 flex items-start gap-1.5">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
             <span>校验被拒：{consumption.reason}</span>
           </div>
@@ -185,8 +186,8 @@ export const AiGenerateNode: React.FC<NodeProps> = ({ id, data }) => {
                 className="group relative rounded-lg overflow-hidden"
                 style={{ border: '1px solid var(--border-default)' }}
               >
-                <img src={img.url} alt={img.title} className="w-full h-18 object-cover" />
-                <div className="opacity-0 group-hover:opacity-100 absolute inset-0 bg-black/78 flex flex-col items-center justify-center gap-1 p-1 transition-opacity">
+                <img src={img.url} alt={img.title} className="w-full h-[72px] object-cover" />
+                <div className="opacity-0 group-hover:opacity-100 absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-1 p-1 transition-opacity">
                   <button
                     onClick={() => openInpaintStudio({ imageUrl: img.url, title: img.title })}
                     className="nodrag w-full py-0.5 rounded bg-[#c8a567] text-[#141518] text-[9.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
@@ -218,7 +219,8 @@ export const AiGenerateNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:renderBundle"
         type="source"
         position={Position.Right}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
+        style={{ background: 'var(--accent-brass)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

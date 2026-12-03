@@ -21,6 +21,14 @@ interface Props {
 
 type OutputTab = 'all' | 'images' | 'videos' | 'docs' | 'approved'
 
+const CATEGORY_LABELS: Record<string, string> = {
+  floorplans: '平面图 / CAD',
+  models3d: '3D 模型',
+  renders: '效果图',
+  videos: '漫游视频',
+  presentations: '交付提案'
+}
+
 export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
   const {
     assets,
@@ -160,7 +168,7 @@ export const OutputsDrawer: React.FC<Props> = ({ open, onClose }) => {
                         )}
                       </div>
                       <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                        {item.category}
+                        {CATEGORY_LABELS[item.category] || item.category}
                       </div>
                     </div>
                   </div>

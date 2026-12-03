@@ -68,7 +68,7 @@ export const LoginScreen: React.FC = () => {
               <span style={{ color: 'var(--accent-brass)' }}>5 分钟交付可落地全案</span>
             </h1>
             <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              融合 Apple 流体极简交互体验、真 3D 毫米建模、4 阶段多列工作流、2×2 宫格同生、国标 4 张 CAD 施工套图、12 区 BOM 与 3MB 微信暗黑画廊提案。
+              融合 10 大一键工坊、画笔/魔棒局部重绘换灯换材、GPU 实时光追 3D 建模、4 阶段多列工作流、房主第一视角全屋漫游视频、国标 CAD 套图与可编辑 .pptx / 带公式 .xlsx / 离线 720° VR 一键交付。
             </p>
           </div>
 
@@ -111,12 +111,15 @@ export const LoginScreen: React.FC = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <label htmlFor="login-username" className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                 用户名
               </label>
               <div className="apple-input flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl">
                 <User className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <input
+                  id="login-username"
+                  name="username"
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="请输入账号（如 admin / designer / trial）"
@@ -129,11 +132,14 @@ export const LoginScreen: React.FC = () => {
 
             {mode === 'register' && (
               <div>
-                <label className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <label htmlFor="login-display-name" className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                   昵称 / 姓名
                 </label>
                 <div className="apple-input flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl">
                   <input
+                    id="login-display-name"
+                    name="displayName"
+                    autoComplete="name"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="如：张工（室内主案）"
@@ -145,13 +151,16 @@ export const LoginScreen: React.FC = () => {
             )}
 
             <div>
-              <label className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
+              <label htmlFor="login-password" className="block text-xs mb-1.5 font-medium" style={{ color: 'var(--text-secondary)' }}>
                 密码
               </label>
               <div className="apple-input flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl">
                 <Lock className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPwd ? 'text' : 'password'}
+                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="请输入密码"
@@ -162,6 +171,8 @@ export const LoginScreen: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowPwd((v) => !v)}
+                  aria-label={showPwd ? '隐藏密码' : '显示密码'}
+                  title={showPwd ? '隐藏密码' : '显示密码'}
                   className="cursor-pointer opacity-65 hover:opacity-100 transition-opacity"
                 >
                   {showPwd ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

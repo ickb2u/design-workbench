@@ -1,6 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } from 'electron'
-import { existsSync, openSync, readSync, closeSync, statSync } from 'fs'
-import { join, resolve } from 'path'
+import { randomUUID } from 'node:crypto'
+import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { Readable } from 'node:stream'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, ExcelQuoteExportRequest, GatewayConfig,
   GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, OpenAssetSearchRequest,
@@ -80,104 +82,144 @@ function toLocalVideoPreviewUrl(absFilePath: string): string {
   return `${ASSET_PREVIEW_SCHEME}://local-video/${token}`
 }
 
+let mainWindow: BrowserWindow | null = null
+
 async function resolveAssetProtocolBytes(rawUrl: string): Promise<{ bytes: Uint8Array; mimeType: string } | null> {
   try {
     const url = new URL(rawUrl)
-    if (url.protocol !== `${ASSET_PREVIEW_SCHEME}:`) return null
+    if (url.protocol !== `${ASSET_PREVIEW_SCHEME}:` && url.protocol !== 'wb-asset:') return null
     const [, session, assetId, kind] = url.pathname.split('/')
     if (!session || !assetId || (kind !== 'preview' && kind !== 'thumbnail')) return null
     const projectId = url.hostname
     const projectSession = { projectId, sessionId: Number(session) }
-    return await readAssetPreview({ projectId, assetId }, projectSession, 'preview')
+    const preview = await readAssetPreview({ projectId, assetId }, projectSession, 'preview')
+    if (preview) return preview
+    if (kind === 'thumbnail') {
+      return await readAssetPreview({ projectId, assetId }, projectSession, 'thumbnail')
+    }
+    return null
   } catch {
     return null
   }
 }
 
 async function serveLocalVideo(request: Request, encodedToken: string): Promise<Response> {
+  const corsHeaders = { 'Access-Control-Allow-Origin': '*' }
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    return new Response(null, { status: 405 })
+    return new Response(null, { status: 405, headers: corsHeaders })
   }
   try {
-    const absPath = resolve(Buffer.from(encodedToken, 'base64url').toString('utf-8'))
+    const rawPath = Buffer.from(encodedToken, 'base64url').toString('utf-8')
+    if (!rawPath || rawPath.includes('\0')) {
+      return new Response(null, { status: 404, headers: corsHeaders })
+    }
+    const absPath = resolve(rawPath)
     const { projectDir } = await workspace.getInfo()
     const allowedVideosRoot = resolve(projectDir, 'videos')
-    if (!absPath.startsWith(allowedVideosRoot) || !existsSync(absPath)) {
-      return new Response(null, { status: 404 })
+    const realRoot = realpathSync(allowedVideosRoot)
+    const realPath = realpathSync(absPath)
+    const rel = relative(realRoot, realPath)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+      return new Response(null, { status: 404, headers: corsHeaders })
     }
-    const stat = statSync(absPath)
+    const stat = statSync(realPath)
+    if (!stat.isFile()) {
+      return new Response(null, { status: 404, headers: corsHeaders })
+    }
     const totalSize = stat.size
     const rangeHeader = request.headers.get('range')
 
     if (rangeHeader) {
-      const m = rangeHeader.match(/bytes=(\d*)-(\d*)/)
-      if (m) {
-        const start = m[1] ? Number.parseInt(m[1], 10) : 0
-        const end = m[2] ? Math.min(totalSize - 1, Number.parseInt(m[2], 10)) : totalSize - 1
-        if (start >= 0 && start <= end && end < totalSize) {
-          const chunkSize = end - start + 1
-          const buf = Buffer.alloc(chunkSize)
-          const fd = openSync(absPath, 'r')
-          try {
-            readSync(fd, buf, 0, chunkSize, start)
-          } finally {
-            closeSync(fd)
+      const m = rangeHeader.trim().match(/^bytes=(\d*)-(\d*)$/i)
+      const unsatisfiable = () =>
+        new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${totalSize}`,
+            'Accept-Ranges': 'bytes',
+            ...corsHeaders
           }
-          return new Response(new Uint8Array(buf), {
-            status: 206,
-            headers: {
-              'Content-Type': 'video/mp4',
-              'Content-Range': `bytes ${start}-${end}/${totalSize}`,
-              'Accept-Ranges': 'bytes',
-              'Content-Length': String(chunkSize),
-              'Cache-Control': 'no-store'
-            }
-          })
-        }
+        })
+      if (!m || (!m[1] && !m[2]) || totalSize === 0) {
+        return unsatisfiable()
       }
+      let start: number
+      let end: number
+      if (!m[1] && m[2]) {
+        const suffixLen = Number.parseInt(m[2], 10)
+        if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+          return unsatisfiable()
+        }
+        start = Math.max(0, totalSize - suffixLen)
+        end = totalSize - 1
+      } else {
+        start = Number.parseInt(m[1], 10)
+        end = m[2] ? Math.min(totalSize - 1, Number.parseInt(m[2], 10)) : totalSize - 1
+      }
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || start > end) {
+        return unsatisfiable()
+      }
+      const chunkSize = end - start + 1
+      const headers = {
+        'Content-Type': 'video/mp4',
+        'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(chunkSize),
+        'Cache-Control': 'no-store',
+        ...corsHeaders
+      }
+      if (request.method === 'HEAD') {
+        return new Response(null, { status: 206, headers })
+      }
+      const webStream = Readable.toWeb(createReadStream(realPath, { start, end })) as unknown as BodyInit
+      return new Response(webStream, { status: 206, headers })
     }
 
-    const buf = Buffer.alloc(totalSize)
-    const fd = openSync(absPath, 'r')
-    try {
-      readSync(fd, buf, 0, totalSize, 0)
-    } finally {
-      closeSync(fd)
+    const headers = {
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(totalSize),
+      'Cache-Control': 'no-store',
+      ...corsHeaders
     }
-    return new Response(new Uint8Array(buf), {
-      status: 200,
-      headers: {
-        'Content-Type': 'video/mp4',
-        'Accept-Ranges': 'bytes',
-        'Content-Length': String(totalSize),
-        'Cache-Control': 'no-store'
-      }
-    })
+    if (request.method === 'HEAD') {
+      return new Response(null, { status: 200, headers })
+    }
+    const webStream = Readable.toWeb(createReadStream(realPath)) as unknown as BodyInit
+    return new Response(webStream, { status: 200, headers })
   } catch {
-    return new Response(null, { status: 404 })
+    return new Response(null, { status: 404, headers: corsHeaders })
   }
 }
 
 async function serveAssetPreview(request: Request): Promise<Response> {
+  const corsHeaders = { 'Access-Control-Allow-Origin': '*' }
   const url = new URL(request.url)
   if (url.hostname === 'local-video') {
     const token = url.pathname.replace(/^\/+/, '')
     return serveLocalVideo(request, token)
   }
   const [, session, assetId, kind, ...rest] = url.pathname.split('/')
-  if (request.method !== 'GET' || rest.length || (kind !== 'preview' && kind !== 'thumbnail')) {
-    return new Response(null, { status: 400 })
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || rest.length || (kind !== 'preview' && kind !== 'thumbnail')) {
+    return new Response(null, { status: 400, headers: corsHeaders })
   }
   const projectId = url.hostname
   const projectSession = { projectId, sessionId: Number(session) }
   try {
     const result = await readAssetPreview({ projectId, assetId }, projectSession, kind)
-    if (!result) return new Response(null, { status: 404 })
-    return new Response(new Uint8Array(result.bytes), {
-      headers: { 'Content-Type': result.mimeType, 'Cache-Control': 'no-store' }
-    })
+    if (!result) return new Response(null, { status: 404, headers: corsHeaders })
+    const headers = {
+      'Content-Type': result.mimeType,
+      'Content-Length': String(result.bytes.byteLength),
+      'Cache-Control': 'no-store',
+      ...corsHeaders
+    }
+    if (request.method === 'HEAD') {
+      return new Response(null, { status: 200, headers })
+    }
+    return new Response(new Uint8Array(result.bytes), { status: 200, headers })
   } catch {
-    return new Response(null, { status: 404 })
+    return new Response(null, { status: 404, headers: corsHeaders })
   }
 }
 
@@ -191,7 +233,7 @@ function resolveAppIconPath(): string | undefined {
 
 function createWindow(): void {
   const iconPath = resolveAppIconPath()
-  const mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1480,
     height: 920,
     minWidth: 1180,
@@ -214,20 +256,29 @@ function createWindow(): void {
       contextIsolation: true
     }
   })
+  mainWindow = win
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+  win.on('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null
+    }
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+  win.on('ready-to-show', () => {
+    win.show()
+  })
+
+  win.webContents.setWindowOpenHandler((details) => {
+    if (/^https?:\/\//i.test(details.url)) {
+      void shell.openExternal(details.url)
+    }
     return { action: 'deny' }
   })
 
   if (process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    win.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    win.loadFile(join(__dirname, '../renderer/index.html'))
   }
 }
 
@@ -294,7 +345,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle('workspace:exportPresentationHtml', async (_event, request: PresentationExportRequest, session: ProjectSession) => {
     await workspace.assertSession(session)
     const { projectDir } = await workspace.getInfo()
-    const res = exportPresentationHtml(request, projectDir)
+    const res = await exportPresentationHtml(request, projectDir, {
+      resolveProtocolBytes: (u) => resolveAssetProtocolBytes(u)
+    })
     if (request.openInBrowser !== false) {
       await shell.openPath(res.filePath)
     }
@@ -336,8 +389,10 @@ function registerIpcHandlers(): void {
   })
   ipcMain.handle('workspace:generateSceneFromPrompt', async (_event, prompt: string, session: ProjectSession) => {
     await workspace.assertSession(session)
-    const built = generateFloorplanFromPrompt(prompt)
-    const sceneRef = await workspace.saveScene(built.scene, session)
+    const built = generateFloorplanFromPrompt(prompt, {
+      sceneId: `scene_nl_${Date.now().toString(36)}_${randomUUID().slice(0, 4)}`
+    })
+    const sceneRef = await workspace.saveParametricScene(built.scene, session)
     return {
       sceneRef,
       scene: built.scene,
@@ -399,8 +454,8 @@ function registerIpcHandlers(): void {
   ipcMain.handle('assets:saveToInspirationGallery', async (_event, request: SaveInspirationRequest) => {
     return saveToInspirationGallery(request, app.getPath('userData'), resolveAssetProtocolBytes)
   })
-  ipcMain.handle('workspace:revealInFinder', (_event, filePath: string) => {
-    if (!filePath || !existsSync(filePath)) return false
+  ipcMain.handle('workspace:revealInFinder', (_event, filePath: unknown) => {
+    if (typeof filePath !== 'string' || filePath.trim().length === 0 || !existsSync(filePath)) return false
     shell.showItemInFolder(filePath)
     return true
   })
@@ -445,7 +500,26 @@ function registerIpcHandlers(): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  protocol.registerSchemesAsPrivileged([{ scheme: ASSET_PREVIEW_SCHEME, privileges: { standard: true, secure: true } }])
+  app.on('second-instance', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    } else if (app.isReady()) {
+      createWindow()
+    }
+  })
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: ASSET_PREVIEW_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true
+      }
+    }
+  ])
   app.whenReady().then(() => {
     const iconPath = resolveAppIconPath()
     if (process.platform === 'darwin' && iconPath && app.dock) {

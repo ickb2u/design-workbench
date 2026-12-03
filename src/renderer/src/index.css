@@ -39,6 +39,7 @@
 
   --port-plan: #5eead4;
   --port-scene: #6ee7b7;
+  --port-render: #d4b483;
   --port-bundle: #d4b483;
 
   --font-editorial: "Songti SC", "Noto Serif SC", "Cormorant Garamond", Georgia, serif;
@@ -113,6 +114,11 @@
   --accent-brass-hover: #7d5c30;
   --accent-brass-soft: rgba(154, 115, 64, 0.12);
   --accent-brass-border: rgba(154, 115, 64, 0.36);
+
+  --port-plan: #0d9488;
+  --port-scene: #059669;
+  --port-render: #b45309;
+  --port-bundle: #9a7340;
 }
 
 /* ============================================================================
@@ -255,13 +261,13 @@ select option {
 }
 
 .wb-tool-item {
-  padding: 5px 10px;
+  padding: 4px 7px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   transition: background-color 140ms ease, color 140ms ease, transform 140ms var(--ease-out);
 }
 .wb-tool-item:active {
@@ -380,11 +386,13 @@ select option {
   background-color: var(--bg-canvas);
 }
 .react-flow__edge-path {
-  stroke: rgba(212, 180, 131, 0.55);
+  stroke: var(--accent-brass);
+  stroke-opacity: 0.62;
   stroke-width: 1.75;
 }
 .react-flow__edge.selected .react-flow__edge-path {
   stroke: var(--accent-brass-hover);
+  stroke-opacity: 1;
   stroke-width: 2.25;
 }
 .react-flow__controls {
@@ -408,6 +416,34 @@ select option {
   background: var(--bg-base) !important;
   border: 1px solid var(--border-default) !important;
   border-radius: 12px !important;
+}
+
+/* Skin-scoped dark: utility bridge (works reliably regardless of OS prefers-color-scheme) */
+html.dark .dark\:text-emerald-300 {
+  color: #6ee7b7;
+}
+html.dark .dark\:text-emerald-400 {
+  color: #34d399;
+}
+html.dark .dark\:text-rose-300 {
+  color: #fda4af;
+}
+html.dark .dark\:text-rose-400 {
+  color: #fb7185;
+}
+html.dark .dark\:text-amber-300 {
+  color: #fcd34d;
+}
+[data-theme="ivory-studio"] .dark\:text-emerald-300,
+[data-theme="ivory-studio"] .dark\:text-emerald-400 {
+  color: #047857;
+}
+[data-theme="ivory-studio"] .dark\:text-rose-300,
+[data-theme="ivory-studio"] .dark\:text-rose-400 {
+  color: #be123c;
+}
+[data-theme="ivory-studio"] .dark\:text-amber-300 {
+  color: #b45309;
 }
 
 .app-drag-region {

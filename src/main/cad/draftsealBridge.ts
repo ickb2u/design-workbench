@@ -14,10 +14,20 @@ import type { FloorplanSceneIR } from '../../shared/sceneContract'
 const execFileAsync = promisify(execFile)
 
 function resolveDraftSealRoot(customRoot?: string): string | null {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   const candidates = [
     ...(customRoot ? [customRoot] : []),
+    ...(resourcesPath
+      ? [
+          resolve(resourcesPath, 'vendor', 'draftseal'),
+          resolve(resourcesPath, 'vendor', 'luomu-cad'),
+          resolve(resourcesPath, 'draftseal')
+        ]
+      : []),
     resolve(process.cwd(), 'vendor', 'draftseal'),
-    resolve(process.cwd(), 'vendor', 'luomu-cad')
+    resolve(process.cwd(), 'vendor', 'luomu-cad'),
+    resolve(__dirname, '../../vendor/draftseal'),
+    resolve(__dirname, '../../vendor/luomu-cad')
   ]
   for (const dir of candidates) {
     if (existsSync(join(dir, 'scripts', 'entry.py'))) {
@@ -503,9 +513,17 @@ export function compileSceneToDraftSealSpec(scene: FloorplanSceneIR, intent?: st
 }
 
 function resolveSpecialtyScriptPath(): string | null {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
   const candidates = [
+    ...(resourcesPath
+      ? [
+          resolve(resourcesPath, 'scripts', 'draftseal_specialty_sheets.py'),
+          resolve(resourcesPath, 'draftseal_specialty_sheets.py')
+        ]
+      : []),
     resolve(process.cwd(), 'scripts', 'draftseal_specialty_sheets.py'),
-    resolve(process.cwd(), '..', 'scripts', 'draftseal_specialty_sheets.py')
+    resolve(process.cwd(), '..', 'scripts', 'draftseal_specialty_sheets.py'),
+    resolve(__dirname, '../../scripts/draftseal_specialty_sheets.py')
   ]
   for (const p of candidates) {
     if (existsSync(p)) return p

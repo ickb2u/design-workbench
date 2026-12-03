@@ -26,6 +26,7 @@ interface CanvasWorkspaceProps {
 
 const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) => {
   const {
+    viewMode,
     nodes,
     edges,
     connectionError,
@@ -74,21 +75,31 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
     <div className="relative w-full h-full" style={{ background: 'var(--bg-canvas)' }}>
       {/* 极简 Apple 毛玻璃浮动工具条 */}
       <div className="absolute top-3.5 left-3.5 right-3.5 z-10 flex items-center justify-between gap-2 pointer-events-none">
-        <div className="apple-glass-sheet pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-xl">
-          <span className="text-[11px] px-2 whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+        <div className="apple-glass-sheet pointer-events-auto flex items-center gap-1 px-1.5 py-1.5 rounded-xl min-w-0">
+          <span
+            className={`${
+              viewMode === 'split' ? 'hidden 2xl:inline' : 'hidden xl:inline'
+            } text-[11px] px-2 whitespace-nowrap`}
+            style={{ color: 'var(--text-muted)' }}
+          >
             右键呼出径向菜单
           </span>
-          <div className="h-3.5 w-px mx-0.5" style={{ background: 'var(--border-default)' }} />
+          <div
+            className={`${
+              viewMode === 'split' ? 'hidden 2xl:block' : 'hidden xl:block'
+            } h-3.5 w-px mx-0.5`}
+            style={{ background: 'var(--border-default)' }}
+          />
           {[
-            { type: 'preview3d' as const, label: '3D 预览', icon: <Box className="w-3.5 h-3.5 text-emerald-400" />, x: 240 },
-            { type: 'aiGenerate' as const, label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />, x: 420 },
-            { type: 'skillPipeline' as const, label: '5步流水线', icon: <Layers className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />, x: 560 },
-            { type: 'storyboard' as const, label: '分镜剪映', icon: <Film className="w-3.5 h-3.5" style={{ color: 'var(--text-secondary)' }} />, x: 760 }
+            { type: 'preview3d' as const, label: '3D 预览', icon: <Box className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--port-scene)' }} />, x: 240 },
+            { type: 'aiGenerate' as const, label: 'AI 渲染', icon: <Sparkles className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />, x: 420 },
+            { type: 'skillPipeline' as const, label: '5步流水线', icon: <Layers className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />, x: 560 },
+            { type: 'storyboard' as const, label: '分镜剪映', icon: <Film className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />, x: 760 }
           ].map((btn) => (
             <button
               key={btn.type}
               onClick={() => addNodeAt(btn.type, { x: btn.x, y: 260 })}
-              className="wb-tool-item text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap cursor-pointer"
+              className="wb-tool-item text-[11px] px-2 py-1 rounded-lg whitespace-nowrap cursor-pointer"
             >
               {btn.icon}
               <span>{btn.label}</span>
@@ -96,16 +107,18 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
           ))}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto shrink-0 flex items-center gap-2">
           <div
-            className="apple-glass-sheet hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl text-[10px] font-mono"
+            className={`apple-glass-sheet ${
+              viewMode === 'canvas' ? 'hidden xl:flex' : 'hidden'
+            } items-center gap-3 px-3 py-1.5 rounded-xl text-[10px] font-mono`}
             style={{ color: 'var(--text-secondary)' }}
           >
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#5eead4]" /> planAsset
+              <span className="w-2 h-2 rounded-full" style={{ background: 'var(--port-plan)' }} /> planAsset
             </span>
             <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[#6ee7b7]" /> scene
+              <span className="w-2 h-2 rounded-full" style={{ background: 'var(--port-scene)' }} /> scene
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full" style={{ background: 'var(--accent-brass)' }} /> renderBundle
@@ -114,10 +127,10 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
 
           <button
             onClick={handleSave}
-            className="apple-glass-sheet wb-btn-secondary px-3.5 py-1.5 rounded-xl text-xs whitespace-nowrap flex items-center gap-1.5 cursor-pointer"
+            className="apple-glass-sheet wb-btn-secondary px-3 py-1.5 rounded-xl text-xs whitespace-nowrap flex items-center gap-1.5 cursor-pointer shrink-0"
           >
             {savedToast ? (
-              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <Check className="w-3.5 h-3.5 text-emerald-500" />
             ) : (
               <Save className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
             )}
@@ -160,9 +173,9 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
         <Controls />
         <MiniMap
           nodeColor={(n) => {
-            if (n.type === 'preview3d') return '#34d399'
-            if (n.type === 'imageInput') return '#2dd4bf'
-            return isLightSkin ? '#9a7340' : '#d4b483'
+            if (n.type === 'preview3d') return isLightSkin ? '#059669' : 'var(--port-scene)'
+            if (n.type === 'imageInput') return isLightSkin ? '#0d9488' : 'var(--port-plan)'
+            return isLightSkin ? '#9a6e2e' : 'var(--accent-brass)'
           }}
         />
       </ReactFlow>
@@ -176,13 +189,15 @@ const CanvasInner: React.FC<CanvasWorkspaceProps> = ({ isLightSkin = false }) =>
         />
       )}
 
-      {/* 底部画布快捷键提示条 */}
+      {/* 底部画布快捷键提示条（窄窗 / 分屏自动隐藏，避免与 Controls 或 MiniMap 重叠） */}
       <div
-        className="apple-glass-sheet pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-3 px-3.5 py-1.5 rounded-full text-[10px] whitespace-nowrap"
+        className={`apple-glass-sheet pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 ${
+          viewMode === 'canvas' ? 'hidden xl:flex' : 'hidden 2xl:flex'
+        } items-center gap-2 px-3 py-1 rounded-full text-[10px] whitespace-nowrap`}
         style={{ color: 'var(--text-secondary)' }}
       >
         <span>
-          <strong style={{ color: 'var(--accent-brass)' }}>右键 / 双击</strong> 添加节点
+          <strong style={{ color: 'var(--accent-brass)' }}>右键</strong> 添加节点
         </span>
         <span>·</span>
         <span>

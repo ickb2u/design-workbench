@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   X,
   Footprints,
@@ -63,10 +63,10 @@ async function renderMinimapCanvasDataUrls(
 ): Promise<{ minimapDataUrl: string; dotDataUrl: string }> {
   const mapW = 300
   const mapH = 210
-  const innerX = 12
+  const innerX = 14
   const innerY = 30
-  const innerW = mapW - 24
-  const innerH = mapH - 42
+  const innerW = 272
+  const innerH = 170
 
   const canvas = document.createElement('canvas')
   canvas.width = mapW
@@ -226,10 +226,60 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   const [assembleError, setAssembleError] = useState('')
   const [assembleResult, setAssembleResult] = useState<WalkthroughAssembleResult | null>(null)
 
+  // 保存最新状态 refs，避免批量生成长循环读到过期闭包，并支持弹窗关闭时取消后续段落
+  const segmentsRef = useRef(segments)
+  segmentsRef.current = segments
+  const waypointsRef = useRef(waypoints)
+  waypointsRef.current = waypoints
+  const videoProviderRef = useRef(videoProvider)
+  videoProviderRef.current = videoProvider
+  const selectedModelRef = useRef(selectedModel)
+  selectedModelRef.current = selectedModel
+  const resolutionRef = useRef(resolution)
+  resolutionRef.current = resolution
+  const gflowProfileRef = useRef(gflowProfile)
+  gflowProfileRef.current = gflowProfile
+  const projectSessionRef = useRef(projectSession)
+  projectSessionRef.current = projectSession
+  const batchRunIdRef = useRef(0)
+  const openRef = useRef(open)
+  openRef.current = open
+  const prevProjectIdRef = useRef<string | undefined>(projectSession?.projectId)
+
   const renderAssets = useMemo(
     () => assets.filter((a) => a.previewUrl && (a.category === 'renders' || a.category === 'floorplans')),
     [assets]
   )
+
+  const cornerWarnings = useMemo(() => {
+    const list: string[] = []
+    for (let i = 0; i < waypoints.length - 1; i++) {
+      const w = checkWaypointCornerWarning(waypoints[i], waypoints[i + 1])
+      if (w) list.push(w)
+    }
+    return list
+  }, [waypoints])
+
+  // 切换项目时重置平面图、动线锚点、片段与交付结果，防止跨项目串联
+  useEffect(() => {
+    if (prevProjectIdRef.current !== projectSession?.projectId) {
+      prevProjectIdRef.current = projectSession?.projectId
+      batchRunIdRef.current += 1
+      setBatchRunning(false)
+      setAssembling(false)
+      const initWps = createInitialWaypoints()
+      setFloorplanUrl('')
+      setWaypoints(initWps)
+      setSelectedWpId(initWps[0].id)
+      setSegments(syncSegmentsFromWaypoints(initWps, []))
+      setAssembleResult(null)
+      setAssembleError('')
+    }
+  }, [projectSession?.projectId])
+
+  useEffect(() => {
+    setAssembling(false)
+  }, [projectSession?.sessionId])
 
   // 自动同步相邻锚点 -> 首尾帧片段
   useEffect(() => {
@@ -246,7 +296,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
       ])
       if (gf) {
         setGflowProbe(gf)
-        if (gf.available && gf.authenticated && !gflowProfile) {
+        if (gf.available && gf.authenticated && !gflowProfileRef.current) {
           setGflowProfile(gf.defaultProfile)
         }
       }
@@ -271,7 +321,11 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      batchRunIdRef.current += 1
+      setBatchRunning(false)
+      return
+    }
     runProbeProviders()
     if (!floorplanUrl) {
       const fp = assets.find((a) => a.category === 'floorplans' && a.previewUrl)
@@ -309,15 +363,6 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   if (!open) return null
 
   const selectedWp = waypoints.find((w) => w.id === selectedWpId) ?? waypoints[0] ?? null
-
-  const cornerWarnings = useMemo(() => {
-    const list: string[] = []
-    for (let i = 0; i < waypoints.length - 1; i++) {
-      const w = checkWaypointCornerWarning(waypoints[i], waypoints[i + 1])
-      if (w) list.push(w)
-    }
-    return list
-  }, [waypoints])
 
   const handleUploadFloorplan = (file?: File) => {
     if (!file) return
@@ -432,30 +477,51 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleRemoveWaypoint = (id: string) => {
-    setWaypoints((prev) => {
-      const filtered = prev.filter((w) => w.id !== id).map((w, i) => ({ ...w, index: i + 1 }))
-      if (selectedWpId === id && filtered.length > 0) {
-        setSelectedWpId(filtered[0].id)
-      }
-      return filtered
-    })
+    const filtered = waypoints.filter((w) => w.id !== id).map((w, i) => ({ ...w, index: i + 1 }))
+    setWaypoints(filtered)
+    if (selectedWpId === id && filtered.length > 0) {
+      setSelectedWpId(filtered[0].id)
+    }
   }
 
-  const renderSingleSegment = async (seg: WalkthroughSegment) => {
-    if (!window.workbenchApi?.workspace?.renderWalkthroughSegment || !projectSession) return
-    const wpA = waypoints.find((w) => w.id === seg.fromWaypointId)
-    const wpB = waypoints.find((w) => w.id === seg.toWaypointId)
+  const renderSingleSegmentById = async (segId: string) => {
+    const session = projectSessionRef.current
+    if (!window.workbenchApi?.workspace?.renderWalkthroughSegment || !session) {
+      const bridgeErr = '浏览器预览模式未连接 Electron 桌面桥接或未初始化项目，请在桌面端运行漫游生成与合成。'
+      setAssembleError(bridgeErr)
+      setSegments((prev) =>
+        prev.map((s) =>
+          s.id === segId
+            ? {
+                ...s,
+                status: 'failed',
+                error: bridgeErr,
+                progressMessage: bridgeErr
+              }
+            : s
+        )
+      )
+      return
+    }
+    const seg = segmentsRef.current.find((s) => s.id === segId)
+    if (!seg) return
+
+    const latestWaypoints = waypointsRef.current
+    const wpA = latestWaypoints.find((w) => w.id === seg.fromWaypointId)
+    const wpB = latestWaypoints.find((w) => w.id === seg.toWaypointId)
     const omitEndFrame = Boolean(seg.singleRoomExplore)
     if (!wpA?.imageUrl || (!omitEndFrame && !wpB?.imageUrl)) {
+      const errorText = omitEndFrame
+        ? `请先为「${seg.fromRoom}」上传/绑定首帧关键帧效果图`
+        : `请先为「${seg.fromRoom}」和「${seg.toRoom}」上传/绑定关键帧效果图`
       setSegments((prev) =>
         prev.map((s) =>
           s.id === seg.id
             ? {
                 ...s,
                 status: 'failed',
-                error: omitEndFrame
-                  ? `请先为「${seg.fromRoom}」上传/绑定首帧关键帧效果图`
-                  : `请先为「${seg.fromRoom}」和「${seg.toRoom}」上传/绑定关键帧效果图`
+                error: errorText,
+                progressMessage: errorText
               }
             : s
         )
@@ -476,59 +542,115 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
       )
     )
 
-    const res = await window.workbenchApi.workspace.renderWalkthroughSegment(
-      {
-        segmentId: seg.id,
-        title: seg.title,
-        prompt: seg.prompt,
-        startImageSource: wpA.imageUrl,
-        endImageSource: omitEndFrame ? undefined : wpB?.imageUrl,
-        provider: videoProvider,
-        gflowProfile: videoProvider === 'gflow' ? gflowProfile || undefined : undefined,
-        model: selectedModel,
-        resolution,
-        durationSec: seg.durationSec
-      },
-      projectSession
-    )
+    const activeSessionId = session.sessionId
+    const activeProjectId = session.projectId
+    const currentProvider = videoProviderRef.current
+    const currentModel = selectedModelRef.current
+    const currentResolution = resolutionRef.current
+    const currentProfile = gflowProfileRef.current
 
-    setSegments((prev) =>
-      prev.map((s) =>
-        s.id === seg.id
-          ? {
-              ...s,
-              status: res.status,
-              videoPath: res.videoPath ?? s.videoPath,
-              videoPreviewUrl: res.videoPreviewUrl ?? s.videoPreviewUrl,
-              threadId: res.threadId ?? s.threadId,
-              runId: res.runId ?? s.runId,
-              webThreadLink: res.webThreadLink ?? s.webThreadLink,
-              error: res.error,
-              progressMessage: res.status === 'succeeded' ? '首尾帧漫游段已完成' : res.error
-            }
-          : s
+    try {
+      const res = await window.workbenchApi.workspace.renderWalkthroughSegment(
+        {
+          segmentId: seg.id,
+          title: seg.title,
+          prompt: seg.prompt,
+          startImageSource: wpA.imageUrl,
+          endImageSource: omitEndFrame ? undefined : wpB?.imageUrl,
+          provider: currentProvider,
+          gflowProfile: currentProvider === 'gflow' ? currentProfile || undefined : undefined,
+          model: currentModel,
+          resolution: currentResolution,
+          durationSec: seg.durationSec
+        },
+        session
       )
-    )
 
-    // 刷新最新余额
-    runProbeProviders()
+      if (
+        projectSessionRef.current?.sessionId !== activeSessionId ||
+        projectSessionRef.current?.projectId !== activeProjectId
+      ) {
+        return
+      }
+
+      setSegments((prev) =>
+        prev.map((s) =>
+          s.id === seg.id
+            ? {
+                ...s,
+                status: res.status,
+                videoPath: res.videoPath ?? s.videoPath,
+                videoPreviewUrl: res.videoPreviewUrl ?? s.videoPreviewUrl,
+                threadId: res.threadId ?? s.threadId,
+                runId: res.runId ?? s.runId,
+                webThreadLink: res.webThreadLink ?? s.webThreadLink,
+                error: res.error,
+                progressMessage: res.status === 'succeeded' ? '首尾帧漫游段已完成' : res.error
+              }
+            : s
+        )
+      )
+
+      // 刷新最新余额
+      if (openRef.current) {
+        runProbeProviders()
+      }
+    } catch (err) {
+      if (
+        projectSessionRef.current?.sessionId !== activeSessionId ||
+        projectSessionRef.current?.projectId !== activeProjectId
+      ) {
+        return
+      }
+      const msg = err instanceof Error ? err.message : String(err)
+      setSegments((prev) =>
+        prev.map((s) =>
+          s.id === seg.id
+            ? {
+                ...s,
+                status: 'failed',
+                error: msg,
+                progressMessage: `分段生成失败：${msg}`
+              }
+            : s
+        )
+      )
+    }
+  }
+
+  const renderSingleSegment = async (seg: WalkthroughSegment) => {
+    await renderSingleSegmentById(seg.id)
   }
 
   const handleBatchRenderAllSeedance = async () => {
-    const pending = segments.filter((s) => s.status !== 'succeeded')
-    if (pending.length === 0) return
+    if (!window.workbenchApi?.workspace?.renderWalkthroughSegment || !projectSessionRef.current) {
+      setAssembleError('浏览器预览模式未连接 Electron 桌面桥接或未初始化项目，请在桌面端运行漫游生成与合成。')
+      return
+    }
+    const pendingIds = segmentsRef.current.filter((s) => s.status !== 'succeeded').map((s) => s.id)
+    if (pendingIds.length === 0) return
+    const runId = ++batchRunIdRef.current
     setBatchRunning(true)
     try {
-      for (const seg of pending) {
-        await renderSingleSegment(seg)
+      for (const segId of pendingIds) {
+        if (batchRunIdRef.current !== runId) break
+        await renderSingleSegmentById(segId)
       }
     } finally {
-      setBatchRunning(false)
+      if (batchRunIdRef.current === runId) {
+        setBatchRunning(false)
+      }
     }
   }
 
   const handleAssembleFinalVideo = async () => {
-    if (!window.workbenchApi?.workspace?.assembleWalkthrough || !projectSession) return
+    const session = projectSessionRef.current
+    if (!window.workbenchApi?.workspace?.assembleWalkthrough || !session) {
+      setAssembleError('浏览器预览模式未连接 Electron 桌面桥接或未初始化项目，请在桌面端运行漫游生成与合成。')
+      return
+    }
+    const activeSessionId = session.sessionId
+    const activeProjectId = session.projectId
     setAssembleError('')
     setAssembling(true)
     try {
@@ -544,6 +666,12 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
       let dotDataUrl: string | undefined
       if (includeMinimap) {
         const rendered = await renderMinimapCanvasDataUrls(floorplanUrl || undefined, waypoints)
+        if (
+          projectSessionRef.current?.sessionId !== activeSessionId ||
+          projectSessionRef.current?.projectId !== activeProjectId
+        ) {
+          return
+        }
         minimapDataUrl = rendered.minimapDataUrl
         dotDataUrl = rendered.dotDataUrl
       }
@@ -563,6 +691,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
               fromRoom: s.fromRoom,
               toRoom: s.toRoom,
               durationSec: s.durationSec,
+              singleRoomExplore: Boolean(s.singleRoomExplore),
               videoPath: s.videoPath,
               startImageSource: wpA?.imageUrl,
               endImageSource: wpB?.imageUrl
@@ -577,13 +706,30 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
           minimapOverlayDataUrl: minimapDataUrl,
           dotOverlayDataUrl: dotDataUrl
         },
-        projectSession
+        session
       )
+      if (
+        projectSessionRef.current?.sessionId !== activeSessionId ||
+        projectSessionRef.current?.projectId !== activeProjectId
+      ) {
+        return
+      }
       setAssembleResult(res)
     } catch (err) {
+      if (
+        projectSessionRef.current?.sessionId !== activeSessionId ||
+        projectSessionRef.current?.projectId !== activeProjectId
+      ) {
+        return
+      }
       setAssembleError(err instanceof Error ? err.message : String(err))
     } finally {
-      setAssembling(false)
+      if (
+        projectSessionRef.current?.sessionId === activeSessionId &&
+        projectSessionRef.current?.projectId === activeProjectId
+      ) {
+        setAssembling(false)
+      }
     }
   }
 
@@ -608,7 +754,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
             <div className="text-[14px] font-semibold flex items-center gap-2 truncate">
               <span>房主第一视角 · 全屋动态漫游工作室</span>
               <span
-                className="hidden xl:inline-block text-[10px] px-2 py-0.5 rounded font-normal"
+                className="hidden 2xl:inline-block text-[10px] px-2 py-0.5 rounded font-normal"
                 style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
               >
                 Google Flow (Omni 1.2 Flash) / 小云雀 Seedance 首尾帧一镜到底 · 实时小地图
@@ -811,9 +957,17 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
             {floorplanUrl ? (
               <img src={floorplanUrl} alt="户型平面图" className="w-full h-full object-contain pointer-events-none" />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                <Footprints className="w-6 h-6 opacity-50" style={{ color: 'var(--accent-brass)' }} />
-                <span>可直接点击此区域标定房主路径，或点击上方「上传平面图」</span>
+              <div
+                className="w-full h-full flex items-start justify-center pt-3 px-3 pointer-events-none text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <div
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg"
+                  style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-subtle)' }}
+                >
+                  <Footprints className="w-3.5 h-3.5 shrink-0 opacity-70" style={{ color: 'var(--accent-brass)' }} />
+                  <span>可直接点击此区域标定房主路径，或点击上方「上传平面图」</span>
+                </div>
               </div>
             )}
 
@@ -880,7 +1034,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
 
           {/* 防穿墙拐角提醒 */}
           {cornerWarnings.length > 0 && (
-            <div className="rounded-[10px] bg-amber-500/12 border border-amber-500/35 px-3 py-2 text-[10.5px] text-amber-400 space-y-1">
+            <div className="rounded-[10px] bg-amber-500/15 border border-amber-500/35 px-3 py-2 text-[10.5px] text-amber-400 space-y-1">
               <div className="font-semibold flex items-center gap-1.5">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 拐角防穿墙智能提示
@@ -973,7 +1127,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
 
               <div className="flex items-center gap-3">
                 <div
-                  className="w-36 h-22 rounded-[10px] overflow-hidden shrink-0 flex items-center justify-center"
+                  className="w-36 h-[88px] rounded-[10px] overflow-hidden shrink-0 flex items-center justify-center"
                   style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-default)' }}
                 >
                   {selectedWp.imageUrl ? (
@@ -1231,10 +1385,10 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
                   </div>
 
                   {/* 状态 / 进度 / 链接 / 单段预览播放器 */}
-                  {seg.progressMessage && (
+                  {(seg.progressMessage || seg.error) && (
                     <div className="flex items-center justify-between text-[10.5px]">
                       <span className={seg.status === 'failed' ? 'text-rose-500' : ''} style={seg.status !== 'failed' ? { color: 'var(--text-secondary)' } : undefined}>
-                        {seg.progressMessage}
+                        {seg.progressMessage || seg.error}
                       </span>
                       {seg.webThreadLink && (
                         <a
@@ -1319,7 +1473,7 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
             )}
 
             {assembleError && (
-              <div className="rounded-[12px] bg-rose-500/12 border border-rose-500/35 px-3.5 py-2.5 text-[11.5px] text-rose-500 flex items-center gap-2">
+              <div className="rounded-[12px] bg-rose-500/15 border border-rose-500/35 px-3.5 py-2.5 text-[11.5px] text-rose-500 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{assembleError}</span>
               </div>

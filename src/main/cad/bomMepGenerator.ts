@@ -60,18 +60,31 @@ export interface BomMepExportResult {
 }
 
 function classifyZone(name: string): HouseZone12 {
-  if (/玄关|鞋柜/.test(name)) return '玄关'
-  if (/沙发|茶几|电视|客厅|会客/.test(name)) return '会客厅'
-  if (/餐桌|餐椅|餐边|吧台|岛台/.test(name)) return '餐厅'
-  if (/橱柜|灶|水槽|冰箱|厨房|电器柜/.test(name)) return '厨房'
-  if (/主卧|大床|梳妆/.test(name)) return '主卧'
-  if (/客卧|床|衣柜/.test(name)) return '客卧'
-  if (/儿童/.test(name)) return '儿童房'
-  if (/书桌|书柜|办公|工位/.test(name)) return '书房'
-  if (/马桶|台盆|淋浴|浴缸|卫/.test(name)) return '卫生间'
-  if (/阳台|洗衣/.test(name)) return '阳台'
+  // 1. 优先匹配显式空间/房间名称关键词，避免被通用家具词（床/衣柜/沙发/台盆/桌等）误判
+  if (/儿童|婴儿/.test(name)) return '儿童房'
+  if (/主卫|次卫|客卫|公卫|卫浴|卫生间|浴室/.test(name)) return '卫生间'
+  if (/书房|茶室|办公区|工作室/.test(name)) return '书房'
+  if (/阳台|露台/.test(name)) return '阳台'
+  if (/庭院|花园|院子/.test(name)) return '庭院'
   if (/楼梯|电梯/.test(name)) return '楼梯/电梯'
-  if (/庭院|花园|遮阳|躺椅|汀步/.test(name)) return '庭院'
+  if (/厨房|厨/.test(name)) return '厨房'
+  if (/餐厅|餐边|酒柜/.test(name)) return '餐厅'
+  if (/玄关|入户/.test(name)) return '玄关'
+  if (/主卧/.test(name)) return '主卧'
+  if (/客卧|次卧/.test(name)) return '客卧'
+  if (/客厅|会客/.test(name)) return '会客厅'
+
+  // 2. 再按典型家具/洁具单品归类
+  if (/鞋柜/.test(name)) return '玄关'
+  if (/马桶|台盆|淋浴|浴缸|花洒/.test(name)) return '卫生间'
+  if (/橱柜|灶|水槽|冰箱|电器柜/.test(name)) return '厨房'
+  if (/餐桌|餐椅|吧台|岛台/.test(name)) return '餐厅'
+  if (/书桌|书柜|办公|工位/.test(name)) return '书房'
+  if (/大床|双人床|梳妆/.test(name)) return '主卧'
+  if (/床|衣柜/.test(name)) return '客卧'
+  if (/洗衣/.test(name)) return '阳台'
+  if (/遮阳|躺椅|汀步/.test(name)) return '庭院'
+  if (/沙发|茶几|电视/.test(name)) return '会客厅'
   return '会客厅'
 }
 

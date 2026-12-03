@@ -18,7 +18,8 @@ export const RelightNode: React.FC<NodeProps> = ({ id, data }) => {
         id="in:renderBundle"
         type="target"
         position={Position.Left}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
+        style={{ background: 'var(--accent-brass)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
 
       <div
@@ -37,11 +38,11 @@ export const RelightNode: React.FC<NodeProps> = ({ id, data }) => {
 
       <div className="p-3.5 flex items-center gap-3.5">
         <div
-          className="relative w-22 h-22 rounded-full shrink-0"
+          className="relative w-[88px] h-[88px] rounded-full shrink-0"
           style={{ background: 'var(--bg-canvas)', border: '1px solid var(--accent-brass-border)' }}
         >
-          <svg viewBox="0 0 96 96" className="w-22 h-22">
-            <circle cx="48" cy="48" r="32" fill="none" stroke="rgba(180,140,86,0.35)" strokeDasharray="3 3" />
+          <svg viewBox="0 0 96 96" className="w-[88px] h-[88px]">
+            <circle cx="48" cy="48" r="32" fill="none" stroke="var(--accent-brass-border)" strokeDasharray="3 3" />
             <line x1="48" y1="48" x2={dotX} y2={dotY} stroke="var(--accent-brass)" strokeWidth="1.5" />
             <circle cx={dotX} cy={dotY} r="5.5" fill="var(--accent-brass)" />
           </svg>
@@ -58,7 +59,7 @@ export const RelightNode: React.FC<NodeProps> = ({ id, data }) => {
               max={360}
               value={azimuth}
               onChange={(e) => updateNodeData(id, { azimuth: Number(e.target.value) })}
-              className="nodrag w-full accent-[#d4b483]"
+              className="nodrag w-full accent-[var(--accent-brass)]"
             />
           </div>
           <select
@@ -78,7 +79,8 @@ export const RelightNode: React.FC<NodeProps> = ({ id, data }) => {
         id="out:renderBundle"
         type="source"
         position={Position.Right}
-        className="!w-3 !h-3 !bg-[#d4b483] !border-2 !border-[var(--bg-elevated)]"
+        style={{ background: 'var(--accent-brass)' }}
+        className="!w-3 !h-3 !border-2 !border-[var(--bg-elevated)]"
       />
     </div>
   )

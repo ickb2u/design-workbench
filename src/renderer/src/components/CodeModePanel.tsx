@@ -67,7 +67,7 @@ const QUICK_SCENES: Array<{
     category: '毛坯与净空',
     skill: 'rough-room-staging',
     prompt: '保留上传毛坯房照片的原始窗洞、梁柱结构与相机透视，生成 3 套高定现代极简与法式中古硬装+软装实拍方案。',
-    icon: <Home className="w-4 h-4 text-[#d4b483]" />
+    icon: <Home className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '二手房一键清空旧家具',
@@ -75,7 +75,7 @@ const QUICK_SCENES: Array<{
     category: '毛坯与净空',
     skill: 'remove-furniture-empty',
     prompt: '请一键清空这张二手房现状照片中的所有旧家具与生活杂物，保留原墙面、窗洞、地板与采光，输出干净空房底图。',
-    icon: <Eraser className="w-4 h-4 text-[#d4b483]" />
+    icon: <Eraser className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '一键汇报级彩平图',
@@ -83,7 +83,7 @@ const QUICK_SCENES: Array<{
     category: '彩平与施工',
     skill: 'colored-floorplan',
     prompt: '严格锁定黑白 CAD 平面图的墙体与家具布局，生成正顶视汇报级彩平图（鱼骨拼木地板、暖灰石材、柔和投影与功能分区）。',
-    icon: <Grid className="w-4 h-4 text-[#d4b483]" />
+    icon: <Grid className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '局部标记 · 多材质替换',
@@ -91,7 +91,7 @@ const QUICK_SCENES: Array<{
     category: '换材与物料',
     skill: 'multi-material-swap',
     prompt: '保持原效果图构图与视角不变，仅执行局部多材质替换：#1 地面换鱼骨拼胡桃木，#2 背景墙换罗马洞石，#3 沙发换米白羊羔绒。',
-    icon: <Paintbrush className="w-4 h-4 text-[#d4b483]" />
+    icon: <Paintbrush className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '空间 CMF 材质物料板',
@@ -99,7 +99,7 @@ const QUICK_SCENES: Array<{
     category: '换材与物料',
     skill: 'cmf-material-board',
     prompt: '请根据当前方案效果图，提炼色彩、石材、木饰面、布艺与拉丝黄铜五金工艺，生成一张 90° 俯拍平铺的杂志级 CMF 材质物料情绪板。',
-    icon: <Palette className="w-4 h-4 text-[#d4b483]" />
+    icon: <Palette className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '全屋一致性效果图',
@@ -107,7 +107,7 @@ const QUICK_SCENES: Array<{
     category: '全案与建筑',
     skill: 'interior-design-director',
     prompt: '请根据我上传的四层别墅平面图与风格参考图，生成16:9多角度一致的客餐厅及主卧效果图，不要出现文字和人物。',
-    icon: <Sparkles className="w-4 h-4 text-[#d4b483]" />
+    icon: <Sparkles className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '建筑外立面与庭院改造',
@@ -115,7 +115,7 @@ const QUICK_SCENES: Array<{
     category: '全案与建筑',
     skill: 'exterior-courtyard-redesign',
     prompt: '保留原有建筑体量与开窗韵律，将建筑外立面与私家庭院改造为现代干挂石材极简风格，并呈现蓝调时刻暖光夜景。',
-    icon: <Presentation className="w-4 h-4 text-[#d4b483]" />
+    icon: <Presentation className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: '平面转立面 5步',
@@ -123,7 +123,7 @@ const QUICK_SCENES: Array<{
     category: '彩平与施工',
     skill: 'floorplan-to-elevation',
     prompt: '按平面转立面5步流水线处理当前户型图，生成客餐厅白模立面、软装优化、参考图风格渲染与PBR光影精修。',
-    icon: <Box className="w-4 h-4 text-[#d4b483]" />
+    icon: <Box className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: 'QA 一致性复检',
@@ -131,7 +131,7 @@ const QUICK_SCENES: Array<{
     category: '全案与建筑',
     skill: 'consistency-qa-loop',
     prompt: '请对全屋客餐厅多角度效果图执行一致性 QA 审查，若存在材质或色温不一致则自动重试修图（qa-retry）。',
-    icon: <Sofa className="w-4 h-4 text-[#d4b483]" />
+    icon: <Sofa className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   },
   {
     title: 'CAD 承重墙平面灵感',
@@ -139,7 +139,7 @@ const QUICK_SCENES: Array<{
     category: '彩平与施工',
     skill: 'cad-layout-bomb',
     prompt: '保留原始CAD中的黑色承重墙结构不可拆除，批量生成多套平面布置方案与彩平图，并整理主材清单。',
-    icon: <Wand2 className="w-4 h-4 text-[#d4b483]" />
+    icon: <Wand2 className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
   }
 ]
 
@@ -195,6 +195,7 @@ export const CodeModePanel: React.FC = () => {
   }
 
   useEffect(() => {
+    if (messages.length === 0 && !isRunningAgent) return
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, isRunningAgent, liveProgressEvents])
 
@@ -312,12 +313,12 @@ export const CodeModePanel: React.FC = () => {
                   boxShadow: 'inset 0 1px 0 var(--specular-rim)'
                 }}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: 'var(--accent-brass)' }}>
-                    <Layers className="w-3.5 h-3.5" />
-                    工作坊一键流水线（Workshop · 宫格同生 / 三图同参 / 日夜对比）
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold min-w-0" style={{ color: 'var(--accent-brass)' }}>
+                    <Layers className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">工作坊一键流水线（Workshop · 宫格同生 / 三图同参 / 日夜对比）</span>
                   </div>
-                  <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  <span className="text-[10px] tabular-nums shrink-0 whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
                     {WORKSHOP_PRESETS.length} 套模板
                   </span>
                 </div>
@@ -566,7 +567,7 @@ export const CodeModePanel: React.FC = () => {
                             max={95}
                             value={comparePos}
                             onChange={(e) => setComparePos(Number(e.target.value))}
-                            className="w-full accent-[#d4b483] cursor-ew-resize"
+                            className="w-full accent-[var(--accent-brass)] cursor-ew-resize"
                           />
                         </div>
                       )}
@@ -739,7 +740,7 @@ export const CodeModePanel: React.FC = () => {
                 disabled={isRunningAgent || !pendingCodePrompt.trim()}
                 onClick={() => buildSceneFromNaturalLanguage(pendingCodePrompt)}
                 title="根据当前描述直接生成毫米级闭合 3D 户型并打开 3D 工作室"
-                className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] disabled:opacity-40 text-emerald-400 text-xs font-medium flex items-center gap-1 cursor-pointer"
+                className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] disabled:opacity-40 text-emerald-700 dark:text-emerald-400 text-xs font-medium flex items-center gap-1 cursor-pointer"
               >
                 <Box className="w-3.5 h-3.5" /> 建 3D
               </button>

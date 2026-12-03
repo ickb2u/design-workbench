@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { PanoramaTourExportRequest, PanoramaTourExportResult } from '../../shared/bridgeApi'
+import { detectImageMimeFromMagic, fetchSafePublicHttpsImage } from '../security/safeHttpsImageFetch'
 
 function safeFileName(raw: string): string {
   return (
@@ -20,30 +22,69 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;')
 }
 
+function readLocalImageFile(localPath: string): string | null {
+  try {
+    if (!existsSync(localPath) || !statSync(localPath).isFile()) return null
+    const buf = readFileSync(localPath)
+    if (buf.length === 0) return null
+    const mime = detectImageMimeFromMagic(buf)
+    if (!mime) return null
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch {
+    return null
+  }
+}
+
 async function resolveImageDataUrl(
   rawUrl: string,
   resolveProtocolBytes?: (url: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>
 ): Promise<string | null> {
-  const src = (rawUrl || '').trim()
+  const src = typeof rawUrl === 'string' ? rawUrl.trim() : ''
   if (!src) return null
-  if (src.startsWith('data:image/')) return src
-  if (resolveProtocolBytes && /^[a-z0-9-]+:\/\//i.test(src)) {
-    const fetched = await resolveProtocolBytes(src.replace(/\/thumbnail(\?.*)?$/, '/preview$1'))
-    if (fetched && fetched.bytes.length > 0) {
-      const mime = fetched.mimeType.includes('jpeg') ? 'image/jpeg' : 'image/png'
-      return `data:${mime};base64,${Buffer.from(fetched.bytes).toString('base64')}`
+  if (/^data:image\//i.test(src)) return src
+  if (/^file:\/\//i.test(src)) {
+    try {
+      return readLocalImageFile(fileURLToPath(src))
+    } catch {
+      return null
     }
   }
-  if (existsSync(src)) {
-    const mime = /\.jpe?g$/i.test(src) ? 'image/jpeg' : 'image/png'
-    return `data:${mime};base64,${readFileSync(src).toString('base64')}`
+  if (/^https:\/\//i.test(src)) {
+    try {
+      const fetched = await fetchSafePublicHttpsImage(src)
+      return `data:${fetched.mimeType};base64,${fetched.bytes.toString('base64')}`
+    } catch {
+      return null
+    }
   }
-  return null
+  if (/^http:\/\//i.test(src)) {
+    return null
+  }
+  if (resolveProtocolBytes && /^[a-z0-9-]+:\/\//i.test(src)) {
+    try {
+      const upgraded = src.replace(/\/thumbnail(\?.*)?$/, '/preview$1')
+      let fetched = await resolveProtocolBytes(upgraded)
+      if ((!fetched || fetched.bytes.length === 0) && upgraded !== src) {
+        fetched = await resolveProtocolBytes(src)
+      }
+      if (fetched && fetched.bytes.length > 0) {
+        const buf = Buffer.from(fetched.bytes)
+        const mime = detectImageMimeFromMagic(buf)
+        if (!mime) return null
+        return `data:${mime};base64,${buf.toString('base64')}`
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+  return readLocalImageFile(src)
 }
 
 /**
  * 导出零外链、零服务器、单文件离线可分享的「720° VR 交互式看房展厅 (.html)」
  * - 自动识别 2:1 全景图（真 360°×180° 球面 WebGL 自由拖拽旋转）与 16:9 建筑效果图（沉浸式广角弧幕环视投影）
+ * - WebGL 不可用时自动优雅降级为 2D 平移/缩放看房舞台，房间缩略条与户型雷达热点全部正常工作
  * - 内置右下角户型雷达小地图与可点击房间热点跳转、自动巡航、滚轮缩放、手机触控拖拽、全屏演示
  */
 export async function exportOfflinePanoramaTour(
@@ -62,17 +103,20 @@ export async function exportOfflinePanoramaTour(
     dataUrl: string
   }> = []
 
-  const totalInput = Math.max(1, request.scenes.length)
-  for (let i = 0; i < request.scenes.length; i++) {
-    const sc = request.scenes[i]
-    const dataUrl = await resolveImageDataUrl(sc.url, options?.resolveProtocolBytes)
+  const inputScenes = Array.isArray(request.scenes) ? request.scenes : []
+  const totalInput = Math.max(1, inputScenes.length)
+  for (let i = 0; i < inputScenes.length; i++) {
+    const sc = inputScenes[i]
+    const dataUrl = await resolveImageDataUrl(sc?.url || '', options?.resolveProtocolBytes)
     if (!dataUrl) continue
+    const fallbackX = 0.2 + (0.6 * i) / Math.max(1, totalInput - 1)
+    const fallbackY = i % 2 === 0 ? 0.36 : 0.64
     scenes.push({
-      id: sc.id || `room_${i + 1}`,
-      name: sc.name || `空间视角 ${i + 1}`,
-      subtitle: sc.subtitle || '按住鼠标或手指自由环视 · 滚轮缩放细节',
-      x: typeof sc.x === 'number' ? sc.x : 0.2 + (0.6 * i) / Math.max(1, totalInput - 1),
-      y: typeof sc.y === 'number' ? sc.y : i % 2 === 0 ? 0.36 : 0.64,
+      id: (typeof sc?.id === 'string' && sc.id) || `room_${i + 1}`,
+      name: (typeof sc?.name === 'string' && sc.name) || `空间视角 ${i + 1}`,
+      subtitle: (typeof sc?.subtitle === 'string' && sc.subtitle) || '按住鼠标或手指自由环视 · 滚轮缩放细节',
+      x: typeof sc.x === 'number' && Number.isFinite(sc.x) ? Math.max(0.04, Math.min(0.96, sc.x)) : fallbackX,
+      y: typeof sc.y === 'number' && Number.isFinite(sc.y) ? Math.max(0.04, Math.min(0.96, sc.y)) : fallbackY,
       dataUrl
     })
   }
@@ -85,8 +129,13 @@ export async function exportOfflinePanoramaTour(
     ? await resolveImageDataUrl(request.floorplanUrl, options?.resolveProtocolBytes)
     : null
 
-  const title = request.projectTitle || '全屋 720° VR 交互看房展厅'
-  const payloadJson = JSON.stringify({ title, floorplanDataUrl, scenes }).replace(/<\/script/gi, '<\\/script')
+  const title = request.projectTitle?.trim() || '全屋 720° VR 交互看房展厅'
+  const payloadJson = JSON.stringify({ title, floorplanDataUrl, scenes })
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
 
   const html = `<!doctype html>
 <html lang="zh-CN">
@@ -99,6 +148,10 @@ export async function exportOfflinePanoramaTour(
   html,body{width:100%;height:100%;overflow:hidden;background:#0d0e12;color:#f5efe4;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif}
   #stage{position:fixed;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
   #stage:active{cursor:grabbing}
+  #stage2d{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;background:#0d0e12;display:none;align-items:center;justify-content:center;cursor:grab;touch-action:none}
+  #stage2d:active{cursor:grabbing}
+  #stage2dImg{max-width:none;max-height:none;width:100%;height:100%;object-fit:contain;transform-origin:center center;will-change:transform;pointer-events:none}
+  .error-banner{position:fixed;top:84px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:10px;background:rgba(127,29,29,.88);border:1px solid rgba(248,113,113,.55);color:#fee2e2;font-size:12px;z-index:30;display:none;max-width:85vw;text-align:center;backdrop-filter:blur(8px)}
   .hud-top{position:fixed;top:18px;left:20px;right:20px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;z-index:20}
   .brand-pill{pointer-events:auto;display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:14px;background:rgba(13,15,20,.76);border:1px solid rgba(226,192,120,.34);backdrop-filter:blur(12px)}
   .bar{width:3px;height:18px;border-radius:2px;background:#e2c078}
@@ -126,6 +179,8 @@ export async function exportOfflinePanoramaTour(
 </head>
 <body>
 <canvas id="stage"></canvas>
+<div id="stage2d"><img id="stage2dImg" alt="" draggable="false" /></div>
+<div class="error-banner" id="errorBanner" role="alert"></div>
 
 <div class="hud-top">
   <div class="brand-pill">
@@ -155,7 +210,9 @@ export async function exportOfflinePanoramaTour(
 <script>
 const TOUR = ${payloadJson};
 const canvas = document.getElementById('stage');
-const gl = canvas.getContext('webgl', { antialias: true });
+const stage2d = document.getElementById('stage2d');
+const stage2dImg = document.getElementById('stage2dImg');
+const errorBanner = document.getElementById('errorBanner');
 const roomStrip = document.getElementById('roomStrip');
 const minimapBody = document.getElementById('minimapBody');
 const roomSubtitle = document.getElementById('roomSubtitle');
@@ -167,11 +224,12 @@ let activeIdx = 0;
 let autoSpin = true;
 let yaw = 0, pitch = 0, fov = 68;
 let targetYaw = 0, targetPitch = 0, targetFov = 68;
+let panX = 0, panY = 0, zoom = 1;
+let targetPanX = 0, targetPanY = 0, targetZoom = 1;
 let is360 = false;
 let imgRatio = 16/9;
 let dragging = false, lastX = 0, lastY = 0;
 
-// WebGL 球面/弧幕全景着色器（支持 360° 全景无缝球面 + 16:9 效果图无畸变沉浸弧幕环视！）
 const vsSrc = \`
 attribute vec2 aPos;
 varying vec2 vUv;
@@ -194,28 +252,24 @@ void main(){
   float tanHalf = tan(radians(uFov) * 0.5);
   vec3 dir = normalize(vec3(ndc.x * uAspect * tanHalf, ndc.y * tanHalf, 1.0));
 
-  // Pitch rotation (X)
   float cp = cos(uPitch), sp = sin(uPitch);
   dir = vec3(dir.x, dir.y * cp - dir.z * sp, dir.y * sp + dir.z * cp);
-  // Yaw rotation (Y)
   float cy = cos(uYaw), sy = sin(uYaw);
   dir = vec3(dir.x * cy + dir.z * sy, dir.y, -dir.x * sy + dir.z * cy);
 
-  float lon = atan(dir.x, dir.z); // -PI..PI
-  float lat = asin(clamp(dir.y, -1.0, 1.0)); // -PI/2..PI/2
+  float lon = atan(dir.x, dir.z);
+  float lat = asin(clamp(dir.y, -1.0, 1.0));
 
   vec2 uv;
   if (uIs360 > 0.5) {
     uv = vec2(lon / (2.0 * PI) + 0.5, 0.5 - lat / PI);
   } else {
-    // 针对 16:9 建筑效果图采用 120° 沉浸弧幕投影，四周柔和延展不穿帮
     float spanH = radians(108.0);
     float spanV = spanH / max(1.1, uImgAspect);
     uv = vec2(lon / spanH + 0.5, 0.5 - lat / spanV);
   }
   vec2 clamped = clamp(uv, 0.002, 0.998);
   vec4 col = texture2D(uTex, clamped);
-  // 超出弧幕边缘做柔和暗角渐变
   if (uIs360 < 0.5 && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)) {
     float edge = max(max(-uv.x, uv.x - 1.0), max(-uv.y, uv.y - 1.0));
     col.rgb *= max(0.18, 1.0 - edge * 4.5);
@@ -224,57 +278,106 @@ void main(){
 }
 \`;
 
-function compile(type, src){
-  const s = gl.createShader(type);
-  gl.shaderSource(s, src); gl.compileShader(s);
-  return s;
+function initWebGL() {
+  let gl = null;
+  try {
+    gl = canvas.getContext('webgl', { antialias: true }) || canvas.getContext('experimental-webgl', { antialias: true });
+  } catch {
+    return null;
+  }
+  if (!gl) return null;
+
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    if (!s) return null;
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      gl.deleteShader(s);
+      return null;
+    }
+    return s;
+  }
+
+  const vs = compile(gl.VERTEX_SHADER, vsSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) return null;
+  const prog = gl.createProgram();
+  if (!prog) return null;
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    gl.deleteProgram(prog);
+    return null;
+  }
+  gl.useProgram(prog);
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  const rawMax = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  const maxTexSize = (typeof rawMax === 'number' && rawMax > 0) ? rawMax : 4096;
+
+  return {
+    gl,
+    tex,
+    maxTexSize,
+    uYaw: gl.getUniformLocation(prog, 'uYaw'),
+    uPitch: gl.getUniformLocation(prog, 'uPitch'),
+    uFov: gl.getUniformLocation(prog, 'uFov'),
+    uAspect: gl.getUniformLocation(prog, 'uAspect'),
+    uIs360: gl.getUniformLocation(prog, 'uIs360'),
+    uImgAspect: gl.getUniformLocation(prog, 'uImgAspect')
+  };
 }
-const prog = gl.createProgram();
-gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
-gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
-gl.linkProgram(prog);
-gl.useProgram(prog);
 
-const buf = gl.createBuffer();
-gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
-const aPos = gl.getAttribLocation(prog, 'aPos');
-gl.enableVertexAttribArray(aPos);
-gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+const webgl = initWebGL();
+const useFallback2d = !webgl;
 
-const uYaw = gl.getUniformLocation(prog, 'uYaw');
-const uPitch = gl.getUniformLocation(prog, 'uPitch');
-const uFov = gl.getUniformLocation(prog, 'uFov');
-const uAspect = gl.getUniformLocation(prog, 'uAspect');
-const uIs360 = gl.getUniformLocation(prog, 'uIs360');
-const uImgAspect = gl.getUniformLocation(prog, 'uImgAspect');
+if (useFallback2d) {
+  canvas.style.display = 'none';
+  stage2d.style.display = 'flex';
+}
 
-const tex = gl.createTexture();
-gl.bindTexture(gl.TEXTURE_2D, tex);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-
-function resize(){
+function resize() {
+  if (!webgl) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.floor(window.innerWidth * dpr);
   canvas.height = Math.floor(window.innerHeight * dpr);
-  gl.viewport(0, 0, canvas.width, canvas.height);
+  webgl.gl.viewport(0, 0, canvas.width, canvas.height);
 }
 window.addEventListener('resize', resize);
 resize();
 
-// 渲染底部缩略条与右下角户型雷达热点
+// 渲染底部缩略条与右下角户型雷达热点（纯 DOM 构造，零 innerHTML XSS 风险）
 if (TOUR.floorplanDataUrl) {
   const fp = document.createElement('img');
   fp.src = TOUR.floorplanDataUrl;
+  fp.alt = '平面户型图';
   minimapBody.appendChild(fp);
 }
 TOUR.scenes.forEach((sc, idx) => {
   const chip = document.createElement('div');
   chip.className = 'room-chip';
-  chip.innerHTML = '<img src="'+sc.dataUrl+'" /><span>'+(idx+1)+'. '+sc.name+'</span>';
+  const chipImg = document.createElement('img');
+  chipImg.src = sc.dataUrl;
+  chipImg.alt = sc.name;
+  const chipLabel = document.createElement('span');
+  chipLabel.textContent = (idx + 1) + '. ' + sc.name;
+  chip.appendChild(chipImg);
+  chip.appendChild(chipLabel);
   chip.onclick = () => selectRoom(idx);
   roomStrip.appendChild(chip);
 
@@ -288,74 +391,148 @@ TOUR.scenes.forEach((sc, idx) => {
   minimapBody.appendChild(dot);
 });
 
-function selectRoom(idx){
-  activeIdx = idx;
+function clampPan2d() {
+  const maxX = Math.max(80, window.innerWidth * 0.45 * Math.max(0.5, targetZoom - 0.6));
+  const maxY = Math.max(60, window.innerHeight * 0.45 * Math.max(0.5, targetZoom - 0.6));
+  targetPanX = Math.max(-maxX, Math.min(maxX, targetPanX));
+  targetPanY = Math.max(-maxY, Math.min(maxY, targetPanY));
+}
+
+function selectRoom(idx) {
   const sc = TOUR.scenes[idx];
+  if (!sc) return;
+  activeIdx = idx;
+  errorBanner.style.display = 'none';
   roomSubtitle.textContent = sc.name + ' · ' + sc.subtitle;
   [...roomStrip.children].forEach((el, i) => el.classList.toggle('active', i === idx));
   [...minimapBody.querySelectorAll('.hotspot')].forEach((el, i) => el.classList.toggle('active', i === idx));
 
   const img = new Image();
+  img.onerror = () => {
+    if (activeIdx !== idx) return;
+    errorBanner.textContent = '⚠ 当前视角图片解码失败，请切换其他空间视角或重新导出';
+    errorBanner.style.display = 'block';
+    modeBadge.textContent = '⚠ 当前视角图片加载失败';
+  };
   img.onload = () => {
+    if (activeIdx !== idx) return;
+    errorBanner.style.display = 'none';
     imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
     is360 = imgRatio >= 1.92 && imgRatio <= 2.12;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    targetYaw = 0; targetPitch = 0; targetFov = is360 ? 74 : 58;
-    modeBadge.textContent = is360
-      ? '🌐 真 720° 球面全景模式 · 360° 无限拖拽环视'
-      : '🏛 沉浸式 120° 建筑弧幕看房 · 拖拽环视 / 滚轮放大材质细节';
+    if (webgl) {
+      let uploadSource = img;
+      if (img.naturalWidth > webgl.maxTexSize || img.naturalHeight > webgl.maxTexSize) {
+        const scale = Math.min(webgl.maxTexSize / img.naturalWidth, webgl.maxTexSize / img.naturalHeight);
+        const off = document.createElement('canvas');
+        off.width = Math.max(1, Math.floor(img.naturalWidth * scale));
+        off.height = Math.max(1, Math.floor(img.naturalHeight * scale));
+        const ctx2d = off.getContext('2d');
+        if (ctx2d) {
+          ctx2d.drawImage(img, 0, 0, off.width, off.height);
+          uploadSource = off;
+        }
+      }
+      webgl.gl.bindTexture(webgl.gl.TEXTURE_2D, webgl.tex);
+      webgl.gl.texImage2D(webgl.gl.TEXTURE_2D, 0, webgl.gl.RGBA, webgl.gl.RGBA, webgl.gl.UNSIGNED_BYTE, uploadSource);
+      targetYaw = 0; targetPitch = 0; targetFov = is360 ? 74 : 58;
+      modeBadge.textContent = is360
+        ? '🌐 真 720° 球面全景模式 · 360° 无限拖拽环视'
+        : '🏛 沉浸式 120° 建筑弧幕看房 · 拖拽环视 / 滚轮放大材质细节';
+    } else {
+      stage2dImg.src = sc.dataUrl;
+      stage2dImg.alt = sc.name;
+      targetPanX = 0; targetPanY = 0; targetZoom = 1;
+      panX = 0; panY = 0; zoom = 1;
+      modeBadge.textContent = '🖼 2D 兼容环视模式（WebGL 不可用）· 拖拽平移 / 滚轮缩放';
+    }
   };
   img.src = sc.dataUrl;
 }
 
-canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener('pointermove', (e) => {
+const activeStage = useFallback2d ? stage2d : canvas;
+activeStage.addEventListener('pointerdown', (e) => {
+  dragging = true;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  try { activeStage.setPointerCapture(e.pointerId); } catch {}
+});
+activeStage.addEventListener('pointermove', (e) => {
   if (!dragging) return;
   const dx = e.clientX - lastX, dy = e.clientY - lastY;
   lastX = e.clientX; lastY = e.clientY;
-  targetYaw -= dx * 0.0036;
-  targetPitch += dy * 0.0032;
-  const maxYaw = is360 ? 999 : 0.42;
-  const maxPitch = is360 ? 1.35 : 0.24;
-  targetYaw = Math.max(-maxYaw, Math.min(maxYaw, targetYaw));
-  targetPitch = Math.max(-maxPitch, Math.min(maxPitch, targetPitch));
+  if (useFallback2d) {
+    targetPanX += dx;
+    targetPanY += dy;
+    clampPan2d();
+  } else {
+    targetYaw -= dx * 0.0036;
+    targetPitch += dy * 0.0032;
+    const maxYaw = is360 ? 999 : 0.42;
+    const maxPitch = is360 ? 1.35 : 0.24;
+    targetYaw = Math.max(-maxYaw, Math.min(maxYaw, targetYaw));
+    targetPitch = Math.max(-maxPitch, Math.min(maxPitch, targetPitch));
+  }
 });
-canvas.addEventListener('pointerup', () => { dragging = false; });
-canvas.addEventListener('wheel', (e) => {
+activeStage.addEventListener('pointerup', () => { dragging = false; });
+activeStage.addEventListener('pointercancel', () => { dragging = false; });
+activeStage.addEventListener('wheel', (e) => {
   e.preventDefault();
-  targetFov = Math.max(28, Math.min(90, targetFov + e.deltaY * 0.04));
+  if (useFallback2d) {
+    targetZoom = Math.max(1, Math.min(3.5, targetZoom - e.deltaY * 0.0015));
+    clampPan2d();
+  } else {
+    targetFov = Math.max(28, Math.min(90, targetFov + e.deltaY * 0.04));
+  }
 }, { passive: false });
 
 btnAuto.onclick = () => { autoSpin = !autoSpin; btnAuto.classList.toggle('active', autoSpin); };
-document.getElementById('btnReset').onclick = () => { targetYaw = 0; targetPitch = 0; targetFov = is360 ? 74 : 58; };
+document.getElementById('btnReset').onclick = () => {
+  if (useFallback2d) {
+    targetPanX = 0; targetPanY = 0; targetZoom = 1;
+  } else {
+    targetYaw = 0; targetPitch = 0; targetFov = is360 ? 74 : 58;
+  }
+};
 document.getElementById('btnFull').onclick = () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
   else document.exitFullscreen?.();
 };
 
 let autoDir = 1;
-function frame(){
-  if (autoSpin && !dragging) {
-    if (is360) {
-      targetYaw += 0.0018;
-    } else {
-      targetYaw += 0.0011 * autoDir;
-      if (targetYaw > 0.30) autoDir = -1;
-      if (targetYaw < -0.30) autoDir = 1;
+function frame() {
+  if (useFallback2d) {
+    if (autoSpin && !dragging && targetZoom > 1.02) {
+      targetPanX += 0.35 * autoDir;
+      const limit = Math.max(40, window.innerWidth * 0.25);
+      if (targetPanX > limit) autoDir = -1;
+      if (targetPanX < -limit) autoDir = 1;
     }
-  }
-  yaw += (targetYaw - yaw) * 0.12;
-  pitch += (targetPitch - pitch) * 0.12;
-  fov += (targetFov - fov) * 0.12;
+    panX += (targetPanX - panX) * 0.14;
+    panY += (targetPanY - panY) * 0.14;
+    zoom += (targetZoom - zoom) * 0.14;
+    stage2dImg.style.transform = 'translate3d(' + panX.toFixed(1) + 'px,' + panY.toFixed(1) + 'px,0) scale(' + zoom.toFixed(3) + ')';
+  } else if (webgl) {
+    if (autoSpin && !dragging) {
+      if (is360) {
+        targetYaw += 0.0018;
+      } else {
+        targetYaw += 0.0011 * autoDir;
+        if (targetYaw > 0.30) autoDir = -1;
+        if (targetYaw < -0.30) autoDir = 1;
+      }
+    }
+    yaw += (targetYaw - yaw) * 0.12;
+    pitch += (targetPitch - pitch) * 0.12;
+    fov += (targetFov - fov) * 0.12;
 
-  gl.uniform1f(uYaw, yaw);
-  gl.uniform1f(uPitch, pitch);
-  gl.uniform1f(uFov, fov);
-  gl.uniform1f(uAspect, canvas.width / Math.max(1, canvas.height));
-  gl.uniform1f(uIs360, is360 ? 1.0 : 0.0);
-  gl.uniform1f(uImgAspect, imgRatio);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    webgl.gl.uniform1f(webgl.uYaw, yaw);
+    webgl.gl.uniform1f(webgl.uPitch, pitch);
+    webgl.gl.uniform1f(webgl.uFov, fov);
+    webgl.gl.uniform1f(webgl.uAspect, canvas.width / Math.max(1, canvas.height));
+    webgl.gl.uniform1f(webgl.uIs360, is360 ? 1.0 : 0.0);
+    webgl.gl.uniform1f(webgl.uImgAspect, imgRatio);
+    webgl.gl.drawArrays(webgl.gl.TRIANGLE_STRIP, 0, 4);
+  }
   requestAnimationFrame(frame);
 }
 
@@ -368,7 +545,8 @@ requestAnimationFrame(frame);
   const outDir = join(projectDir, 'presentations')
   mkdirSync(outDir, { recursive: true })
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  const htmlPath = join(outDir, `${safeFileName(title)}_720全景VR展厅_${stamp}.html`)
+  const rand = Math.random().toString(36).slice(2, 6).padEnd(4, '0')
+  const htmlPath = join(outDir, `${safeFileName(title)}_720全景VR展厅_${stamp}_${rand}.html`)
   writeFileSync(htmlPath, html, 'utf8')
 
   return {

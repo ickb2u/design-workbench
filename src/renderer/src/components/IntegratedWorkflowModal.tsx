@@ -202,13 +202,22 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
     }
   }
 
+  const isMacElectron =
+    typeof navigator !== 'undefined' &&
+    /Mac/i.test(navigator.platform) &&
+    Boolean((window as unknown as { workbenchApi?: unknown }).workbenchApi)
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col"
       style={{ background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* 顶栏（避让 macOS hiddenInset 交通灯 + 支持窗口拖动） */}
-      <div className="wb-header app-drag-region h-[52px] shrink-0 pl-[78px] pr-5 flex items-center justify-between gap-3">
+      {/* 顶栏（仅在 macOS Electron 避让 hiddenInset 交通灯 + 支持窗口拖动） */}
+      <div
+        className={`wb-header app-drag-region h-[52px] shrink-0 ${
+          isMacElectron ? 'pl-[78px]' : 'pl-5'
+        } pr-5 flex items-center justify-between gap-3`}
+      >
         <div className="flex items-center gap-3 min-w-0">
           <div
             className="w-8 h-8 rounded-[9px] shrink-0 flex items-center justify-center"
@@ -233,21 +242,36 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
         </div>
 
         <div className="app-no-drag shrink-0 flex items-center gap-2">
-          <label
-            className="apple-input text-[11px] flex items-center gap-1.5 px-2.5 py-1 rounded-lg"
+          <div
+            className="apple-input text-[11px] flex items-center gap-1.5 px-2 py-1 rounded-lg"
             style={{ color: 'var(--text-secondary)' }}
           >
             <span>房间列数</span>
-            <input
-              type="number"
-              min={2}
-              max={10}
-              value={colCount}
-              onChange={(e) => applyColCount(Number(e.target.value))}
-              className="w-10 bg-transparent text-center outline-none font-mono"
+            <button
+              type="button"
+              onClick={() => applyColCount(colCount - 1)}
+              disabled={colCount <= 2}
+              aria-label="减少房间列数"
+              className="wb-btn-secondary w-5 h-5 rounded flex items-center justify-center text-xs font-mono leading-none disabled:opacity-35 cursor-pointer"
+            >
+              -
+            </button>
+            <span
+              className="w-5 text-center font-mono font-semibold tabular-nums"
               style={{ color: 'var(--text-primary)' }}
-            />
-          </label>
+            >
+              {colCount}
+            </span>
+            <button
+              type="button"
+              onClick={() => applyColCount(colCount + 1)}
+              disabled={colCount >= 10}
+              aria-label="增加房间列数"
+              className="wb-btn-secondary w-5 h-5 rounded flex items-center justify-center text-xs font-mono leading-none disabled:opacity-35 cursor-pointer"
+            >
+              +
+            </button>
+          </div>
           <select
             value={globalModel}
             onChange={(e) => setGlobalModel(e.target.value)}
@@ -271,7 +295,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
             onClick={() => setColumns((prev) => syncGlobalSettingsFromFirstColumn(prev))}
             className="wb-btn-secondary px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer"
           >
-            <Copy className="w-3 h-3 text-[#d4b483]" />
+            <Copy className="w-3 h-3" style={{ color: 'var(--accent-brass)' }} />
             以图 1 同步配置
           </button>
           <button
@@ -304,7 +328,8 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                 setLightboxUrl(styleRefPreview)
                 setLightboxZoom(1)
               }}
-              className="w-9 h-9 rounded object-cover border border-[#d4b483]/50 cursor-zoom-in"
+              className="w-9 h-9 rounded object-cover cursor-zoom-in"
+              style={{ border: '1px solid var(--accent-brass-border)' }}
             />
           )}
           <input
@@ -337,7 +362,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
           </button>
           <button
             onClick={() => runBatchStage('gi-refine')}
-            className="px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 font-medium text-[11px] flex items-center gap-1 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 font-medium text-[11px] flex items-center gap-1 cursor-pointer"
           >
             <Sun className="w-3.5 h-3.5" />
             ④ 一键反 CG 精修
@@ -346,7 +371,14 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
       </div>
 
       {busyBanner && (
-        <div className="px-5 py-1.5 bg-[#d4b483]/15 border-b border-[#d4b483]/30 text-[11px] text-[#e8d2a7] flex items-center gap-2">
+        <div
+          className="px-5 py-1.5 text-[11px] font-medium flex items-center gap-2"
+          style={{
+            background: 'var(--accent-brass-soft)',
+            borderBottom: '1px solid var(--accent-brass-border)',
+            color: 'var(--accent-brass)'
+          }}
+        >
           <RefreshCw className="w-3.5 h-3.5 animate-spin" />
           <span>{busyBanner}</span>
         </div>
@@ -366,7 +398,10 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                 {/* 列头 */}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#d4b483]/15 text-[#d4b483]">
+                    <span
+                      className="text-[11px] font-mono font-medium px-1.5 py-0.5 rounded"
+                      style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
+                    >
                       图 {col.index}
                     </span>
                     <select
@@ -389,12 +424,12 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                     </select>
                   </div>
                   <div className="flex items-center gap-1">
-                    {col.status === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                    {col.status === 'done' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />}
                     <button
                       onClick={() => setMarkupColId(isMarking ? null : col.id)}
                       className={`px-2 py-0.5 rounded text-[10px] flex items-center gap-1 cursor-pointer border ${
                         isMarking
-                          ? 'bg-red-500/20 border-red-400 text-red-300'
+                          ? 'bg-rose-500/15 border-rose-500/50 text-rose-700 dark:text-rose-300 font-medium'
                           : 'wb-btn-secondary'
                       }`}
                     >
@@ -405,7 +440,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                 </div>
 
                 {isMarking && (
-                  <div className="space-y-1 bg-red-500/10 border border-red-400/30 rounded-lg px-2 py-1.5 text-[10px] text-red-200">
+                  <div className="space-y-1.5 bg-rose-500/10 border border-rose-500/35 rounded-lg px-2 py-1.5 text-[10px] text-rose-700 dark:text-rose-300">
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => {
@@ -413,7 +448,9 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                           setArrowStart(null)
                         }}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          markupTool === 'arrow' ? 'bg-red-600 text-white font-semibold' : 'bg-black/35 text-red-200'
+                          markupTool === 'arrow'
+                            ? 'bg-rose-600 text-white font-semibold'
+                            : 'wb-btn-secondary text-rose-700 dark:text-rose-300'
                         }`}
                       >
                         ↗ 画红箭头（点起点→点朝向）
@@ -424,7 +461,9 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                           setArrowStart(null)
                         }}
                         className={`px-1.5 py-0.5 rounded cursor-pointer ${
-                          markupTool === 'box' ? 'bg-red-600 text-white font-semibold' : 'bg-black/35 text-red-200'
+                          markupTool === 'box'
+                            ? 'bg-rose-600 text-white font-semibold'
+                            : 'wb-btn-secondary text-rose-700 dark:text-rose-300'
                         }`}
                       >
                         ▢ 框选标字
@@ -432,16 +471,16 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                     </div>
                     {markupTool === 'box' ? (
                       <div className="flex items-center gap-1.5">
-                        <span>标签：</span>
+                        <span className="shrink-0 font-medium">标签：</span>
                         <input
                           value={markupLabelInput}
                           onChange={(e) => setMarkupLabelInput(e.target.value)}
-                          className="flex-1 bg-black/40 rounded px-1.5 py-0.5 text-[10px] text-white outline-none"
+                          className="apple-input flex-1 rounded px-1.5 py-0.5 text-[10px]"
                           placeholder="如：落地窗/沙发"
                         />
                       </div>
                     ) : (
-                      <div className="text-[9px] text-red-200/85">
+                      <div className="text-[9.5px] text-rose-700 dark:text-rose-300">
                         {arrowStart?.colId === col.id
                           ? '已定点相机位置，请点击第二点确定红色视向箭头...'
                           : col.cameraArrow
@@ -521,14 +560,14 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                           }}
                           className="absolute border border-red-500 bg-red-500/15 rounded-sm pointer-events-none"
                         >
-                          <span className="absolute -top-4 left-0 bg-red-600 text-white text-[9px] px-1 rounded-xs whitespace-nowrap">
+                          <span className="absolute -top-4 left-0 bg-red-600 text-white text-[9px] px-1 rounded-sm whitespace-nowrap">
                             #{m.id} {m.label}
                           </span>
                         </div>
                       ))}
                     </>
                   ) : (
-                    <label className="text-[11px] text-[#71717a] hover:text-[#d4b483] flex flex-col items-center gap-1 cursor-pointer">
+                    <label className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent-brass)] flex flex-col items-center gap-1 cursor-pointer transition-colors">
                       <Upload className="w-4 h-4" />
                       <span>上传平面图 / 3D 白模</span>
                       <input
@@ -547,7 +586,8 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                     <span>② 软装体量与光影深化（白模态）</span>
                     <button
                       onClick={() => runStageForColumn(col, 'soft-clay')}
-                      className="text-[#d4b483] hover:underline cursor-pointer"
+                      className="font-medium hover:underline cursor-pointer"
+                      style={{ color: 'var(--accent-brass)' }}
                     >
                       单列深化
                     </button>
@@ -566,7 +606,8 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
                     <span>③ 本列局部材质覆写（可选）</span>
                     <button
                       onClick={() => runStageForColumn(col, 'style-render')}
-                      className="text-[#d4b483] hover:underline cursor-pointer"
+                      className="font-medium hover:underline cursor-pointer"
+                      style={{ color: 'var(--accent-brass)' }}
                     >
                       单列渲染
                     </button>
@@ -609,7 +650,7 @@ export const IntegratedWorkflowModal: React.FC<Props> = ({ open, onClose }) => {
 
                 <button
                   onClick={() => runStageForColumn(col, 'gi-refine')}
-                  className="w-full py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-[10px] text-emerald-300 flex items-center justify-center gap-1 cursor-pointer"
+                  className="w-full py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Wand2 className="w-3 h-3" />
                   ④ 反 CG / 色彩渗透（GI）结构锁定精修

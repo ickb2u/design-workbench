@@ -18,7 +18,7 @@ export type InpaintTaskMode =
   | 'free-edit'
 
 export interface InpaintRegionRequest {
-  /** 原图（支持 data:image/...、wb-asset://...、file:// 或本机路径） */
+  /** 原图（支持 data:image/...、workbench-asset://...、file:// 或本机路径） */
   sourceImageUrl: string
   /** 黑底白字涂抹蒙版 PNG（白色=要修改区域，黑色=锁定原图区域，与原图同宽高） */
   maskDataUrl: string

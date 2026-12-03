@@ -12,7 +12,7 @@ export interface WalkthroughWaypoint {
   lookY: number
   /** 房主第一视角眼高（默认 1550mm） */
   eyeHeightMm: number
-  /** 该机位关键帧图片（data:image/... 或本地路径或 wb-asset://） */
+  /** 该机位关键帧图片（data:image/... 或本地路径或 workbench-asset://） */
   imageUrl?: string
   imageName?: string
 }
@@ -124,6 +124,7 @@ export interface WalkthroughAssembleRequest {
     fromRoom: string
     toRoom: string
     durationSec: number
+    singleRoomExplore?: boolean
     videoPath?: string
     startImageSource?: string
     endImageSource?: string
@@ -194,14 +195,19 @@ export function syncSegmentsFromWaypoints(
     const b = waypoints[i + 1]
     const prev = existing.find((s) => s.fromWaypointId === a.id && s.toWaypointId === b.id)
     const idx = i + 1
-    const title = `${String(idx).padStart(2, '0')} · ${a.roomName} → ${b.roomName}`
+    const defaultTitle = `${String(idx).padStart(2, '0')} · ${a.roomName} → ${b.roomName}`
     if (prev) {
+      const roomsUnchanged = prev.fromRoom === a.roomName && prev.toRoom === b.roomName
+      const preservedTitle =
+        roomsUnchanged && prev.title.trim()
+          ? prev.title.replace(/^\d{2}\s*·/, `${String(idx).padStart(2, '0')} ·`)
+          : defaultTitle
       next.push({
         ...prev,
         index: idx,
         fromRoom: a.roomName,
         toRoom: b.roomName,
-        title
+        title: preservedTitle
       })
     } else {
       next.push({
@@ -211,7 +217,7 @@ export function syncSegmentsFromWaypoints(
         toWaypointId: b.id,
         fromRoom: a.roomName,
         toRoom: b.roomName,
-        title,
+        title: defaultTitle,
         prompt: buildHomeownerTransitionPrompt(a.roomName, b.roomName, a.eyeHeightMm),
         durationSec: 5,
         status: 'idle'

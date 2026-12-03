@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import type {
   SeedanceModelItem,
@@ -10,10 +11,16 @@ import type {
   WalkthroughSegmentRenderRequest,
   WalkthroughSegmentRenderResult
 } from '../../shared/video/walkthroughTypes'
+import { fetchSafePublicHttpsImage } from '../security/safeHttpsImageFetch'
 
 const execFileAsync = promisify(execFile)
 
 const LOCAL_SECRET_FILE = join(homedir(), '.design-workbench-xyq.env')
+const MAX_REMOTE_IMAGE_BYTES = 20 * 1024 * 1024
+
+function sanitizeSegmentId(raw: string | undefined): string {
+  return (typeof raw === 'string' ? raw : '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'seg'
+}
 
 /** 严格过滤所有错误文本中的 ak-... 凭据，绝不向前端或日志泄漏密钥 */
 export function sanitizeSecrets(text: string): string {
@@ -178,14 +185,14 @@ export async function probeSeedance(apiKeyOverride?: string): Promise<SeedancePr
   }
 }
 
-/** 将 data URL 或本地文件路径落地为小云雀 CLI 可读取的本地 PNG/JPG 文件 */
+/** 将 data URL、file://、本地路径、安全 HTTPS 或协议图片落地为 CLI 可读取的本地 PNG/JPG 文件 */
 export function materializeImageSourceToFile(
   source: string,
   destPathWithoutExt: string,
   resolveProtocolBytes?: (url: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>
 ): Promise<string> {
   return (async () => {
-    const trimmed = source.trim()
+    const trimmed = typeof source === 'string' ? source.trim() : ''
     if (!trimmed) throw new Error('关键帧图片为空，请先为该锚点绑定效果图')
 
     if (trimmed.startsWith('data:image/')) {
@@ -199,12 +206,36 @@ export function materializeImageSourceToFile(
     }
 
     if (trimmed.startsWith('file://')) {
-      const p = decodeURIComponent(new URL(trimmed).pathname)
-      if (!existsSync(p)) throw new Error(`找不到本地图片文件：${p}`)
+      let p: string
+      try {
+        p = fileURLToPath(trimmed)
+      } catch {
+        throw new Error(`无效的本地图片地址：${trimmed.slice(0, 80)}`)
+      }
+      if (!existsSync(p) || !statSync(p).isFile()) {
+        throw new Error(`找不到本地图片文件：${p}`)
+      }
       return p
     }
 
-    if (existsSync(trimmed)) {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const { bytes, mimeType } = await fetchSafePublicHttpsImage(trimmed, MAX_REMOTE_IMAGE_BYTES)
+      const ext =
+        mimeType === 'image/jpeg'
+          ? 'jpg'
+          : mimeType === 'image/webp'
+            ? 'webp'
+            : mimeType === 'image/gif'
+              ? 'gif'
+              : mimeType === 'image/svg+xml'
+                ? 'svg'
+                : 'png'
+      const out = `${destPathWithoutExt}.${ext}`
+      writeFileSync(out, bytes)
+      return out
+    }
+
+    if (existsSync(trimmed) && statSync(trimmed).isFile()) {
       return trimmed
     }
 
@@ -249,7 +280,8 @@ export async function generateSeedanceFirstLastSegment(
   }
 
   const env = buildCliEnv(options.apiKeyOverride)
-  const workRoot = join(projectDir, 'videos', 'walkthrough_segments', `${request.segmentId}_${Date.now()}`)
+  const safeSegId = sanitizeSegmentId(request.segmentId)
+  const workRoot = join(projectDir, 'videos', 'walkthrough_segments', `${safeSegId}_${Date.now()}`)
   const framesDir = join(workRoot, 'frames')
   const outDir = join(workRoot, 'output')
   mkdirSync(framesDir, { recursive: true })
@@ -276,8 +308,13 @@ export async function generateSeedanceFirstLastSegment(
           )
         : null
 
-    const modelKey = request.model.trim() || 'Seedance_2.5_flash'
-    const duration = Math.max(4, Math.min(15, Math.round(request.durationSec || 5)))
+    const modelKey = (typeof request.model === 'string' ? request.model.trim() : '') || 'Seedance_2.5_flash'
+    const parsedDur = Number(request.durationSec)
+    const duration = Math.max(
+      4,
+      Math.min(10, Number.isFinite(parsedDur) && parsedDur > 0 ? Math.round(parsedDur) : 5)
+    )
+    const promptText = typeof request.prompt === 'string' ? request.prompt.trim() : ''
 
     // 严格遵守 xyq-skill generate-video.md 契约：
     // 1) 有尾帧时按首帧、尾帧顺序传两次 --image；单图探索传一次 --image
@@ -288,7 +325,7 @@ export async function generateSeedanceFirstLastSegment(
       '--model',
       modelKey,
       '--prompt',
-      request.prompt.trim(),
+      promptText,
       '--image',
       startPath,
       ...(endPath ? ['--image', endPath] : []),
@@ -356,9 +393,19 @@ export async function generateSeedanceFirstLastSegment(
 
       if (status === 'succeeded') {
         const videos = Array.isArray(qJson.videos) ? (qJson.videos as Array<{ output_path?: string }>) : []
-        const videoPath = videos[0]?.output_path
-        if (!videoPath || !existsSync(videoPath)) {
+        let videoPath = videos[0]?.output_path
+        if (!videoPath || !existsSync(videoPath) || !statSync(videoPath).isFile()) {
           throw new Error(errMsg || '云端渲染已完成，但未找到本地下载的视频文件')
+        }
+        const allowedVideosRoot = resolve(projectDir, 'videos')
+        const resolvedVideoPath = resolve(videoPath)
+        const isInsideProjectVideos =
+          resolvedVideoPath === allowedVideosRoot ||
+          resolvedVideoPath.startsWith(`${allowedVideosRoot}${sep}`)
+        if (!isInsideProjectVideos) {
+          const fallbackOut = join(outDir, `${safeSegId}.mp4`)
+          copyFileSync(resolvedVideoPath, fallbackOut)
+          videoPath = fallbackOut
         }
         options.onProgress?.({
           segmentId: request.segmentId,
