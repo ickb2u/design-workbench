@@ -36,6 +36,11 @@ import type {
   OpenAssetSource,
   SaveInspirationRequest
 } from './assets/openAssetTypes'
+import type {
+  ConceptOptionItem,
+  DesignBriefIR,
+  ProjectSopState
+} from './sop/designerSopTypes'
 
 export type {
   GflowProbeResult,
@@ -57,7 +62,10 @@ export type {
   OpenAssetSearchRequest,
   OpenAssetSearchResult,
   OpenAssetSource,
-  SaveInspirationRequest
+  SaveInspirationRequest,
+  ConceptOptionItem,
+  DesignBriefIR,
+  ProjectSopState
 }
 
 export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
@@ -341,6 +349,9 @@ export interface PptxDeckExportRequest {
   theme?: 'obsidian' | 'ivory'
   areaM2?: number
   styleBibleId?: string
+  mode?: 'gallery' | 'five-part-proposal'
+  brief?: DesignBriefIR
+  conceptOptions?: ConceptOptionItem[]
   renders: Array<{
     title: string
     url: string
@@ -361,6 +372,49 @@ export interface ExcelQuoteExportRequest {
   areaM2: number
   styleName?: string
   scene?: FloorplanSceneIR
+  brief?: DesignBriefIR
+}
+
+export type CadColorizeMode = 'colored-floorplan' | 'colored-mep' | 'colored-elevation'
+
+export interface CadColorizeRequest {
+  sourceImageUrl: string
+  mode: CadColorizeMode
+  stylePrompt?: string
+  /** 0.35..0.95 原线稿黑线与尺寸标注叠加保留强度，默认 0.72 */
+  linePreservation?: number
+  brief?: DesignBriefIR
+  engine?: 'auto' | 'gflow-nano2' | 'magpie-gpt-image'
+}
+
+export interface CadColorizeResult {
+  outputPath: string
+  outputPreviewUrl: string
+  assetId?: string
+  engineUsed: string
+  mode: CadColorizeMode
+  elapsedMs: number
+}
+
+export interface SopReportExportRequest {
+  projectTitle: string
+  sopState: ProjectSopState
+  openInBrowser?: boolean
+}
+
+export interface SopReportExportResult {
+  htmlPath: string
+  bytes: number
+}
+
+export interface ExtractDocxTextRequest {
+  fileName: string
+  base64: string
+}
+
+export interface ExtractDocxTextResult {
+  text: string
+  warnings: string[]
 }
 
 export interface ExcelQuoteExportResult {
@@ -506,6 +560,15 @@ export interface WorkbenchBridgeApi {
       request: InpaintRegionRequest,
       session: ProjectSession
     ) => Promise<InpaintRegionResult>
+    colorizeCadDrawing: (
+      request: CadColorizeRequest,
+      session: ProjectSession
+    ) => Promise<CadColorizeResult>
+    exportSopReport: (
+      request: SopReportExportRequest,
+      session: ProjectSession
+    ) => Promise<SopReportExportResult>
+    extractDocxText: (request: ExtractDocxTextRequest) => Promise<ExtractDocxTextResult>
     searchOpenAssetLibrary: (request: OpenAssetSearchRequest) => Promise<OpenAssetSearchResult>
     resolveOpenAssetImage: (remoteUrl: string) => Promise<string>
     listInspirationGallery: () => Promise<InspirationGalleryItem[]>

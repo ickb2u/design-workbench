@@ -2,6 +2,20 @@ import { create } from 'zustand'
 import { generateFloorplanFromPrompt } from '../../../shared/geometry/nlSceneGenerator'
 import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
 import {
+  createDefaultSopState,
+  type ChangeOrderItem,
+  type ConceptOptionItem,
+  type DesignBriefIR,
+  type ProjectSopState,
+  type SopStageId
+} from '../../../shared/sop/designerSopTypes'
+import {
+  buildGlobalBriefPromptGuard,
+  buildHomeownerDialogueScript,
+  generateThreeConceptOptions,
+  parseQuestionnaireToBrief
+} from '../../../shared/sop/intakeParser'
+import {
   Node,
   Edge,
   OnNodesChange,
@@ -49,6 +63,62 @@ function clearToastTimer(id: string): void {
   if (timer !== undefined) {
     clearTimeout(timer)
     toastTimers.delete(id)
+  }
+}
+
+function getSopStorageKey(projectId?: string): string {
+  return `wb-sop-state-${projectId || 'default'}`
+}
+
+function loadSopStateFromStorage(projectId?: string): ProjectSopState {
+  const defaults = createDefaultSopState()
+  try {
+    if (typeof localStorage === 'undefined') return defaults
+    const raw = localStorage.getItem(getSopStorageKey(projectId))
+    if (!raw) return defaults
+    const parsed = JSON.parse(raw) as Partial<ProjectSopState> | null
+    if (!parsed || typeof parsed !== 'object') return defaults
+    return {
+      ...defaults,
+      ...parsed,
+      stageConfirmations: {
+        ...defaults.stageConfirmations,
+        ...(parsed.stageConfirmations ?? {})
+      },
+      drawingChecklist: {
+        ...defaults.drawingChecklist,
+        ...(parsed.drawingChecklist ?? {})
+      },
+      preDeliveryChecks: {
+        ...defaults.preDeliveryChecks,
+        ...(parsed.preDeliveryChecks ?? {})
+      },
+      conceptOptions: Array.isArray(parsed.conceptOptions) ? parsed.conceptOptions : defaults.conceptOptions,
+      changeOrders: Array.isArray(parsed.changeOrders) ? parsed.changeOrders : defaults.changeOrders,
+      enforceRedlinesGlobally:
+        typeof parsed.enforceRedlinesGlobally === 'boolean'
+          ? parsed.enforceRedlinesGlobally
+          : defaults.enforceRedlinesGlobally,
+      digitalHumanAuthorized:
+        typeof parsed.digitalHumanAuthorized === 'boolean'
+          ? parsed.digitalHumanAuthorized
+          : defaults.digitalHumanAuthorized,
+      digitalHumanScript:
+        typeof parsed.digitalHumanScript === 'string'
+          ? parsed.digitalHumanScript
+          : defaults.digitalHumanScript
+    }
+  } catch {
+    return defaults
+  }
+}
+
+function saveSopStateToStorage(projectId: string | undefined, sopState: ProjectSopState): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(getSopStorageKey(projectId), JSON.stringify(sopState))
+  } catch {
+    // ignore storage quota / private-mode errors
   }
 }
 
@@ -172,6 +242,42 @@ interface WorkbenchState {
   /** 全局浮动 Toast 通知栈 */
   toasts: ToastItem[]
 
+  /** 全流程设计师 SOP 工作台弹窗与持久化状态 */
+  sopModalOpen: boolean
+  sopState: ProjectSopState
+
+  setSopModalOpen: (open: boolean) => void
+  setSopState: (updater: ProjectSopState | ((prev: ProjectSopState) => ProjectSopState)) => void
+  parseAndSaveQuestionnaire: (rawText: string) => DesignBriefIR
+  setEnforceRedlinesGlobally: (enforce: boolean) => void
+  setSopActiveStage: (stage: SopStageId) => void
+  toggleStageConfirmation: (
+    stage: SopStageId,
+    confirmedByOrMeta?: string | { confirmedBy?: string; note?: string },
+    note?: string
+  ) => void
+  setBaseCadPlanUrl: (url?: string) => void
+  setConceptOptions: (
+    options: ConceptOptionItem[] | ((prev: ConceptOptionItem[]) => ConceptOptionItem[])
+  ) => void
+  toggleDrawingCheck: (itemId: string) => void
+  togglePreDeliveryCheck: (checkId: string) => void
+  addChangeOrder: (order: {
+    reason: string
+    impactScope: string
+    costDeltaCny: number
+    status?: 'pending' | 'signed'
+    signedBy?: string
+    date?: string
+    code?: string
+  }) => void
+  toggleChangeOrderSigned: (id: string, signedBy?: string) => void
+  deleteChangeOrder: (id: string) => void
+  setDigitalHumanSettings: (patch: {
+    digitalHumanAuthorized?: boolean
+    digitalHumanScript?: string
+  }) => void
+
   pushToast: (toast: Omit<ToastItem, 'id'>, durationMs?: number) => void
   dismissToast: (id: string) => void
   loadSampleVillaProject: () => Promise<LoadSampleVillaResult | null>
@@ -275,6 +381,8 @@ function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
     activeStudioNodeId: null,
     inpaintModal: { open: false },
     compareLightbox: { open: false },
+    sopModalOpen: false,
+    sopState: loadSopStateFromStorage(project.projectId),
     activeTaskId: null,
     liveProgressEvents: [],
     assets,
@@ -342,6 +450,182 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
     }
   })(),
   toasts: [],
+  sopModalOpen: false,
+  sopState: loadSopStateFromStorage(undefined),
+
+  setSopModalOpen: (open) => set({ sopModalOpen: open }),
+
+  setSopState: (updater) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextRaw = typeof updater === 'function' ? updater(s.sopState) : updater
+      const next: ProjectSopState = {
+        ...nextRaw,
+        updatedAt: new Date().toISOString()
+      }
+      saveSopStateToStorage(projectId, next)
+      return { sopState: next }
+    })
+  },
+
+  parseAndSaveQuestionnaire: (rawText) => {
+    const brief = parseQuestionnaireToBrief(rawText)
+    get().setSopState((prev) => ({
+      ...prev,
+      rawQuestionnaireText: rawText,
+      brief,
+      conceptOptions:
+        prev.conceptOptions.length > 0
+          ? prev.conceptOptions
+          : generateThreeConceptOptions(brief, prev.baseCadPlanUrl),
+      digitalHumanScript: prev.digitalHumanScript.trim()
+        ? prev.digitalHumanScript
+        : buildHomeownerDialogueScript(brief)
+    }))
+    return brief
+  },
+
+  setEnforceRedlinesGlobally: (enforce) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      enforceRedlinesGlobally: enforce
+    }))
+  },
+
+  setSopActiveStage: (stage) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      activeStage: stage
+    }))
+  },
+
+  toggleStageConfirmation: (stage, confirmedByOrMeta, noteArg) => {
+    const meta =
+      typeof confirmedByOrMeta === 'object' && confirmedByOrMeta !== null
+        ? confirmedByOrMeta
+        : { confirmedBy: confirmedByOrMeta, note: noteArg }
+    get().setSopState((prev) => {
+      const existing = prev.stageConfirmations[stage] ?? { confirmed: false }
+      const nextConfirmed = !existing.confirmed
+      return {
+        ...prev,
+        stageConfirmations: {
+          ...prev.stageConfirmations,
+          [stage]: nextConfirmed
+            ? {
+                confirmed: true,
+                confirmedAt: new Date().toISOString(),
+                confirmedBy: meta.confirmedBy ?? existing.confirmedBy ?? prev.brief?.clientName ?? '业主/主案',
+                note: meta.note ?? existing.note
+              }
+            : {
+                confirmed: false,
+                note: meta.note ?? existing.note
+              }
+        }
+      }
+    })
+  },
+
+  setBaseCadPlanUrl: (url) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      baseCadPlanUrl: url || undefined
+    }))
+  },
+
+  setConceptOptions: (options) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      conceptOptions: typeof options === 'function' ? options(prev.conceptOptions) : options
+    }))
+  },
+
+  toggleDrawingCheck: (itemId) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      drawingChecklist: {
+        ...prev.drawingChecklist,
+        [itemId]: !prev.drawingChecklist[itemId]
+      }
+    }))
+  },
+
+  togglePreDeliveryCheck: (checkId) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      preDeliveryChecks: {
+        ...prev.preDeliveryChecks,
+        [checkId]: !prev.preDeliveryChecks[checkId]
+      }
+    }))
+  },
+
+  addChangeOrder: (order) => {
+    get().setSopState((prev) => {
+      let maxNum = 0
+      for (const existing of prev.changeOrders) {
+        const m = existing.code.match(/CO-(\d+)/i)
+        if (m) {
+          const n = Number(m[1])
+          if (Number.isFinite(n) && n > maxNum) maxNum = n
+        }
+      }
+      const nextNum = Math.max(prev.changeOrders.length + 1, maxNum + 1)
+      const code = order.code?.trim() || `CO-${String(nextNum).padStart(2, '0')}`
+      const today = new Date().toISOString().slice(0, 10)
+      const nextItem: ChangeOrderItem = {
+        id: `co_${Date.now()}_${nextNum}`,
+        code,
+        date: order.date?.trim() || today,
+        reason: order.reason.trim(),
+        impactScope: order.impactScope.trim(),
+        costDeltaCny: Number.isFinite(Number(order.costDeltaCny)) ? Number(order.costDeltaCny) : 0,
+        status: order.status ?? 'pending',
+        ...(order.signedBy ? { signedBy: order.signedBy } : {})
+      }
+      return {
+        ...prev,
+        changeOrders: [...prev.changeOrders, nextItem]
+      }
+    })
+  },
+
+  toggleChangeOrderSigned: (id, signedBy) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      changeOrders: prev.changeOrders.map((item) => {
+        if (item.id !== id) return item
+        const nextSigned = item.status !== 'signed'
+        return {
+          ...item,
+          status: nextSigned ? 'signed' : 'pending',
+          signedBy: nextSigned
+            ? signedBy?.trim() || item.signedBy || prev.brief?.clientName || '业主'
+            : undefined
+        }
+      })
+    }))
+  },
+
+  deleteChangeOrder: (id) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      changeOrders: prev.changeOrders.filter((item) => item.id !== id)
+    }))
+  },
+
+  setDigitalHumanSettings: (patch) => {
+    get().setSopState((prev) => ({
+      ...prev,
+      ...(typeof patch.digitalHumanAuthorized === 'boolean'
+        ? { digitalHumanAuthorized: patch.digitalHumanAuthorized }
+        : {}),
+      ...(typeof patch.digitalHumanScript === 'string'
+        ? { digitalHumanScript: patch.digitalHumanScript }
+        : {})
+    }))
+  },
 
   pushToast: (toast, durationMs = 3400) => {
     const id = `toast_${Date.now()}_${++toastSeq}`
@@ -662,14 +946,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   sendCodePrompt: async (prompt, skill) => {
     const trimmed = prompt.trim()
     if (!trimmed) return
-    const { projectSession, selectedSkillId, activeStyleBibleId } = get()
+    const { projectSession, selectedSkillId, activeStyleBibleId, sopState } = get()
     if (window.workbenchApi && !projectSession) return
     const activeBible = activeStyleBibleId
       ? STYLE_BIBLE_PRESETS.find((b) => b.id === activeStyleBibleId)
       : undefined
+    const redlineGuard =
+      sopState.enforceRedlinesGlobally && sopState.brief
+        ? buildGlobalBriefPromptGuard(sopState.brief)
+        : ''
+    const promptWithRedlines = redlineGuard ? `${redlineGuard}\n\n${trimmed}` : trimmed
     const effectivePrompt = activeBible
-      ? `${trimmed}\n\n[已锁定项目风格圣经 · ${activeBible.nameZh}] 主木饰面：${activeBible.primaryWood}；主石材：${activeBible.primaryStone}；金属：${activeBible.metalAccent}；灯光：${activeBible.lightingKelvin}；禁忌：${activeBible.forbidden}。`
-      : trimmed
+      ? `${promptWithRedlines}\n\n[已锁定项目风格圣经 · ${activeBible.nameZh}] 主木饰面：${activeBible.primaryWood}；主石材：${activeBible.primaryStone}；金属：${activeBible.metalAccent}；灯光：${activeBible.lightingKelvin}；禁忌：${activeBible.forbidden}。`
+      : promptWithRedlines
     const taskId = `task_${Date.now().toString(36)}`
     const effectiveSkill = skill || selectedSkillId || undefined
     const userMsg: AgentMessage = {

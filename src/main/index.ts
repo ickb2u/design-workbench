@@ -4,12 +4,14 @@ import { copyFileSync, createReadStream, existsSync, mkdtempSync, realpathSync, 
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
+import mammoth from 'mammoth'
 import type {
-  AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, ExcelQuoteExportRequest, GatewayConfig,
+  AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, CadColorizeRequest,
+  ExcelQuoteExportRequest, ExtractDocxTextRequest, ExtractDocxTextResult, GatewayConfig,
   GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, LoadSampleVillaResult,
   OpenAssetSearchRequest, PanoramaTourExportRequest, PptxDeckExportRequest, PresentationExportRequest,
   ProjectSession, RenderChannelPayload, RenderChannelType, SaveInspirationRequest,
-  WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
+  SopReportExportRequest, WalkthroughAssembleRequest, WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
 import { ASSET_PREVIEW_SCHEME, WorkspaceManager } from './workspace'
@@ -20,6 +22,7 @@ import { generateSeedanceFirstLastSegment, probeSeedance, saveLocalSeedanceKey }
 import { generateGflowFirstLastSegment, probeGflow } from './video/gflowClient'
 import { assembleHomeownerWalkthrough } from './video/walkthroughAssembler'
 import { executeInpaintRegion } from './inpaint/inpaintEngine'
+import { colorizeCadLineDrawing } from './inpaint/cadColorizeEngine'
 import {
   listInspirationGallery,
   resolveOpenAssetImageDataUrl,
@@ -29,6 +32,7 @@ import {
 import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { exportEditablePptxDeck } from './presentation/pptxDeckBuilder'
 import { exportOfflinePanoramaTour } from './presentation/panoramaTourBuilder'
+import { exportSopDeliveryReport } from './presentation/sopReportBuilder'
 import { exportExcelQuotationAndBom } from './cad/excelQuoteBuilder'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
@@ -523,6 +527,91 @@ function registerIpcHandlers(): void {
         return imported[0]
       }
     })
+  })
+  ipcMain.handle('workspace:colorizeCadDrawing', async (_event, request: CadColorizeRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const gatewayConfig = gateway.getConfig()
+    return colorizeCadLineDrawing(request, projectDir, {
+      resolveProtocolBytes: resolveAssetProtocolBytes,
+      registerRenderAsset: async (absPngPath, displayName) => {
+        let fileToImport = absPngPath
+        let tempStageDir: string | null = null
+        try {
+          if (displayName && displayName.trim()) {
+            const safeDisplay = displayName.trim().replace(/[\\/]/g, '_')
+            const targetName = safeDisplay.toLowerCase().endsWith('.png') ? safeDisplay : `${safeDisplay}.png`
+            if (!absPngPath.endsWith(`/${targetName}`) && !absPngPath.endsWith(`\\${targetName}`)) {
+              tempStageDir = mkdtempSync(join(tmpdir(), 'dw-cad-colorize-reg-'))
+              const stagedPath = join(tempStageDir, targetName)
+              copyFileSync(absPngPath, stagedPath)
+              fileToImport = stagedPath
+            }
+          }
+          const imported = await workspace.importFiles([fileToImport], 'renders', session)
+          return imported[0]
+        } finally {
+          if (tempStageDir) {
+            try {
+              rmSync(tempStageDir, { recursive: true, force: true })
+            } catch {
+              // best-effort temp cleanup
+            }
+          }
+        }
+      },
+      gatewayConfig
+    })
+  })
+  ipcMain.handle('workspace:exportSopReport', async (_event, request: SopReportExportRequest, session: ProjectSession) => {
+    await workspace.assertSession(session)
+    const { projectDir } = await workspace.getInfo()
+    const res = exportSopDeliveryReport(
+      { projectTitle: request.projectTitle, sopState: request.sopState },
+      projectDir
+    )
+    if (request.openInBrowser !== false) {
+      await shell.openPath(res.htmlPath)
+    }
+    return res
+  })
+  ipcMain.handle('workspace:extractDocxText', async (_event, request: ExtractDocxTextRequest): Promise<ExtractDocxTextResult> => {
+    const MAX_DOCX_BYTES = 15 * 1024 * 1024
+    const fileName = typeof request?.fileName === 'string' ? request.fileName.trim() : ''
+    const rawBase64 = typeof request?.base64 === 'string' ? request.base64.trim() : ''
+    if (!rawBase64) {
+      throw new Error('上传的文件内容为空，请重新选择问卷文档')
+    }
+    const base64Payload = rawBase64.replace(/^data:[^;]+;base64,/i, '').replace(/\s+/g, '')
+    if (base64Payload.length > Math.ceil((MAX_DOCX_BYTES * 4) / 3) + 16) {
+      throw new Error('文件大小超过 15 MB 上限，请精简后重试')
+    }
+    const buffer = Buffer.from(base64Payload, 'base64')
+    if (buffer.byteLength === 0) {
+      throw new Error('无法解码文件内容，请确认文档未损坏')
+    }
+    if (buffer.byteLength > MAX_DOCX_BYTES) {
+      throw new Error('文件大小超过 15 MB 上限，请精简后重试')
+    }
+    if (/\.(txt|md|markdown)$/i.test(fileName)) {
+      return {
+        text: buffer.toString('utf-8').replace(/^\uFEFF/, ''),
+        warnings: []
+      }
+    }
+    if (/\.doc$/i.test(fileName)) {
+      throw new Error('暂仅支持 Word .docx 格式（不支持旧版 .doc 二进制文档），请另存为 .docx 或直接粘贴问卷正文')
+    }
+    try {
+      const res = await mammoth.extractRawText({ buffer })
+      return {
+        text: res.value,
+        warnings: res.messages.map((m) => m.message)
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      throw new Error(`解析 .docx 问卷失败：${msg}`)
+    }
   })
   ipcMain.handle('assets:searchOpenLibrary', async (_event, request: OpenAssetSearchRequest) => {
     return searchOpenAssetLibrary(request)

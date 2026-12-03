@@ -19,6 +19,7 @@ import { WalkthroughStudioModal } from './components/WalkthroughStudioModal'
 import { InpaintMaskModal } from './components/InpaintMaskModal'
 import { ImageCompareLightboxModal } from './components/ImageCompareLightboxModal'
 import { DeliveryExportModal } from './components/DeliveryExportModal'
+import { DesignerSopModal } from './components/DesignerSopModal'
 import { ToastViewport } from './components/ToastViewport'
 
 type WorkbenchSkin = 'obsidian-brass' | 'ivory-studio' | 'emerald-gallery' | 'graphite-cyan'
@@ -42,6 +43,8 @@ export const App: React.FC = () => {
     compareLightbox,
     openCompareLightbox,
     closeCompareLightbox,
+    sopModalOpen,
+    setSopModalOpen,
     initWorkspace
   } = useWorkbenchStore()
   const { session, logout } = useAuthStore()
@@ -99,6 +102,8 @@ export const App: React.FC = () => {
         closeInpaintStudio()
       } else if (deliveryOpen) {
         setDeliveryOpen(false)
+      } else if (sopModalOpen) {
+        setSopModalOpen(false)
       } else if (skinMenuOpen) {
         setSkinMenuOpen(false)
       } else if (guideOpen) {
@@ -119,7 +124,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, deliveryOpen, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, outputsOpen, setSettingsOpen])
+  }, [compareLightbox.open, closeCompareLightbox, inpaintModal.open, closeInpaintStudio, deliveryOpen, sopModalOpen, setSopModalOpen, skinMenuOpen, guideOpen, settingsOpen, userMgmtOpen, assetPackOpen, walkthroughOpen, integratedOpen, outputsOpen, setSettingsOpen])
 
   // 窗口缩放时自动重算换肤弹出菜单锚点
   useEffect(() => {
@@ -379,6 +384,7 @@ export const App: React.FC = () => {
       <OutputsDrawer open={outputsOpen} onClose={() => setOutputsOpen(false)} />
       <AssetPackAndBomModal open={assetPackOpen} initialTab={assetHubTab} onClose={() => setAssetPackOpen(false)} />
       <DeliveryExportModal open={deliveryOpen} onClose={() => setDeliveryOpen(false)} />
+      <DesignerSopModal />
       <UserManagementModal open={userMgmtOpen} onClose={() => setUserMgmtOpen(false)} />
       <OnboardingGuideModal
         open={guideOpen}

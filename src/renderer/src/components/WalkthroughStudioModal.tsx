@@ -16,9 +16,15 @@ import {
   ExternalLink,
   Plus,
   Image as ImageIcon,
-  MapPin
+  MapPin,
+  MessageSquareText,
+  Copy,
+  ChevronDown,
+  ChevronUp,
+  ShieldCheck
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
+import { buildHomeownerDialogueScript } from '../../../shared/sop/intakeParser'
 import {
   buildGrowthTimelapsePrompt,
   checkWaypointCornerWarning,
@@ -199,7 +205,8 @@ async function renderMinimapCanvasDataUrls(
 }
 
 export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
-  const { projectName, projectSession, assets } = useWorkbenchStore()
+  const { projectName, projectSession, assets, sopState, setDigitalHumanSettings, pushToast } = useWorkbenchStore()
+  const [dialoguePanelOpen, setDialoguePanelOpen] = useState(false)
   const [floorplanUrl, setFloorplanUrl] = useState<string>('')
   const [waypoints, setWaypoints] = useState<WalkthroughWaypoint[]>(() => createInitialWaypoints())
   const [selectedWpId, setSelectedWpId] = useState<string>('wp-1')
@@ -1476,6 +1483,139 @@ export const WalkthroughStudioModal: React.FC<Props> = ({ open, onClose }) => {
               <div className="rounded-[12px] bg-rose-500/15 border border-rose-500/35 px-3.5 py-2.5 text-[11.5px] text-rose-500 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{assembleError}</span>
+              </div>
+            )}
+          </div>
+
+          {/* 入户情景对话脚本 & 业主数字人授权（SOP 规范）折叠栏 */}
+          <div
+            className="shrink-0"
+            style={{ background: 'var(--bg-surface)', borderTop: '1px solid var(--border-default)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setDialoguePanelOpen((v) => !v)}
+              className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left cursor-pointer hover:opacity-90"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <MessageSquareText className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                <span className="text-[11.5px] font-semibold truncate">
+                  入户情景对话脚本 &amp; 业主数字人授权（SOP 规范）
+                </span>
+                <span
+                  className={`text-[9.5px] px-1.5 py-0.5 rounded-full font-medium shrink-0 ${
+                    sopState.digitalHumanAuthorized
+                      ? 'bg-emerald-500/15 text-emerald-500'
+                      : 'bg-amber-500/15 text-amber-500'
+                  }`}
+                >
+                  {sopState.digitalHumanAuthorized ? '已获书面授权' : '未授权 · 禁数字人'}
+                </span>
+              </div>
+              <span style={{ color: 'var(--text-muted)' }}>
+                {dialoguePanelOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+              </span>
+            </button>
+
+            {dialoguePanelOpen && (
+              <div
+                className="px-3.5 pb-3 pt-1 space-y-2"
+                style={{ borderTop: '1px solid var(--border-subtle)' }}
+              >
+                <label
+                  className="flex items-start gap-2 rounded-[9px] px-2.5 py-2 text-[10.5px] cursor-pointer select-none"
+                  style={{
+                    background: sopState.digitalHumanAuthorized
+                      ? 'rgba(16, 185, 129, 0.10)'
+                      : 'rgba(245, 158, 11, 0.12)',
+                    border: sopState.digitalHumanAuthorized
+                      ? '1px solid rgba(16, 185, 129, 0.35)'
+                      : '1px solid rgba(245, 158, 11, 0.40)',
+                    color: 'var(--text-primary)'
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={sopState.digitalHumanAuthorized}
+                    onChange={(e) =>
+                      setDigitalHumanSettings({ digitalHumanAuthorized: e.target.checked })
+                    }
+                    className="mt-0.5 accent-[#d4b483] cursor-pointer shrink-0"
+                  />
+                  <span className="leading-snug flex items-center gap-1.5">
+                    <ShieldCheck
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        sopState.digitalHumanAuthorized ? 'text-emerald-500' : 'text-amber-500'
+                      }`}
+                    />
+                    <span>
+                      已取得业主本人书面肖像与声音授权（SOP 强约束：未授权严禁启用数字人入户）
+                    </span>
+                  </span>
+                </label>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const generated = buildHomeownerDialogueScript(
+                        sopState.brief,
+                        waypoints.map((w) => w.roomName)
+                      )
+                      setDigitalHumanSettings({ digitalHumanScript: generated })
+                      pushToast({
+                        kind: 'success',
+                        title: '已生成入户情景对话脚本',
+                        detail: sopState.brief
+                          ? `已融合「${sopState.brief.stylePalette.styleName}」任务书与 ${waypoints.length} 个漫游锚点`
+                          : `已基于当前 ${waypoints.length} 个漫游点位生成情景对话脚本`
+                      })
+                    }}
+                    className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[10.5px] font-medium flex items-center gap-1 cursor-pointer"
+                    style={{ color: 'var(--accent-brass)' }}
+                  >
+                    <Sparkles className="w-3 h-3 shrink-0" />
+                    <span>✦ 根据需求任务书自动生成入户情景对话</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!sopState.digitalHumanScript.trim()}
+                    onClick={() => {
+                      const text = sopState.digitalHumanScript.trim()
+                      if (!text) return
+                      navigator.clipboard
+                        ?.writeText(text)
+                        .then(() => {
+                          pushToast({
+                            kind: 'success',
+                            title: '入户情景对话脚本已复制',
+                            detail: '可直接粘贴至配音工具或剪映字幕轨道'
+                          })
+                        })
+                        .catch(() => {
+                          pushToast({
+                            kind: 'warning',
+                            title: '复制失败，请手动全选复制文本框内容'
+                          })
+                        })
+                    }}
+                    className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[10.5px] flex items-center gap-1 cursor-pointer disabled:opacity-45"
+                  >
+                    <Copy className="w-3 h-3 shrink-0" />
+                    <span>复制脚本</span>
+                  </button>
+                </div>
+
+                <textarea
+                  rows={4}
+                  value={sopState.digitalHumanScript}
+                  onChange={(e) =>
+                    setDigitalHumanSettings({ digitalHumanScript: e.target.value })
+                  }
+                  placeholder="点击上方按钮根据《设计任务书》与漫游路线一键生成入户情景解说/业主对话脚本，或直接手写编辑..."
+                  className="apple-input w-full rounded-[9px] p-2 text-[10.5px] leading-relaxed resize-none"
+                />
               </div>
             )}
           </div>

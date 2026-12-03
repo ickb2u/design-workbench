@@ -5,6 +5,23 @@ All notable changes to **Design Workbench（造境工作台）** are documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-03
+
+### Added
+- **Full-Cycle Interior Designer SOP Workbench (4 Stages + Gate Confirmations)**:
+  - Added per-project persisted `ProjectSopState` (`wb-sop-state-${projectId}`) with 4 gated stages (`需求定向` → `概念提案` → `方案深化` → `工程落地`), Sidebar quick-launch status card, and `<DesignerSopModal />` integrated into the global `Escape` z-index chain.
+  - Added deterministic homeowner questionnaire parser (`intakeParser.ts`) with offline `.docx` text extraction (`mammoth`, BSD-2-Clause), automatically compiling 9-dimension Design Brief IR, style/color/lighting specs, mandatory redlines, must-haves, dedicated MEP equipment lists, missing-risk follow-up scripts, 3 differentiated concept options (`A/B/C`), and entry-sequence homeowner dialogue scripts.
+  - Added **Global Redline Injection** (`buildGlobalBriefPromptGuard`): when enabled, automatically enforces homeowner redlines in both **Code Mode Agent** prompts and **Multi-Zone / Single-Zone Local Inpaint** (`InpaintMaskModal`) with a live redline-lock badge.
+  - Added **CAD Drawing AI Colorization** (`colorizeCadDrawing`) supporting colored floorplan, colored MEP, and colored elevation workflows with adjustable line preservation.
+- **Commercial 5-Part Proposal PPTX, 6-Sheet Cross-Audited Excel & A4 SOP Manual**:
+  - Upgraded `pptxDeckBuilder.ts` & `DeliveryExportModal` with **Five-Part Commercial Concept Proposal** mode (`five-part-proposal`) alongside the classic `gallery` mode, rendering client brief/redlines, A/B/C comparison matrices, CMF & renders, and budget milestones.
+  - Upgraded `excelQuoteBuilder.ts` from 4 to **6 cross-audited formula worksheets** (`三档造价总览`, `核心主材估算明细`, `12区家具BOM清单`, `全屋水电点位表`, `主材采购与交期表`, `五金单列防替换表`) with loss-factor formulas (`ROUND`), dedicated homeowner MEP rows from `DesignBriefIR`, and bottom cross-sheet audit checks (`Sheet 1 / Sheet 5 / Sheet 6`).
+  - Added standalone zero-CDN, XSS-escaped **A4 Print-Ready SOP Delivery Manual** (`sopReportBuilder.ts`) combining the 9-dimension Design Brief, A/B/C sign-off, 9-item 3-level drawing review checklist, change-order ledger (`CO-01+`, with automatic retrospective alert at `≥ 3` orders), 4-party kickoff points, 6 concealed acceptance standards, and 6-item pre-delivery checklist.
+- **Walkthrough Situational Dialogue & Digital Human Authorization Gate**:
+  - Added a collapsible SOP compliance bar in `WalkthroughStudioModal` enforcing mandatory written homeowner portrait/voice authorization before digital human entry, plus 1-click generation and clipboard copy of the entry-sequence dialogue script.
+- **QA Regression Expansion (10/10 Suites)**:
+  - Updated Suite 3 for 6-sheet Excel verification (including Sheet 5/6 & cross-sheet audit formulas) and added **Suite 10** validating `intakeParser`, 3-option concept generation, 5-part commercial PPTX XML content, 6-sheet brief-enriched Excel, and A4 SOP report XSS escaping & `≥ 3` change-order retrospective alerts.
+
 ## [0.3.0] - 2026-12-03
 
 ### Added

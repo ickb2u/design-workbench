@@ -12,11 +12,14 @@ import {
   Paintbrush,
   Lock,
   Sparkles,
-  Loader2
+  Loader2,
+  ClipboardCheck,
+  ShieldCheck
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { AssetCategory } from '../types/workbench'
 import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
+import { SOP_STAGES } from '../../../shared/sop/designerSopTypes'
 
 const CATEGORIES: Array<{ key: AssetCategory; label: string; icon: React.ReactNode }> = [
   { key: 'floorplans', label: '平面图 / CAD', icon: <FileImage className="w-3.5 h-3.5" style={{ color: 'var(--port-plan)' }} /> },
@@ -41,6 +44,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
     openInpaintStudio,
     activeStyleBibleId,
     setActiveStyleBibleId,
+    sopState,
+    setSopModalOpen,
     loadSampleVillaProject,
     pushToast
   } = useWorkbenchStore()
@@ -49,6 +54,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
   const activeBible = activeStyleBibleId
     ? STYLE_BIBLE_PRESETS.find((b) => b.id === activeStyleBibleId) || null
     : null
+  const activeStageMeta = SOP_STAGES.find((s) => s.id === sopState.activeStage) ?? SOP_STAGES[0]
+  const stageNumZh = ['一', '二', '三', '四'][activeStageMeta.index - 1] ?? String(activeStageMeta.index)
+  const confirmedStageCount = SOP_STAGES.filter((s) => sopState.stageConfirmations[s.id]?.confirmed).length
 
   const handleLoadSampleVilla = async () => {
     if (loadingSample) return
@@ -151,6 +159,62 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenGuide }) => {
               </option>
             ))}
           </select>
+        </div>
+
+        {/* 全流程 SOP · 四阶段工作台 */}
+        <div
+          className="rounded-[10px] p-2 space-y-1.5"
+          style={{
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--accent-brass-border)'
+          }}
+        >
+          <div className="flex items-center justify-between gap-1 text-[10px]">
+            <span className="font-semibold flex items-center gap-1 truncate" style={{ color: 'var(--accent-brass)' }}>
+              <ClipboardCheck className="w-3 h-3 shrink-0" />
+              全流程 SOP · 四阶段工作台
+            </span>
+            <span className="text-[9.5px] font-mono tabular-nums shrink-0" style={{ color: 'var(--text-muted)' }}>
+              {confirmedStageCount}/4
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-1.5 text-[10px]">
+            <span
+              className="px-1.5 py-0.5 rounded-[5px] font-medium truncate"
+              style={{
+                background: 'var(--accent-brass-soft)',
+                color: 'var(--accent-brass)'
+              }}
+              title={activeStageMeta.summary}
+            >
+              阶段{stageNumZh} · {activeStageMeta.label.split(' · ')[1] || activeStageMeta.label}
+            </span>
+            {sopState.brief ? (
+              <span
+                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-[9.5px] font-medium shrink-0"
+                style={{
+                  background: sopState.enforceRedlinesGlobally ? 'rgba(239, 68, 68, 0.14)' : 'var(--bg-elevated)',
+                  color: sopState.enforceRedlinesGlobally ? '#ef4444' : 'var(--text-secondary)'
+                }}
+                title={sopState.brief.redlines.join('；') || '已解析客户设计任务书'}
+              >
+                <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                红线 {sopState.brief.redlines.length} 条
+              </span>
+            ) : (
+              <span className="text-[9.5px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                导入需求表
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSopModalOpen(true)}
+            className="wb-btn-secondary w-full py-1.5 px-2 rounded-[7px] text-[10.5px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+            style={{ color: 'var(--accent-brass)' }}
+          >
+            打开全流程 SOP
+          </button>
         </div>
       </div>
 

@@ -31,6 +31,7 @@ import {
   Eye
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
+import { buildGlobalBriefPromptGuard } from '../../../shared/sop/intakeParser'
 import {
   CC0_PBR_MATERIALS,
   type MaterialCategory,
@@ -244,6 +245,7 @@ export const InpaintMaskModal: React.FC = () => {
     setAssetStatus,
     projectSession,
     activeStyleBibleId,
+    sopState,
     syncImageToCanvas,
     refreshProjectSnapshot,
     pushToast
@@ -1754,6 +1756,14 @@ export const InpaintMaskModal: React.FC = () => {
         .map((zi) => `区域${zi.zone} ${zi.targetTag || summarizePromptSnippet(zi.prompt, 12)}`)
         .join(' + ')
 
+      const baseStylePrompt = useStyleBible && activeBible ? activeBible.dnaPrompt : ''
+      const briefRedlineGuard =
+        sopState.enforceRedlinesGlobally && sopState.brief
+          ? buildGlobalBriefPromptGuard(sopState.brief)
+          : ''
+      const mergedStyleBiblePrompt =
+        [baseStylePrompt, briefRedlineGuard].filter(Boolean).join('\n\n') || undefined
+
       const res = await window.workbenchApi.workspace.inpaintRegion(
         {
           sourceImageUrl: sourceUrl,
@@ -1767,7 +1777,7 @@ export const InpaintMaskModal: React.FC = () => {
           blendMode,
           provider,
           gflowProfile: gflowProfile || undefined,
-          styleBiblePrompt: useStyleBible && activeBible ? activeBible.dnaPrompt : undefined,
+          styleBiblePrompt: mergedStyleBiblePrompt,
           title: `${sourceTitle}_${titleTag}`
         },
         projectSession
@@ -2768,6 +2778,25 @@ export const InpaintMaskModal: React.FC = () => {
           >
             {/* 模式切换 Tabs */}
             <div className="p-3 pb-2 space-y-2 shrink-0" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+              {sopState.enforceRedlinesGlobally && sopState.brief && sopState.brief.redlines.length > 0 && (
+                <div
+                  className="flex items-center justify-between gap-2 px-2.5 py-1 rounded-[8px] text-[10px]"
+                  style={{
+                    background: 'rgba(239, 68, 68, 0.12)',
+                    border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: 'var(--text-primary)'
+                  }}
+                  title={sopState.brief.redlines.join('；')}
+                >
+                  <span className="inline-flex items-center gap-1 font-semibold text-red-500 dark:text-red-400 shrink-0">
+                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                    已联动 {sopState.brief.redlines.length} 条业主红线
+                  </span>
+                  <span className="truncate text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                    {sopState.brief.redlines[0]}
+                  </span>
+                </div>
+              )}
               <div className="grid grid-cols-5 gap-1">
                 {[
                   { id: 'fixtures' as const, label: '灯具', icon: <Lamp className="w-3 h-3" /> },

@@ -395,7 +395,10 @@ async function main() {
       openAssetMod,
       workspaceMod,
       nlSceneMod,
-      inpaintMod
+      inpaintMod,
+      sopTypesMod,
+      intakeMod,
+      sopReportMod
     ] = await Promise.all([
       bundleTsModule(bundleDir, 'src/main/security/safeHttpsImageFetch.ts', 'safeHttpsImageFetch'),
       bundleTsModule(bundleDir, 'src/main/presentation/pptxDeckBuilder.ts', 'pptxDeckBuilder'),
@@ -406,7 +409,10 @@ async function main() {
       bundleTsModule(bundleDir, 'src/main/assets/openAssetClient.ts', 'openAssetClient'),
       bundleTsModule(bundleDir, 'src/main/workspace.ts', 'workspace'),
       bundleTsModule(bundleDir, 'src/shared/geometry/nlSceneGenerator.ts', 'nlSceneGenerator'),
-      bundleTsModule(bundleDir, 'src/main/inpaint/inpaintEngine.ts', 'inpaintEngine')
+      bundleTsModule(bundleDir, 'src/main/inpaint/inpaintEngine.ts', 'inpaintEngine'),
+      bundleTsModule(bundleDir, 'src/shared/sop/designerSopTypes.ts', 'designerSopTypes'),
+      bundleTsModule(bundleDir, 'src/shared/sop/intakeParser.ts', 'intakeParser'),
+      bundleTsModule(bundleDir, 'src/main/presentation/sopReportBuilder.ts', 'sopReportBuilder')
     ])
 
     // Prepare reusable valid PNG fixtures (landscape 800x400, portrait 400x800, plain text)
@@ -594,9 +600,9 @@ async function main() {
     })
 
     // -----------------------------------------------------------------------
-    // 3. excelQuoteBuilder: 4 sheets, SUM/IF formulas, cross-sheet refs, no _bom_cache
+    // 3. excelQuoteBuilder: 6 sheets, SUM/IF/ROUND formulas, cross-sheet refs, no _bom_cache
     // -----------------------------------------------------------------------
-    await runSuite('3. excelQuoteBuilder (4 sheets + dynamic SUM/IF + cross-sheet formulas + zero _bom_cache)', async () => {
+    await runSuite('3. excelQuoteBuilder (6 sheets + dynamic SUM/IF/ROUND + cross-sheet audit formulas + zero _bom_cache)', async () => {
       const excelProjectDir = join(workRoot, 'proj-excel')
       const res = await excelMod.exportExcelQuotationAndBom(
         {
@@ -611,7 +617,9 @@ async function main() {
         '三档造价总览',
         '核心主材估算明细',
         '12区家具BOM清单',
-        '全屋水电点位表'
+        '全屋水电点位表',
+        '主材采购与交期表',
+        '五金单列防替换表'
       ])
       assert.equal(res.areaM2, 185)
       assert.ok(res.bytes > 5000)
@@ -619,7 +627,7 @@ async function main() {
       // Reload persisted .xlsx via ExcelJS to verify true serialized formulas
       const wb = new ExcelJS.Workbook()
       await wb.xlsx.readFile(res.xlsxPath)
-      assert.equal(wb.worksheets.length, 4)
+      assert.equal(wb.worksheets.length, 6)
 
       const s1 = wb.getWorksheet('三档造价总览')
       assert.ok(s1)
@@ -644,6 +652,40 @@ async function main() {
       }
       assert.equal(s2.getCell('G11').value?.formula, 'SUM(G2:G10)')
 
+      // Sheet 5: 主材采购与交期表 (loss-adjusted qty & subtotal formulas)
+      const s5 = wb.getWorksheet('主材采购与交期表')
+      assert.ok(s5)
+      for (let rowIdx = 4; rowIdx <= 15; rowIdx++) {
+        assert.equal(
+          s5.getCell(`J${rowIdx}`).value?.formula,
+          `ROUND(H${rowIdx}*(1+I${rowIdx}),1)`,
+          `Sheet 5 J${rowIdx} loss-rate formula mismatch`
+        )
+        assert.equal(
+          s5.getCell(`L${rowIdx}`).value?.formula,
+          `ROUND(J${rowIdx}*K${rowIdx},0)`,
+          `Sheet 5 L${rowIdx} subtotal formula mismatch`
+        )
+      }
+      assert.equal(s5.getCell('L16').value?.formula, 'SUM(L4:L15)')
+
+      // Sheet 6: 五金单列防替换表 (line formulas + 3-way cross-sheet audit formulas)
+      const s6 = wb.getWorksheet('五金单列防替换表')
+      assert.ok(s6)
+      for (let rowIdx = 5; rowIdx <= 14; rowIdx++) {
+        assert.equal(s6.getCell(`I${rowIdx}`).value?.formula, `G${rowIdx}*H${rowIdx}`)
+      }
+      assert.equal(s6.getCell('I15').value?.formula, 'SUM(I5:I14)')
+      assert.equal(s6.getCell('D19').value?.formula, "'三档造价总览'!D13")
+      assert.equal(s6.getCell('D20').value?.formula, "'主材采购与交期表'!L16")
+      assert.equal(s6.getCell('D21').value?.formula, "'五金单列防替换表'!I15")
+      assert.equal(s6.getCell('D22').value?.formula, 'D20+D21')
+      assert.equal(s6.getCell('E22').value?.formula, 'IF(D19>0,D22/D19,0)')
+      assert.ok(
+        String(s6.getCell('F22').value?.formula || '').startsWith('IF(D22<=D19,'),
+        'Sheet 6 F22 must contain cross-sheet budget audit IF formula'
+      )
+
       // Verify zero leaked _bom_cache directories inside projectDir
       const leakedDirs = findDirsMatching(
         excelProjectDir,
@@ -651,7 +693,7 @@ async function main() {
       )
       assert.deepEqual(leakedDirs, [], `Leaked BOM cache directories found: ${leakedDirs.join(', ')}`)
 
-      return '4 sheets verified, SUM/IF & cross-sheet formulas intact, 0 leaked _bom_cache'
+      return '6 sheets verified, Sheet 1/2/5/6 & cross-sheet audit formulas intact, 0 leaked _bom_cache'
     })
 
     // -----------------------------------------------------------------------
@@ -1095,6 +1137,230 @@ async function main() {
       )
 
       return '3-zone A/B/C directives OK, single-zone backwards-compatible, empty/whitespace zones ignored'
+    })
+
+    // -----------------------------------------------------------------------
+    // 10. Designer SOP v0.4.0: intakeParser + 5-part PPTX + 6-sheet Excel with brief + A4 SOP report
+    // -----------------------------------------------------------------------
+    await runSuite('10. Designer SOP v0.4.0 (intakeParser + 5-part PPTX + 6-sheet Excel with brief + A4 SOP report)', async () => {
+      // 10a. parseQuestionnaireToBrief on SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE
+      const brief = intakeMod.parseQuestionnaireToBrief(sopTypesMod.SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE)
+      assert.ok(
+        brief.stylePalette.styleName.includes('轻法式'),
+        `Expected styleName to include 轻法式, got: ${brief.stylePalette.styleName}`
+      )
+      assert.ok(
+        brief.redlines.some((r) => r.includes('严禁开放式厨房')),
+        `Expected 严禁开放式厨房 redline, got: ${JSON.stringify(brief.redlines)}`
+      )
+      assert.ok(
+        brief.redlines.some((r) => r.includes('卧室严禁配置电视或视听设备')),
+        `Expected 卧室严禁配置电视或视听设备 redline, got: ${JSON.stringify(brief.redlines)}`
+      )
+      assert.ok(
+        brief.redlines.some((r) => r.includes('全屋严禁配置投影仪')),
+        `Expected 全屋严禁配置投影仪 redline, got: ${JSON.stringify(brief.redlines)}`
+      )
+      assert.ok(
+        brief.redlines.some((r) => r.includes('全屋严禁配置鱼缸')),
+        `Expected 全屋严禁配置鱼缸 redline, got: ${JSON.stringify(brief.redlines)}`
+      )
+      assert.ok(
+        brief.redlines.some((r) => r.includes('镜前')),
+        `Expected 镜前 redline, got: ${JSON.stringify(brief.redlines)}`
+      )
+      assert.ok(
+        brief.mustHaves.some((m) => m.includes('大酒柜')),
+        `Expected 大酒柜 must-have, got: ${JSON.stringify(brief.mustHaves)}`
+      )
+      assert.ok(
+        brief.mustHaves.some((m) => m.includes('钢琴')),
+        `Expected 钢琴 must-have, got: ${JSON.stringify(brief.mustHaves)}`
+      )
+      assert.ok(
+        brief.equipmentList.some((e) => e.includes('中央空调')),
+        `Expected 中央空调 equipment, got: ${JSON.stringify(brief.equipmentList)}`
+      )
+      assert.ok(
+        brief.equipmentList.some((e) => e.includes('地暖')),
+        `Expected 地暖 equipment, got: ${JSON.stringify(brief.equipmentList)}`
+      )
+      assert.ok(
+        brief.missingRiskItems.length >= 3,
+        `Expected >= 3 missingRiskItems, got ${brief.missingRiskItems.length}`
+      )
+
+      const promptGuard = intakeMod.buildGlobalBriefPromptGuard(brief)
+      assert.ok(promptGuard.includes('MANDATORY REDLINES') && promptGuard.includes('严禁开放式厨房'))
+
+      // 10b. generateThreeConceptOptions(brief) -> 3 differentiated A/B/C options with 1 recommended
+      const conceptOptions = intakeMod.generateThreeConceptOptions(brief, landscapePngPath)
+      assert.equal(conceptOptions.length, 3)
+      assert.deepEqual(
+        conceptOptions.map((o) => o.optionId),
+        ['A', 'B', 'C']
+      )
+      for (const opt of conceptOptions) {
+        assert.ok(opt.solves.length > 0, `Option ${opt.optionId} must have solves`)
+        assert.ok(opt.sacrifices.length > 0, `Option ${opt.optionId} must have sacrifices`)
+        assert.ok(opt.oneLineTradeoff.trim().length > 0, `Option ${opt.optionId} must have oneLineTradeoff`)
+      }
+      assert.equal(
+        conceptOptions.filter((o) => o.recommended).length,
+        1,
+        'Expected exactly 1 recommended concept option'
+      )
+
+      // 10c. Five-part commercial proposal PPTX with brief & conceptOptions
+      const sopPptxDir = join(workRoot, 'proj-sop-pptx')
+      const fivePartRes = await pptxMod.exportEditablePptxDeck(
+        {
+          projectTitle: '杭州云栖澜庭·林女士轻法式商业概念提案',
+          theme: 'obsidian',
+          areaM2: 195,
+          mode: 'five-part-proposal',
+          brief,
+          conceptOptions,
+          renders: [
+            { title: '轻法式客厅大酒柜视角', url: landscapePngPath, roomTag: '客餐厅公区' },
+            { title: '主卧步入式衣帽间视角', url: portraitPngPath, roomTag: '主卧套房' }
+          ]
+        },
+        sopPptxDir
+      )
+      assert.ok(fivePartRes.slideCount >= 6, `Expected >= 6 slides in 5-part PPTX, got ${fivePartRes.slideCount}`)
+      assert.ok(fivePartRes.bytes > 5000)
+
+      const fivePartZip = await JSZip.loadAsync(readFileSync(fivePartRes.pptxPath))
+      const fivePartSlideNames = Object.keys(fivePartZip.files)
+        .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
+        .sort()
+      assert.equal(fivePartSlideNames.length, fivePartRes.slideCount)
+
+      let allSlidesXml = ''
+      for (const sName of fivePartSlideNames) {
+        const xml = await fivePartZip.files[sName].async('string')
+        assert.equal(xml.includes('undefined'), false, `5-part PPTX ${sName} must not contain "undefined"`)
+        allSlidesXml += xml
+      }
+      assert.ok(allSlidesXml.includes('严禁开放式厨房'), 'Expected Chinese redline text inside 5-part PPTX slides')
+      assert.ok(
+        allSlidesXml.includes('方案 A') && allSlidesXml.includes('方案 B') && allSlidesXml.includes('方案 C'),
+        'Expected A/B/C 3-option comparison text inside 5-part PPTX slides'
+      )
+      assert.ok(allSlidesXml.includes('轻法式'), 'Expected style name 轻法式 inside 5-part PPTX slides')
+
+      // 10d. 6-sheet Excel with brief -> homeowner MEP rows on Sheet 4 & cross-sheet audit on Sheet 6
+      const sopExcelDir = join(workRoot, 'proj-sop-excel')
+      const sopExcelRes = await excelMod.exportExcelQuotationAndBom(
+        {
+          projectTitle: '云栖澜庭195平轻法式',
+          areaM2: 195,
+          styleName: brief.stylePalette.styleName,
+          brief
+        },
+        sopExcelDir
+      )
+      assert.equal(sopExcelRes.sheetNames.length, 6)
+
+      const sopWb = new ExcelJS.Workbook()
+      await sopWb.xlsx.readFile(sopExcelRes.xlsxPath)
+      const s4 = sopWb.getWorksheet('全屋水电点位表')
+      assert.ok(s4)
+      const s4Zones = []
+      s4.eachRow((row, rowNumber) => {
+        if (rowNumber >= 2) {
+          const val = String(row.getCell(1).value || '')
+          if (val) s4Zones.push(val)
+        }
+      })
+      assert.ok(s4Zones.includes('专项·中央空调'), `Expected 专项·中央空调 row on Sheet 4, got: ${s4Zones.join(', ')}`)
+      assert.ok(s4Zones.includes('专项·全屋地暖'), `Expected 专项·全屋地暖 row on Sheet 4, got: ${s4Zones.join(', ')}`)
+      assert.ok(s4Zones.includes('专项·厨房空调'), `Expected 专项·厨房空调 row on Sheet 4, got: ${s4Zones.join(', ')}`)
+      assert.ok(s4Zones.includes('专项·大酒柜'), `Expected 专项·大酒柜 row on Sheet 4, got: ${s4Zones.join(', ')}`)
+      assert.ok(s4Zones.includes('专项·钢琴区'), `Expected 专项·钢琴区 row on Sheet 4, got: ${s4Zones.join(', ')}`)
+
+      const sopS6 = sopWb.getWorksheet('五金单列防替换表')
+      assert.ok(sopS6)
+      assert.equal(sopS6.getCell('D19').value?.formula, "'三档造价总览'!D13")
+      assert.equal(sopS6.getCell('D20').value?.formula, "'主材采购与交期表'!L16")
+      assert.equal(sopS6.getCell('D21').value?.formula, "'五金单列防替换表'!I15")
+      assert.equal(sopS6.getCell('D22').value?.formula, 'D20+D21')
+      assert.ok(String(sopS6.getCell('F22').value?.formula || '').startsWith('IF(D22<=D19,'))
+
+      // 10e. A4 standalone SOP report: zero CDN, XSS escaping, >= 3 change-order retrospective alert
+      const sopReportDir = join(workRoot, 'proj-sop-report')
+      const sopState = sopTypesMod.createDefaultSopState()
+      sopState.brief = brief
+      sopState.conceptOptions = conceptOptions
+      sopState.changeOrders = [
+        {
+          id: 'co-1',
+          code: 'CO-01',
+          date: '2026-12-01',
+          reason: '<img src=x onerror=alert(2)>增补厨房专用空调冷凝排水改道',
+          impactScope: '封闭中厨天花与排水',
+          costDeltaCny: 3200,
+          status: 'signed',
+          signedBy: '林女士'
+        },
+        {
+          id: 'co-2',
+          code: 'CO-02',
+          date: '2026-12-02',
+          reason: '大酒柜内部加装恒温散热格栅与层板感应灯带',
+          impactScope: '餐厅高定柜体与弱电',
+          costDeltaCny: 4800,
+          status: 'signed',
+          signedBy: '林女士'
+        },
+        {
+          id: 'co-3',
+          code: 'CO-03',
+          date: '2026-12-03',
+          reason: '双阴面卫生间镜前防雾灯带升级 Ra97 调光驱动',
+          impactScope: '主卫/客卫照明回路',
+          costDeltaCny: 2100,
+          status: 'pending'
+        }
+      ]
+      const reportRes = sopReportMod.exportSopDeliveryReport(
+        {
+          projectTitle: '<script>alert("sop-xss")</script>云栖澜庭轻法式全案',
+          sopState
+        },
+        sopReportDir
+      )
+      assert.ok(existsSync(reportRes.htmlPath))
+      assert.ok(reportRes.bytes > 3000)
+
+      const reportHtml = readFileSync(reportRes.htmlPath, 'utf-8')
+      assert.equal(
+        /https?:\/\/(?:cdn|unpkg|cdnjs|fonts\.googleapis|jsdelivr)/i.test(reportHtml),
+        false,
+        'SOP report HTML must have zero external CDN references'
+      )
+      assert.equal(reportHtml.includes('<script src='), false, 'SOP report HTML must not load external scripts')
+      assert.equal(reportHtml.includes('<link rel="stylesheet"'), false, 'SOP report HTML must not load external stylesheets')
+      assert.equal(
+        reportHtml.includes('<script>alert("sop-xss")</script>'),
+        false,
+        'XSS script tag in projectTitle must be escaped'
+      )
+      assert.equal(
+        reportHtml.includes('<img src=x onerror=alert(2)>'),
+        false,
+        'XSS img payload in change order must be escaped'
+      )
+      assert.ok(reportHtml.includes('&lt;script&gt;alert(&quot;sop-xss&quot;)&lt;/script&gt;'))
+      assert.ok(reportHtml.includes('&lt;img src=x onerror=alert(2)&gt;'))
+      assert.ok(reportHtml.includes('@page') && reportHtml.includes('A4'), 'Expected A4 print layout styles')
+      assert.ok(
+        reportHtml.includes('需求遗漏复盘提醒') && reportHtml.includes('3 项预警阈值'),
+        'Expected >= 3 change-order retrospective alert banner'
+      )
+
+      return `brief(${brief.redlines.length} redlines/${brief.missingRiskItems.length} risks), 3 options A/B/C, 5-part PPTX(${fivePartRes.slideCount}p), 6-sheet Excel(+${s4Zones.filter((z) => z.startsWith('专项·')).length} MEP), A4 SOP HTML(0 CDN/XSS safe/retro-alert)`
     })
   } finally {
     try {

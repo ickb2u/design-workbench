@@ -1,6 +1,6 @@
 {
   "name": "design-workbench",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "AI 全链路室内/建筑/景观设计工作台（Code 智能体 + 无限节点画布）",
   "main": "./out/main/index.js",
   "author": "Design Workbench",
@@ -19,6 +19,7 @@
     "@xyflow/react": "^12.4.2",
     "exceljs": "^4.4.0",
     "lucide-react": "^0.469.0",
+    "mammoth": "^1.13.0",
     "pptxgenjs": "^4.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

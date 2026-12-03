@@ -9,7 +9,8 @@ import {
   CheckCircle2,
   FolderOpen,
   Sparkles,
-  Check
+  Check,
+  ClipboardCheck
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
@@ -27,16 +28,20 @@ interface ExportLog {
 }
 
 export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
-  const { projectName, projectSession, assets, activeStyleBibleId, pushToast } = useWorkbenchStore()
+  const { projectName, projectSession, assets, activeStyleBibleId, sopState, setSopModalOpen, pushToast } =
+    useWorkbenchStore()
 
   const [title, setTitle] = useState('')
   const [areaM2, setAreaM2] = useState(180)
   const [areaInput, setAreaInput] = useState('180')
   const [pptxTheme, setPptxTheme] = useState<'obsidian' | 'ivory'>('obsidian')
+  const [pptxMode, setPptxMode] = useState<'five-part-proposal' | 'gallery'>(() =>
+    sopState.brief ? 'five-part-proposal' : 'gallery'
+  )
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [fallbackGallery, setFallbackGallery] = useState<InspirationGalleryItem[]>([])
 
-  const [busyAction, setBusyAction] = useState<'pptx' | 'xlsx' | 'vr' | 'html' | null>(null)
+  const [busyAction, setBusyAction] = useState<'pptx' | 'xlsx' | 'vr' | 'html' | 'sop' | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [logs, setLogs] = useState<ExportLog[]>([])
 
@@ -85,6 +90,12 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   useEffect(() => {
     if (!open) return
     setTitle(projectName || '全屋空间设计概念提案')
+    setPptxMode(sopState.brief ? 'five-part-proposal' : 'gallery')
+    if (sopState.brief?.areaM2 && Number.isFinite(sopState.brief.areaM2)) {
+      const clamped = Math.max(25, Math.min(3000, Math.round(sopState.brief.areaM2)))
+      setAreaM2(clamped)
+      setAreaInput(String(clamped))
+    }
     setErrorMsg(null)
     if (projectRenders.length === 0 && fallbackGallery.length === 0 && window.workbenchApi?.workspace?.listInspirationGallery) {
       window.workbenchApi.workspace
@@ -92,7 +103,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         .then((list) => setFallbackGallery(list))
         .catch(() => {})
     }
-  }, [open, projectName, projectRenders.length, fallbackGallery.length])
+  }, [open, projectName, projectRenders.length, fallbackGallery.length, sopState.brief])
 
   useEffect(() => {
     if (!open) return
@@ -132,7 +143,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
       setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出可编辑 PPTX。')
       return
     }
-    if (effectiveImages.length === 0) {
+    if (effectiveImages.length === 0 && !(pptxMode === 'five-part-proposal' && sopState.brief)) {
       setErrorMsg('请至少勾选 1 张效果图后再导出可编辑 PPTX。')
       return
     }
@@ -146,6 +157,9 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
           theme: pptxTheme,
           areaM2: clampedArea,
           styleBibleId: activeBible.id,
+          mode: pptxMode,
+          brief: sopState.brief ?? undefined,
+          conceptOptions: sopState.conceptOptions.length > 0 ? sopState.conceptOptions : undefined,
           renders: effectiveImages.map((img) => ({
             title: img.title,
             url: img.url,
@@ -155,9 +169,10 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         },
         projectSession
       )
+      const modeLabel = pptxMode === 'five-part-proposal' ? '五段式商业概念提案 PPTX' : '效果图画廊版 PPTX'
       setLogs((prev) => [
         {
-          kind: '可编辑 PPTX 提案',
+          kind: modeLabel,
           path: res.pptxPath,
           summary: `${res.slideCount} 页 · ${(res.bytes / 1024 / 1024).toFixed(2)} MB · PowerPoint/Keynote/WPS 原生可改字`
         },
@@ -165,7 +180,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
       ])
       pushToast({
         kind: 'success',
-        title: `可编辑 PPTX 提案已导出（${res.slideCount} 页）`,
+        title: `${modeLabel}已导出（${res.slideCount} 页）`,
         detail: `${(res.bytes / 1024 / 1024).toFixed(2)} MB · PowerPoint / Keynote / WPS 原生可改字`
       })
     } catch (err) {
@@ -188,22 +203,59 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         {
           projectTitle: title.trim() || projectName,
           areaM2: clampedArea,
-          styleName: activeBible.nameZh
+          styleName: activeBible.nameZh,
+          brief: sopState.brief ?? undefined
         },
         projectSession
       )
       setLogs((prev) => [
         {
-          kind: '三档造价 & BOM Excel',
+          kind: '6 表互校造价 & 主材/防替换五金 Excel',
           path: res.xlsxPath,
-          summary: `${res.sheetNames.length} 张工作表（含动态公式） · 轻奢档约 ¥${(res.totalsCny.luxury / 10000).toFixed(1)} 万`
+          summary: `${res.sheetNames.length} 张互校公式工作表 · 轻奢档约 ¥${(res.totalsCny.luxury / 10000).toFixed(1)} 万`
         },
         ...prev
       ])
       pushToast({
         kind: 'success',
-        title: '三档造价 & BOM Excel 报价单已导出',
-        detail: `${res.sheetNames.length} 张动态公式工作表 · 轻奢档约 ¥${(res.totalsCny.luxury / 10000).toFixed(1)} 万`
+        title: `6 表互校造价 & BOM Excel 已导出（${res.sheetNames.length} 张工作表）`,
+        detail: `含主材采购交期表与五金单列防替换表 · 轻奢档约 ¥${(res.totalsCny.luxury / 10000).toFixed(1)} 万`
+      })
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleExportSopReport = async () => {
+    if (!window.workbenchApi?.workspace?.exportSopReport || !projectSession) {
+      setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出 SOP 交付手册。')
+      return
+    }
+    setBusyAction('sop')
+    setErrorMsg(null)
+    try {
+      const res = await window.workbenchApi.workspace.exportSopReport(
+        {
+          projectTitle: title.trim() || projectName || '全屋空间设计方案',
+          sopState,
+          openInBrowser: true
+        },
+        projectSession
+      )
+      setLogs((prev) => [
+        {
+          kind: 'A4 可打印《设计任务书 + 开工交底 + 6 项自查单》',
+          path: res.htmlPath,
+          summary: `${(res.bytes / 1024).toFixed(1)} KB · 离线零 CDN，已在浏览器中打开（支持直接打印随施工图装订）`
+        },
+        ...prev
+      ])
+      pushToast({
+        kind: 'success',
+        title: '可打印 SOP 全案交付手册已导出',
+        detail: `${(res.bytes / 1024).toFixed(1)} KB · 已在浏览器中打开，可直接 A4 打印随图`
       })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -407,13 +459,13 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
             </div>
           </div>
 
-          {/* 4 大交付格式卡片 */}
+          {/* 4 大交付格式卡片 + 第 5 项全案 SOP 打印手册 */}
           <div className="grid grid-cols-2 gap-3">
             <div
               className="rounded-[14px] p-4 flex flex-col justify-between gap-3"
               style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-brass-border)' }}
             >
-              <div className="space-y-1">
+              <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[13px] font-semibold flex items-center gap-1.5">
                     <Presentation className="w-4 h-4" style={{ color: 'var(--accent-brass)' }} />
@@ -423,22 +475,67 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                     PptxGenJS
                   </span>
                 </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPptxMode('five-part-proposal')}
+                    className={`py-1.5 px-2 rounded-[8px] text-[10.5px] font-medium cursor-pointer ${
+                      pptxMode === 'five-part-proposal' ? 'wb-btn-primary' : 'wb-btn-secondary'
+                    }`}
+                  >
+                    五段式商业概念提案
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPptxMode('gallery')}
+                    className={`py-1.5 px-2 rounded-[8px] text-[10.5px] font-medium cursor-pointer ${
+                      pptxMode === 'gallery' ? 'wb-btn-primary' : 'wb-btn-secondary'
+                    }`}
+                  >
+                    效果图画廊版
+                  </button>
+                </div>
                 <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  含封面页、风格圣经 CMF 色板页、逐空间 16:9 高清大图页（右侧附可改字设计要点）及三档预算页；进 PowerPoint / Keynote / WPS 可自由二次编辑。
+                  {pptxMode === 'five-part-proposal' ? (
+                    <>
+                      按商业汇报五段式结构排版：封面 → 需求痛点与底线红线 → A/B/C 三案对比取舍矩阵 → 风格 CMF 与空间实景 → 预算里程碑与推进计划。
+                      {sopState.brief ? (
+                        <span className="block mt-1 text-[10px]" style={{ color: 'var(--accent-brass)' }}>
+                          已关联「{sopState.brief.stylePalette.styleName}」任务书 · {sopState.brief.redlines.length} 条红线 · {sopState.conceptOptions.length || 3} 套方案对比
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose()
+                            setSopModalOpen(true)
+                          }}
+                          className="block mt-1 text-[10px] hover:underline cursor-pointer"
+                          style={{ color: 'var(--accent-brass)' }}
+                        >
+                          尚未录入客户需求表，点击前往全流程 SOP 一键解析 →
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    '含封面页、风格圣经 CMF 色板页、逐空间 16:9 高清大图页（右侧附可改字设计要点）及三档预算页；进 PowerPoint / Keynote / WPS 可自由二次编辑。'
+                  )}
                 </div>
               </div>
               <button
                 onClick={handleExportPptx}
-                disabled={busyAction !== null || !hasExportableImages}
-                title={!hasExportableImages ? '请先导入或勾选至少 1 张效果图' : undefined}
+                disabled={busyAction !== null || (!hasExportableImages && !(pptxMode === 'five-part-proposal' && sopState.brief))}
+                title={!hasExportableImages && !(pptxMode === 'five-part-proposal' && sopState.brief) ? '请先导入或勾选至少 1 张效果图' : undefined}
                 className="wb-btn-primary py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {busyAction === 'pptx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
                 {busyAction === 'pptx'
                   ? '正在排版生成 PPTX...'
-                  : hasExportableImages
-                    ? `一键导出可编辑 .pptx（${effectiveImages.length + 3} 页）`
-                    : '请至少勾选 1 张效果图'}
+                  : pptxMode === 'five-part-proposal'
+                    ? '一键导出五段式商业概念提案 (.pptx)'
+                    : hasExportableImages
+                      ? `一键导出效果图画廊 .pptx（${effectiveImages.length + 3} 页）`
+                      : '请至少勾选 1 张效果图'}
               </button>
             </div>
 
@@ -450,14 +547,19 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                 <div className="flex items-center justify-between">
                   <span className="text-[13px] font-semibold flex items-center gap-1.5">
                     <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
-                    三档造价估算 &amp; 12 区 BOM (.xlsx)
+                    6 表互校造价 · 主材交期 &amp; 防替换五金 (.xlsx)
                   </span>
                   <span className="text-[9.5px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 font-semibold">
-                    ExcelJS 动态公式
+                    6 表动态公式
                   </span>
                 </div>
                 <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  含 4 张精排工作表（三档总览 / 核心主材单价明细 / 12区家具 BOM 模数校核 / 水电点位表）；按当前 {areaM2}㎡ 测算：经济 ~¥{Math.round(areaM2 * 0.22)}万 · 轻奢 ~¥{Math.round(areaM2 * 0.38)}万 · 高定 ~¥{Math.round(areaM2 * 0.62)}万。
+                  含 6 张互校工作表（三档造价 + 主材估算 + 12区BOM + 水电设备点位 + 主材采购交期表 + 五金单列防替换表）；按当前 {areaM2}㎡ 测算：经济 ~¥{Math.round(areaM2 * 0.22)}万 · 轻奢 ~¥{Math.round(areaM2 * 0.38)}万 · 高定 ~¥{Math.round(areaM2 * 0.62)}万。
+                  {sopState.brief && sopState.brief.equipmentList.length > 0 && (
+                    <span className="block mt-1 text-[10px] text-emerald-500">
+                      已自动附加任务书 {sopState.brief.equipmentList.length} 项业主专属设备水电点位
+                    </span>
+                  )}
                 </div>
               </div>
               <button
@@ -466,7 +568,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                 className="wb-btn-primary py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 {busyAction === 'xlsx' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileSpreadsheet className="w-3.5 h-3.5" />}
-                {busyAction === 'xlsx' ? '正在生成动态公式 Excel...' : '一键导出带公式 .xlsx 报价单'}
+                {busyAction === 'xlsx' ? '正在生成 6 表互校 Excel...' : '一键导出 6 表互校 .xlsx 报价与五金表'}
               </button>
             </div>
 
@@ -541,6 +643,59 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                   : hasExportableImages
                     ? '导出暗黑画廊 HTML 提案'
                     : '请至少勾选 1 张效果图'}
+              </button>
+            </div>
+          </div>
+
+          {/* 第 5 项：全案 SOP 可打印交付手册（设计任务书 + 开工交底 + 6 项自查单） */}
+          <div
+            className="rounded-[14px] p-3.5 flex flex-wrap items-center justify-between gap-3"
+            style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-brass-border)' }}
+          >
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[12.5px] font-semibold flex items-center gap-1.5">
+                  <ClipboardCheck className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                  《设计任务书 + 开工交底 + 6 项自查单》全案 SOP 手册
+                </span>
+                <span
+                  className="text-[9.5px] px-2 py-0.5 rounded-full font-medium"
+                  style={{ background: 'var(--accent-brass-soft)', color: 'var(--accent-brass)' }}
+                >
+                  A4 随图打印 · 零 CDN
+                </span>
+              </div>
+              <div className="text-[10.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                汇总九维度需求任务书与红线签字、A/B/C 三案对比冻结、9 项施工图三级校审、变更签证台账（≥3 项自动复盘预警）及开工四方交底 + 交付前 6 项自查单。
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  setSopModalOpen(true)
+                }}
+                className="wb-btn-secondary px-3 py-2 rounded-[10px] text-[11px] font-medium cursor-pointer"
+              >
+                编辑 SOP 台账
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSopReport}
+                disabled={busyAction !== null}
+                className="wb-btn-primary px-3.5 py-2 rounded-[10px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {busyAction === 'sop' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {busyAction === 'sop'
+                    ? '正在生成 A4 手册...'
+                    : '导出可打印《设计任务书 + 开工交底 + 6 项自查单》'}
+                </span>
               </button>
             </div>
           </div>
