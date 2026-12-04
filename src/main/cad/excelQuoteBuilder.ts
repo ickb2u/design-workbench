@@ -5,6 +5,11 @@ import ExcelJS from 'exceljs'
 import type { ExcelQuoteExportRequest, ExcelQuoteExportResult } from '../../shared/bridgeApi'
 import { SCENE_COORDINATES, type FloorplanSceneIR } from '../../shared/sceneContract'
 import type { DesignBriefIR } from '../../shared/sop/designerSopTypes'
+import {
+  DEFAULT_STUDIO_BRAND,
+  type BudgetTradeoffItem,
+  type StudioBrandProfile
+} from '../../shared/sop/studioToolkitTypes'
 import { generateHouseBomAndMep } from './bomMepGenerator'
 
 function normalizeAreaM2(raw: unknown): number {
@@ -473,16 +478,43 @@ export async function exportExcelQuotationAndBom(
   const areaM2 = normalizeAreaM2(request.areaM2)
   const projectTitle = request.projectTitle?.trim() || '全屋空间设计方案'
   const resolvedStyleName = request.styleName || brief?.stylePalette.styleName || '意式港风 · 深木奢石'
+  const brand: StudioBrandProfile = {
+    ...DEFAULT_STUDIO_BRAND,
+    ...(request.brandProfile || {})
+  }
+  const studioName = brand.studioName?.trim() || DEFAULT_STUDIO_BRAND.studioName
+  const leadDesigner = brand.leadDesigner?.trim() || DEFAULT_STUDIO_BRAND.leadDesigner
+  const contactPhone = brand.contactPhone?.trim() || ''
+  const wechatId = brand.wechatId?.trim() || ''
+  const brandContactParts = [
+    contactPhone ? `电话：${contactPhone}` : '',
+    wechatId ? `微信：${wechatId}` : ''
+  ].filter(Boolean)
+  const brandBannerText = [
+    `设计机构：${studioName}`,
+    leadDesigner ? `主案设计师：${leadDesigner}` : '',
+    brandContactParts.join(' ｜ ')
+  ]
+    .filter(Boolean)
+    .join('  ｜  ')
 
   const wb = new ExcelJS.Workbook()
-  wb.creator = '造境工作台 Design Workbench'
+  wb.creator = studioName
   wb.created = new Date()
+
+  const applyBrandHeaderFooter = (sheet: ExcelJS.Worksheet): void => {
+    sheet.headerFooter = {
+      oddHeader: `&L${studioName}&R${projectTitle}`,
+      oddFooter: `&L${brandBannerText}&R第 &P 页 / 共 &N 页`
+    }
+  }
 
   const headerFill: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E222A' } }
   const brassFill: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF5ECD9' } }
   const zebraFill: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8F9FA' } }
   const alertFill: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDECEC' } }
   const softGreenFill: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEDF7F0' } }
+  const brandSubFill: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAF6EE' } }
   const headerFont: Partial<ExcelJS.Font> = { bold: true, color: { argb: 'FFF4E3BC' }, size: 11 }
   const borderThin: Partial<ExcelJS.Borders> = {
     top: { style: 'thin', color: { argb: 'FFD9DDE3' } },
@@ -495,6 +527,7 @@ export async function exportExcelQuotationAndBom(
   // Sheet 1: 三档造价总览（改 B4 套内面积自动重算三档总预算！）
   // =========================================================================
   const s1 = wb.addWorksheet('三档造价总览')
+  applyBrandHeaderFooter(s1)
   s1.columns = [
     { width: 26 },
     { width: 16 },
@@ -505,13 +538,20 @@ export async function exportExcelQuotationAndBom(
   ]
 
   s1.mergeCells('A1:F1')
-  s1.getCell('A1').value = `${projectTitle} · 全屋三档装修造价初估总表`
+  s1.getCell('A1').value = `${studioName} · ${projectTitle} · 全屋三档装修造价初估总表`
   s1.getCell('A1').font = { bold: true, size: 15, color: { argb: 'FF1A1D24' } }
   s1.getRow(1).height = 30
 
   s1.mergeCells('A2:F2')
   s1.getCell('A2').value = '提示：直接修改下方 B4 单元格「套内测算面积」，全表分项金额与三档总价将通过 Excel 公式自动实时重算。'
   s1.getCell('A2').font = { italic: true, size: 10, color: { argb: 'FF666E7A' } }
+
+  s1.mergeCells('A3:F3')
+  s1.getCell('A3').value = brandBannerText
+  s1.getCell('A3').font = { bold: true, size: 10, color: { argb: 'FF7A561E' } }
+  s1.getCell('A3').fill = brandSubFill
+  s1.getCell('A3').alignment = { vertical: 'middle', horizontal: 'left' }
+  s1.getRow(3).height = 20
 
   s1.getCell('A4').value = '套内测算面积 (㎡)'
   s1.getCell('A4').font = { bold: true, size: 11 }
@@ -601,10 +641,167 @@ export async function exportExcelQuotationAndBom(
     }
   })
 
+  // Budget Trade-Off Simulator 实时联动区（位于 Row 16+，完全不影响现有 B4 / C7:E14 坐标与跨表引用）
+  const appliedTradeoffs: BudgetTradeoffItem[] = Array.isArray(request.budgetTradeoffs)
+    ? request.budgetTradeoffs.filter((item) => Boolean(item && item.applied))
+    : []
+  if (appliedTradeoffs.length > 0) {
+    const baseLuxuryTotal = Math.round(areaM2 * 3800)
+    const totalDeltaCny = appliedTradeoffs.reduce(
+      (sum, item) => sum + (Number.isFinite(item.deltaCny) ? Math.round(item.deltaCny) : 0),
+      0
+    )
+
+    s1.mergeCells('A16:F16')
+    s1.getCell('A16').value = '五、预算减配优化明细（Budget Trade-Off 实时联动）'
+    s1.getCell('A16').fill = headerFill
+    s1.getCell('A16').font = headerFont
+    s1.getCell('A16').alignment = { vertical: 'middle', horizontal: 'left' }
+    s1.getRow(16).height = 24
+
+    const tradeoffHeadRow = s1.getRow(17)
+    tradeoffHeadRow.values = ['序号', '类别', '调整项', '原配方案 → 优化替代方案', '单次增减额 (元)', '优化说明']
+    tradeoffHeadRow.height = 22
+    tradeoffHeadRow.eachCell((cell) => {
+      cell.fill = zebraFill
+      cell.font = { bold: true, color: { argb: 'FF1E222A' }, size: 10.5 }
+      cell.alignment = { horizontal: 'center', vertical: 'middle' }
+      cell.border = borderThin
+    })
+
+    const startRow = 18
+    appliedTradeoffs.forEach((item, idx) => {
+      const rNum = startRow + idx
+      const delta = Number.isFinite(item.deltaCny) ? Math.round(item.deltaCny) : 0
+      const row = s1.getRow(rNum)
+      row.height = 24
+      row.getCell(1).value = idx + 1
+      row.getCell(2).value = item.category
+      row.getCell(3).value = item.title
+      row.getCell(4).value = `${item.baselineSpec} → ${item.downgradeSpec}`
+      row.getCell(5).value = delta
+      row.getCell(6).value = item.note?.trim() || '已纳入预算减配优化测算'
+      row.eachCell((cell, colNumber) => {
+        cell.border = borderThin
+        if (idx % 2 === 1) cell.fill = zebraFill
+        if (colNumber === 1 || colNumber === 2) {
+          cell.alignment = { horizontal: 'center', vertical: 'middle' }
+        } else if (colNumber === 5) {
+          cell.numFmt = '+¥#,##0;-¥#,##0;¥0'
+          cell.font = { bold: true, color: { argb: delta <= 0 ? 'FF1F6B3B' : 'FFB42318' } }
+          cell.alignment = { horizontal: 'right', vertical: 'middle' }
+        } else {
+          cell.alignment = { vertical: 'middle', wrapText: true }
+        }
+      })
+    })
+
+    const endRow = startRow + appliedTradeoffs.length - 1
+    const sumRowNum = endRow + 1
+    const sumRow = s1.getRow(sumRowNum)
+    sumRow.height = 25
+    sumRow.getCell(1).value = '合计'
+    sumRow.getCell(2).value = '减配合计 (元)'
+    s1.mergeCells(`C${sumRowNum}:D${sumRowNum}`)
+    sumRow.getCell(3).value = `已采纳 ${appliedTradeoffs.length} 项优化调整（修改 E 列金额自动实时汇总）`
+    sumRow.getCell(5).value = {
+      formula: `SUM(E${startRow}:E${endRow})`,
+      result: totalDeltaCny
+    }
+    sumRow.getCell(6).value = `折合约 ${(totalDeltaCny / 10000).toFixed(2)} 万元`
+    sumRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      cell.fill = softGreenFill
+      cell.font = { bold: true, color: { argb: 'FF1E222A' } }
+      cell.border = borderThin
+      if (colNumber === 1 || colNumber === 2) {
+        cell.alignment = { horizontal: 'center', vertical: 'middle' }
+      } else if (colNumber === 5) {
+        cell.numFmt = '+¥#,##0;-¥#,##0;¥0'
+        cell.font = { bold: true, color: { argb: totalDeltaCny <= 0 ? 'FF1F6B3B' : 'FFB42318' } }
+        cell.alignment = { horizontal: 'right', vertical: 'middle' }
+      } else {
+        cell.alignment = { vertical: 'middle', wrapText: true }
+      }
+    })
+
+    const adjustedRowNum = sumRowNum + 1
+    const adjustedLuxuryTotal = baseLuxuryTotal + totalDeltaCny
+    const adjustedRow = s1.getRow(adjustedRowNum)
+    adjustedRow.height = 26
+    adjustedRow.getCell(1).value = '优'
+    adjustedRow.getCell(2).value = '优化后预估总造价 (元)'
+    s1.mergeCells(`C${adjustedRowNum}:D${adjustedRowNum}`)
+    adjustedRow.getCell(3).value = '意式轻奢推荐档总造价 (D13) + 减配合计'
+    adjustedRow.getCell(5).value = {
+      formula: `D13+E${sumRowNum}`,
+      result: adjustedLuxuryTotal
+    }
+    adjustedRow.getCell(6).value = `约 ¥${(adjustedLuxuryTotal / 10000).toFixed(1)} 万（联动 B4 面积自动重算）`
+    adjustedRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      cell.fill = brassFill
+      cell.font = { bold: true, size: 11, color: { argb: 'FF1E222A' } }
+      cell.border = borderThin
+      if (colNumber === 1 || colNumber === 2) {
+        cell.alignment = { horizontal: 'center', vertical: 'middle' }
+      } else if (colNumber === 5) {
+        cell.numFmt = '¥#,##0'
+        cell.alignment = { horizontal: 'right', vertical: 'middle' }
+      } else {
+        cell.alignment = { vertical: 'middle', wrapText: true }
+      }
+    })
+
+    if (
+      typeof request.targetBudgetWan === 'number' &&
+      Number.isFinite(request.targetBudgetWan) &&
+      request.targetBudgetWan > 0
+    ) {
+      const targetRowNum = adjustedRowNum + 1
+      const targetCny = Math.round(request.targetBudgetWan * 10000)
+      const diffCny = adjustedLuxuryTotal - targetCny
+      const targetRow = s1.getRow(targetRowNum)
+      targetRow.height = 25
+      targetRow.getCell(1).value = '标'
+      targetRow.getCell(2).value = '目标预算对比'
+      targetRow.getCell(3).value = `业主目标预算（${request.targetBudgetWan} 万元）`
+      targetRow.getCell(4).value = targetCny
+      targetRow.getCell(5).value = {
+        formula: `E${adjustedRowNum}-D${targetRowNum}`,
+        result: diffCny
+      }
+      targetRow.getCell(6).value = {
+        formula: `IF(E${adjustedRowNum}<=D${targetRowNum},"✓ 优化后造价已控制在目标预算内","⚠ 较目标预算尚超支，建议继续勾选减配优化项")`,
+        result:
+          diffCny <= 0
+            ? '✓ 优化后造价已控制在目标预算内'
+            : '⚠ 较目标预算尚超支，建议继续勾选减配优化项'
+      }
+      const targetFill = diffCny <= 0 ? softGreenFill : alertFill
+      targetRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        cell.fill = targetFill
+        cell.font = { bold: true, color: { argb: 'FF1E222A' } }
+        cell.border = borderThin
+        if (colNumber === 1 || colNumber === 2) {
+          cell.alignment = { horizontal: 'center', vertical: 'middle' }
+        } else if (colNumber === 4) {
+          cell.numFmt = '¥#,##0'
+          cell.alignment = { horizontal: 'right', vertical: 'middle' }
+        } else if (colNumber === 5) {
+          cell.numFmt = '+¥#,##0;-¥#,##0;¥0'
+          cell.font = { bold: true, color: { argb: diffCny <= 0 ? 'FF1F6B3B' : 'FFB42318' } }
+          cell.alignment = { horizontal: 'right', vertical: 'middle' }
+        } else {
+          cell.alignment = { vertical: 'middle', wrapText: true }
+        }
+      })
+    }
+  }
+
   // =========================================================================
   // Sheet 2: 分项主材参考单价明细（工程量动态联动 Sheet 1 $B$4，小计 =D*F）
   // =========================================================================
   const s2 = wb.addWorksheet('核心主材估算明细')
+  applyBrandHeaderFooter(s2)
   s2.columns = [
     { width: 8 },
     { width: 16 },
@@ -794,6 +991,7 @@ export async function exportExcelQuotationAndBom(
   }
 
   const s3 = wb.addWorksheet('12区家具BOM清单')
+  applyBrandHeaderFooter(s3)
   s3.columns = [
     { width: 8 },
     { width: 12 },
@@ -824,6 +1022,7 @@ export async function exportExcelQuotationAndBom(
   })
 
   const s4 = wb.addWorksheet('全屋水电点位表')
+  applyBrandHeaderFooter(s4)
   s4.columns = [
     { width: 18 },
     { width: 12 },
@@ -897,6 +1096,7 @@ export async function exportExcelQuotationAndBom(
   // Sheet 5: 主材采购与交期表（14列 × 12项核心主材，含损耗公式 + 预算小计公式）
   // =========================================================================
   const s5 = wb.addWorksheet('主材采购与交期表')
+  applyBrandHeaderFooter(s5)
   s5.columns = [
     { width: 7 },
     { width: 13 },
@@ -1016,6 +1216,7 @@ export async function exportExcelQuotationAndBom(
   // Sheet 6: 五金单列防替换表（10大关键五金锁牌 + 图纸—材料—预算三件套互校块）
   // =========================================================================
   const s6 = wb.addWorksheet('五金单列防替换表')
+  applyBrandHeaderFooter(s6)
   s6.columns = [
     { width: 7 },
     { width: 14 },

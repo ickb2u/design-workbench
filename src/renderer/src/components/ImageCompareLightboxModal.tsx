@@ -11,9 +11,11 @@ import {
   Trash2,
   ArrowRight,
   Sparkles,
-  Loader2
+  Loader2,
+  MessageSquareQuote
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
+import { parseClientReviewReceipt } from '../../../shared/sop/studioToolkitHelpers'
 
 interface ReviewPin {
   id: string
@@ -36,6 +38,9 @@ export const ImageCompareLightboxModal: React.FC = () => {
     assets,
     assetStatuses,
     setAssetStatus,
+    clientReviewPinsByAsset,
+    clientReviewStatusByAsset,
+    hydrateClientReviewStatuses,
     loadSampleVillaProject,
     pushToast
   } = useWorkbenchStore()
@@ -60,6 +65,8 @@ export const ImageCompareLightboxModal: React.FC = () => {
   const [pins, setPins] = useState<ReviewPin[]>([])
   const [pinModeActive, setPinModeActive] = useState(false)
   const [loadingSample, setLoadingSample] = useState(false)
+  const [showReceiptImport, setShowReceiptImport] = useState(false)
+  const [receiptInput, setReceiptInput] = useState('')
 
   const stageRef = useRef<HTMLDivElement | null>(null)
 
@@ -81,6 +88,8 @@ export const ImageCompareLightboxModal: React.FC = () => {
     setSplitPct(50)
     setPins([])
     setPinModeActive(false)
+    setShowReceiptImport(false)
+    setReceiptInput('')
   }, [open, compareLightbox])
 
   // 当灯箱处于空态时一键载入示例别墅全案后，立即自动挂载首两张对比图
@@ -110,6 +119,99 @@ export const ImageCompareLightboxModal: React.FC = () => {
   }
 
   const currentStatus = primaryAssetId ? assetStatuses[primaryAssetId] || 'draft' : 'draft'
+  const clientReviewStatus = primaryAssetId ? clientReviewStatusByAsset[primaryAssetId] : undefined
+  const storedClientPins = primaryAssetId ? clientReviewPinsByAsset[primaryAssetId] ?? [] : []
+
+  const handleLoadStoredClientPins = () => {
+    if (storedClientPins.length === 0) return
+    const loaded: ReviewPin[] = storedClientPins.map((p, idx) => ({
+      id: `stored_pin_${Date.now()}_${idx}`,
+      index: idx + 1,
+      xPct: p.xPct,
+      yPct: p.yPct,
+      note: p.note
+    }))
+    setPins(loaded)
+    setMode('inspect')
+    setPinModeActive(true)
+    pushToast({
+      kind: 'info',
+      title: `已加载 ${loaded.length} 个业主批注点位`,
+      detail: '红色编号钉已挂载至画面，可直接点击「带批注进局部重绘」精修'
+    })
+  }
+
+  const handleImportClientReceipt = () => {
+    const receipt = parseClientReviewReceipt(receiptInput)
+    if (!receipt) {
+      pushToast({
+        kind: 'warning',
+        title: '未识别到有效的 [DW_REVIEW_V1] 业主批注回执',
+        detail: '请完整粘贴业主微信回复中从 [DW_REVIEW_V1] 到 [/DW_REVIEW_V1] 的文本后重试'
+      })
+      return
+    }
+
+    const hydrated = hydrateClientReviewStatuses(receipt)
+    const normalize = (s: string) => s.replace(/\.[^.]+$/, '').trim().toLowerCase()
+    const currentImageIdx = primaryAssetId
+      ? imageAssets.findIndex((a) => a.id === primaryAssetId)
+      : imageAssets.findIndex((a) => upgradeToFullPreviewUrl(a.previewUrl) === primaryUrl)
+
+    const exactMatch =
+      receipt.items.find(
+        (it) =>
+          normalize(it.title) === normalize(primaryTitle) ||
+          it.title.trim().toLowerCase() === primaryTitle.trim().toLowerCase()
+      ) ??
+      (currentImageIdx >= 0 ? receipt.items.find((it) => it.index === currentImageIdx) : undefined)
+
+    const fallbackWithPins = receipt.items.find((it) => it.pins.length > 0)
+    const targetItem = exactMatch && exactMatch.pins.length > 0 ? exactMatch : fallbackWithPins ?? exactMatch
+
+    if (targetItem && targetItem !== exactMatch) {
+      const targetAsset =
+        imageAssets.find(
+          (a) =>
+            normalize(a.name) === normalize(targetItem.title) ||
+            a.name.trim().toLowerCase() === targetItem.title.trim().toLowerCase()
+        ) ?? (targetItem.index >= 0 && targetItem.index < imageAssets.length ? imageAssets[targetItem.index] : undefined)
+      if (targetAsset?.previewUrl) {
+        setPrimaryUrl(upgradeToFullPreviewUrl(targetAsset.previewUrl))
+        setPrimaryTitle(targetAsset.name)
+        setPrimaryAssetId(targetAsset.id)
+      }
+    }
+
+    if (targetItem && targetItem.pins.length > 0) {
+      const loadedPins: ReviewPin[] = targetItem.pins.map((p, idx) => ({
+        id: `receipt_pin_${Date.now()}_${idx}`,
+        index: idx + 1,
+        xPct: p.xPct,
+        yPct: p.yPct,
+        note: p.note
+      }))
+      setPins(loadedPins)
+      setMode('inspect')
+      setPinModeActive(true)
+    } else if (targetItem) {
+      setMode('inspect')
+    }
+
+    const totalReceiptPins = receipt.items.reduce((acc, it) => acc + it.pins.length, 0)
+    const statusCount = hydrated.matchedCount > 0 ? hydrated.matchedCount : receipt.items.length
+    const pinCount = hydrated.pinCount > 0 ? hydrated.pinCount : totalReceiptPins
+
+    pushToast({
+      kind: 'success',
+      title: `已导入 ${statusCount} 张图状态与 ${pinCount} 个精准修改批注点位`,
+      detail: receipt.reviewerName
+        ? `审图人：${receipt.reviewerName}${receipt.overallNote ? ` · ${receipt.overallNote}` : ''}`
+        : receipt.overallNote || '已自动高亮批注红钉，可直接一键进入局部重绘精修'
+    })
+    setReceiptInput('')
+    setShowReceiptImport(false)
+  }
 
   const updateSplit = (clientX: number) => {
     const el = stageRef.current
@@ -198,9 +300,34 @@ export const ImageCompareLightboxModal: React.FC = () => {
               </button>
             </div>
             <span className="text-[12px] font-semibold truncate">{primaryTitle}</span>
+            {clientReviewStatus === 'approved' && (
+              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 whitespace-nowrap">
+                ✓ 业主已定稿
+              </span>
+            )}
+            {clientReviewStatus === 'revise' && (
+              <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-500 border border-rose-500/30 whitespace-nowrap">
+                ✎ 业主待修改
+              </span>
+            )}
+            {storedClientPins.length > 0 && (
+              <button
+                type="button"
+                onClick={handleLoadStoredClientPins}
+                className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer whitespace-nowrap transition-opacity hover:opacity-90"
+                style={{
+                  background: 'var(--accent-brass-soft)',
+                  color: 'var(--accent-brass)',
+                  border: '1px solid var(--accent-brass-border)'
+                }}
+                title="一键将业主微信批注的精准点位加载到当前画面"
+              >
+                加载业主批注点 ({storedClientPins.length})
+              </button>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {primaryAssetId && (
               <div className="flex items-center gap-1 mr-1">
                 {[
@@ -236,7 +363,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
                         detail: primaryTitle
                       })
                     }}
-                    className={`px-2 py-1 rounded-[7px] text-[10.5px] flex items-center gap-1 cursor-pointer ${
+                    className={`px-2 py-1 rounded-[7px] text-[10.5px] flex items-center gap-1 cursor-pointer whitespace-nowrap ${
                       currentStatus === st.id ? 'wb-btn-primary' : 'wb-btn-secondary'
                     }`}
                   >
@@ -247,12 +374,24 @@ export const ImageCompareLightboxModal: React.FC = () => {
               </div>
             )}
 
+            <button
+              type="button"
+              onClick={() => setShowReceiptImport((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                showReceiptImport ? 'wb-btn-primary' : 'wb-btn-secondary'
+              }`}
+              title="粘贴业主在微信审图页复制回传的 [DW_REVIEW_V1] 批注回执"
+            >
+              <MessageSquareQuote className="w-3.5 h-3.5 shrink-0" />
+              <span>导入业主微信批注回执</span>
+            </button>
+
             {mode === 'inspect' && (
               <button
                 onClick={() => setPinModeActive((v) => !v)}
                 disabled={!primaryUrl}
                 title={!primaryUrl ? '当前暂无可批注图片' : undefined}
-                className={`px-3 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`px-2.5 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
                   pinModeActive ? 'wb-btn-primary' : 'wb-btn-secondary'
                 }`}
               >
@@ -265,7 +404,7 @@ export const ImageCompareLightboxModal: React.FC = () => {
               onClick={handleSendPinsToInpaint}
               disabled={!primaryUrl}
               title={!primaryUrl ? '请先导入或生成效果图后再局部重绘' : undefined}
-              className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <Paintbrush className="w-3.5 h-3.5" />
               {pins.length > 0 ? `带 ${pins.length} 条批注进局部重绘` : '局部重绘 / 换灯换材'}
@@ -280,6 +419,50 @@ export const ImageCompareLightboxModal: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* 业主微信批注回执导入抽屉 */}
+        {showReceiptImport && (
+          <div
+            className="shrink-0 px-5 py-3 flex flex-col gap-2"
+            style={{
+              background: 'var(--bg-base)',
+              borderBottom: '1px solid var(--accent-brass-border)'
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11.5px] font-semibold flex items-center gap-1.5">
+                <MessageSquareQuote className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+                <span>导入业主微信审图批注回执（[DW_REVIEW_V1]...[/DW_REVIEW_V1]）</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowReceiptImport(false)}
+                className="text-[10.5px] hover:underline cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                收起
+              </button>
+            </div>
+            <div className="flex items-stretch gap-2.5">
+              <textarea
+                rows={2}
+                value={receiptInput}
+                onChange={(e) => setReceiptInput(e.target.value)}
+                placeholder="直接粘贴业主在微信里发送的完整回执文本（含 [DW_REVIEW_V1] ... [/DW_REVIEW_V1] 区块）..."
+                className="apple-input flex-1 rounded-[9px] px-3 py-2 text-[11px] font-mono resize-none"
+              />
+              <button
+                type="button"
+                onClick={handleImportClientReceipt}
+                disabled={!receiptInput.trim()}
+                className="wb-btn-primary px-4 py-2 rounded-[9px] text-[11.5px] font-semibold shrink-0 flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>解析并挂载全部批注点位</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 主体区域 */}
         <div className="flex-1 flex min-h-0 overflow-hidden" style={{ background: 'var(--bg-canvas)' }}>
@@ -469,6 +652,8 @@ export const ImageCompareLightboxModal: React.FC = () => {
               const full = upgradeToFullPreviewUrl(a.previewUrl)
               const isA = full === primaryUrl
               const isB = mode === 'compare' && full === secondaryUrl
+              const thumbClientStatus = clientReviewStatusByAsset[a.id]
+              const thumbPinCount = clientReviewPinsByAsset[a.id]?.length ?? 0
               return (
                 <div
                   key={a.id}
@@ -506,6 +691,16 @@ export const ImageCompareLightboxModal: React.FC = () => {
                   {isB && (
                     <span className="absolute top-1 right-1 px-1 rounded bg-[#e6c47a] text-black text-[9px] font-bold">
                       B
+                    </span>
+                  )}
+                  {thumbClientStatus === 'approved' && (
+                    <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded bg-emerald-600/90 text-white text-[8.5px] font-semibold">
+                      ✓ 定稿
+                    </span>
+                  )}
+                  {thumbClientStatus === 'revise' && (
+                    <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded bg-rose-600/90 text-white text-[8.5px] font-semibold">
+                      ✎ 改{thumbPinCount > 0 ? `·${thumbPinCount}` : ''}
                     </span>
                   )}
                   {mode === 'compare' && !isB && (

@@ -105,6 +105,7 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
     openInpaintStudio,
     openCompareLightbox,
     setActiveStyleBibleId,
+    setMoodboardModalOpen,
     assets,
     pushToast
   } = useWorkbenchStore()
@@ -385,9 +386,23 @@ export const AssetPackAndBomModal: React.FC<Props> = ({ open, initialTab, onClos
               </div>
             </div>
           </div>
-          <button onClick={onClose} className="wb-btn-secondary p-1.5 rounded-[8px] cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onClose()
+                setMoodboardModalOpen(true)
+              }}
+              className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
+              title="打开空间物料情绪板工坊，拼装主视觉 + CMF 材质卡 + RAL 色卡并导出 1080P 大图"
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>✦ 拼空间物料情绪板</span>
+            </button>
+            <button onClick={onClose} className="wb-btn-secondary p-1.5 rounded-[8px] cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}

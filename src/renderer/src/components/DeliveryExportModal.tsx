@@ -10,7 +10,12 @@ import {
   FolderOpen,
   Sparkles,
   Check,
-  ClipboardCheck
+  ClipboardCheck,
+  Building2,
+  Smartphone,
+  MessageSquareQuote,
+  LayoutGrid,
+  Settings2
 } from 'lucide-react'
 import { useWorkbenchStore } from '../store/useWorkbenchStore'
 import { STYLE_BIBLE_PRESETS } from '../../../shared/assets/fixtureStyleCatalog'
@@ -28,22 +33,51 @@ interface ExportLog {
 }
 
 export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
-  const { projectName, projectSession, assets, activeStyleBibleId, sopState, setSopModalOpen, pushToast } =
-    useWorkbenchStore()
+  const {
+    projectName,
+    projectSession,
+    assets,
+    activeStyleBibleId,
+    sopState,
+    brandProfile,
+    budgetTradeoffs,
+    targetBudgetWan,
+    siteSurveyPins,
+    siteSurveyPlanUrl,
+    clientReviewStatusByAsset,
+    clientReviewPinsByAsset,
+    setSopModalOpen,
+    setSettingsOpen,
+    setMoodboardModalOpen,
+    pushToast
+  } = useWorkbenchStore()
 
   const [title, setTitle] = useState('')
   const [areaM2, setAreaM2] = useState(180)
   const [areaInput, setAreaInput] = useState('180')
-  const [pptxTheme, setPptxTheme] = useState<'obsidian' | 'ivory'>('obsidian')
+  const [pptxTheme, setPptxTheme] = useState<'obsidian' | 'ivory'>(() =>
+    brandProfile.defaultTheme === 'ivory' ? 'ivory' : 'obsidian'
+  )
   const [pptxMode, setPptxMode] = useState<'five-part-proposal' | 'gallery'>(() =>
     sopState.brief ? 'five-part-proposal' : 'gallery'
   )
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [fallbackGallery, setFallbackGallery] = useState<InspirationGalleryItem[]>([])
 
-  const [busyAction, setBusyAction] = useState<'pptx' | 'xlsx' | 'vr' | 'html' | 'sop' | null>(null)
+  const [busyAction, setBusyAction] = useState<
+    'pptx' | 'xlsx' | 'vr' | 'html' | 'sop' | 'questionnaire' | 'review-pack' | null
+  >(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [logs, setLogs] = useState<ExportLog[]>([])
+
+  const appliedTradeoffs = useMemo(
+    () => budgetTradeoffs.filter((item) => item.applied),
+    [budgetTradeoffs]
+  )
+  const appliedDeltaCny = useMemo(
+    () => appliedTradeoffs.reduce((sum, item) => sum + item.deltaCny, 0),
+    [appliedTradeoffs]
+  )
 
   const activeBible = useMemo(
     () => (activeStyleBibleId ? STYLE_BIBLE_PRESETS.find((b) => b.id === activeStyleBibleId) : null) || STYLE_BIBLE_PRESETS[0],
@@ -90,6 +124,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   useEffect(() => {
     if (!open) return
     setTitle(projectName || '全屋空间设计概念提案')
+    setPptxTheme(brandProfile.defaultTheme === 'ivory' ? 'ivory' : 'obsidian')
     setPptxMode(sopState.brief ? 'five-part-proposal' : 'gallery')
     if (sopState.brief?.areaM2 && Number.isFinite(sopState.brief.areaM2)) {
       const clamped = Math.max(25, Math.min(3000, Math.round(sopState.brief.areaM2)))
@@ -103,7 +138,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         .then((list) => setFallbackGallery(list))
         .catch(() => {})
     }
-  }, [open, projectName, projectRenders.length, fallbackGallery.length, sopState.brief])
+  }, [open, projectName, projectRenders.length, fallbackGallery.length, sopState.brief, brandProfile.defaultTheme])
 
   useEffect(() => {
     if (!open) return
@@ -139,6 +174,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportPptx = async () => {
+    if (busyAction !== null) return
     if (!window.workbenchApi?.workspace?.exportEditablePptx || !projectSession) {
       setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出可编辑 PPTX。')
       return
@@ -160,6 +196,9 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
           mode: pptxMode,
           brief: sopState.brief ?? undefined,
           conceptOptions: sopState.conceptOptions.length > 0 ? sopState.conceptOptions : undefined,
+          brandProfile,
+          budgetTradeoffs,
+          targetBudgetWan,
           renders: effectiveImages.map((img) => ({
             title: img.title,
             url: img.url,
@@ -174,14 +213,14 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         {
           kind: modeLabel,
           path: res.pptxPath,
-          summary: `${res.slideCount} 页 · ${(res.bytes / 1024 / 1024).toFixed(2)} MB · PowerPoint/Keynote/WPS 原生可改字`
+          summary: `${res.slideCount} 页 · ${(res.bytes / 1024 / 1024).toFixed(2)} MB · 落款「${brandProfile.studioName}」· PowerPoint/Keynote/WPS 原生可改字`
         },
         ...prev
       ])
       pushToast({
         kind: 'success',
         title: `${modeLabel}已导出（${res.slideCount} 页）`,
-        detail: `${(res.bytes / 1024 / 1024).toFixed(2)} MB · PowerPoint / Keynote / WPS 原生可改字`
+        detail: `${(res.bytes / 1024 / 1024).toFixed(2)} MB · 白标落款「${brandProfile.studioName}」`
       })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -191,6 +230,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportExcel = async () => {
+    if (busyAction !== null) return
     if (!window.workbenchApi?.workspace?.exportExcelQuote || !projectSession) {
       setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出造价 Excel。')
       return
@@ -204,7 +244,10 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
           projectTitle: title.trim() || projectName,
           areaM2: clampedArea,
           styleName: activeBible.nameZh,
-          brief: sopState.brief ?? undefined
+          brief: sopState.brief ?? undefined,
+          brandProfile,
+          budgetTradeoffs,
+          targetBudgetWan
         },
         projectSession
       )
@@ -229,6 +272,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportSopReport = async () => {
+    if (busyAction !== null) return
     if (!window.workbenchApi?.workspace?.exportSopReport || !projectSession) {
       setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出 SOP 交付手册。')
       return
@@ -240,6 +284,10 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         {
           projectTitle: title.trim() || projectName || '全屋空间设计方案',
           sopState,
+          brandProfile,
+          budgetTradeoffs,
+          siteSurveyPins,
+          floorplanImageUrl: siteSurveyPlanUrl || undefined,
           openInBrowser: true
         },
         projectSession
@@ -265,6 +313,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportVrTour = async () => {
+    if (busyAction !== null) return
     if (!window.workbenchApi?.workspace?.exportPanoramaTour || !projectSession) {
       setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再生成 720° VR 展厅。')
       return
@@ -283,6 +332,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         {
           projectTitle: title.trim() || projectName,
           floorplanUrl: floorplanAsset?.previewUrl,
+          brandProfile,
           scenes: effectiveImages.map((img, i) => {
             const col = i % cols
             const row = Math.floor(i / cols)
@@ -322,6 +372,7 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
   }
 
   const handleExportHtmlDeck = async () => {
+    if (busyAction !== null) return
     if (!window.workbenchApi?.workspace?.exportPresentationHtml || !projectSession) {
       setErrorMsg('当前未连接桌面端项目会话，请先打开或初始化本地项目后再导出暗黑画廊 HTML 提案。')
       return
@@ -365,6 +416,84 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
     }
   }
 
+  const handleExportClientQuestionnaire = async () => {
+    if (busyAction !== null) return
+    if (!window.workbenchApi?.workspace?.exportClientQuestionnaire) {
+      setErrorMsg('当前未连接桌面端桥接接口，请在桌面客户端中导出业主手机互动问卷。')
+      return
+    }
+    setBusyAction('questionnaire')
+    setErrorMsg(null)
+    try {
+      const res = await window.workbenchApi.workspace.exportClientQuestionnaire({
+        projectTitle: title.trim() || projectName || '全屋空间设计需求问卷',
+        brandProfile
+      })
+      setLogs((prev) => [
+        {
+          kind: '业主手机互动问卷 (.html)',
+          path: res.htmlPath,
+          summary: `${(res.bytes / 1024).toFixed(1)} KB · 零依赖单文件发微信，业主填完自动复制 [DW_INTAKE_V1] 回执`
+        },
+        ...prev
+      ])
+      pushToast({
+        kind: 'success',
+        title: '业主手机互动问卷已导出',
+        detail: `${(res.bytes / 1024).toFixed(1)} KB · ${res.htmlPath}`
+      })
+      window.workbenchApi.workspace.revealInFinder?.(res.htmlPath).catch(() => {})
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const handleExportClientReviewPack = async () => {
+    if (busyAction !== null) return
+    if (!window.workbenchApi?.workspace?.exportClientReviewPack) {
+      setErrorMsg('当前未连接桌面端桥接接口，请在桌面客户端中导出业主微信审图批注页。')
+      return
+    }
+    if (effectiveImages.length === 0) {
+      setErrorMsg('请至少勾选 1 张效果图后再导出业主微信审图批注页。')
+      return
+    }
+    setBusyAction('review-pack')
+    setErrorMsg(null)
+    try {
+      const res = await window.workbenchApi.workspace.exportClientReviewPack({
+        projectTitle: title.trim() || projectName || '全屋空间效果图审图',
+        brandProfile,
+        renders: effectiveImages.map((img) => ({
+          title: img.title,
+          roomTag: img.roomTag,
+          notes: img.notes,
+          url: img.url
+        }))
+      })
+      setLogs((prev) => [
+        {
+          kind: '业主微信审图批注页 (.html)',
+          path: res.htmlPath,
+          summary: `${res.imageCount} 张待审效果图 · ${(res.bytes / 1024 / 1024).toFixed(2)} MB · 业主点图插钉后一键复制 [DW_REVIEW_V1] 回传灯箱`
+        },
+        ...prev
+      ])
+      pushToast({
+        kind: 'success',
+        title: `业主微信审图批注页已生成（${res.imageCount} 张图）`,
+        detail: `${(res.bytes / 1024 / 1024).toFixed(2)} MB · ${res.htmlPath}`
+      })
+      window.workbenchApi.workspace.revealInFinder?.(res.htmlPath).catch(() => {})
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   return (
     <div className="fixed inset-0 z-[62] flex items-center justify-center p-4">
       <div className="fixed inset-0 bg-black/60 backdrop-blur-[4px]" onClick={onClose} />
@@ -401,6 +530,54 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {/* 白标落款状态条 & 预算减配联动提示 */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-[11px]"
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--accent-brass-border)',
+                color: 'var(--text-primary)'
+              }}
+            >
+              {brandProfile.logoDataUrl ? (
+                <img
+                  src={brandProfile.logoDataUrl}
+                  alt="Logo"
+                  className="w-4 h-4 rounded object-contain shrink-0"
+                />
+              ) : (
+                <Building2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+              )}
+              <span>
+                当前交付落款：<strong>{brandProfile.studioName}</strong> · {brandProfile.leadDesigner}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  setSettingsOpen(true)
+                }}
+                className="inline-flex items-center gap-0.5 text-[10.5px] font-medium hover:underline cursor-pointer ml-1"
+                style={{ color: 'var(--accent-brass)' }}
+              >
+                <Settings2 className="w-3 h-3" />
+                <span>修改白标/Logo</span>
+              </button>
+            </div>
+
+            {appliedTradeoffs.length > 0 && (
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {appliedDeltaCny <= 0
+                    ? `已应用 ${appliedTradeoffs.length} 项减配 · 预计节省 ¥${(Math.abs(appliedDeltaCny) / 10000).toFixed(1)} 万，将自动写入 Excel 与 PPTX`
+                    : `已应用 ${appliedTradeoffs.length} 项调整 · 预计增配 ¥${(appliedDeltaCny / 10000).toFixed(1)} 万，将自动写入 Excel 与 PPTX`}
+                </span>
+              </div>
+            )}
+          </div>
+
           {/* 基本参数与实时三档预算速览 */}
           <div className="grid grid-cols-12 gap-3">
             <div className="col-span-5 space-y-1">
@@ -700,6 +877,108 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
             </div>
           </div>
 
+          {/* 微信互动交付与物料情绪板 3 卡快捷条 */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11.5px] font-semibold">微信互动交付与物料情绪板</span>
+              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                自动套用白标「{brandProfile.studioName}」· 手机免装 App 微信直开
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div
+                className="rounded-[14px] p-3.5 flex flex-col justify-between gap-2.5"
+                style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
+              >
+                <div className="space-y-1">
+                  <div className="text-[12px] font-semibold flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                    <span>业主手机互动问卷 (.html)</span>
+                  </div>
+                  <div className="text-[10px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    微信直发业主填写户型、预算与红线，提交后一键生成 [DW_INTAKE_V1] 回执回填 SOP。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportClientQuestionnaire}
+                  disabled={busyAction !== null}
+                  className="wb-btn-secondary py-1.5 px-2.5 rounded-[9px] text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  style={{ color: 'var(--accent-brass)' }}
+                >
+                  {busyAction === 'questionnaire' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Smartphone className="w-3.5 h-3.5" />
+                  )}
+                  <span>{busyAction === 'questionnaire' ? '正在生成问卷...' : '导出业主手机问卷'}</span>
+                </button>
+              </div>
+
+              <div
+                className="rounded-[14px] p-3.5 flex flex-col justify-between gap-2.5"
+                style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border-default)' }}
+              >
+                <div className="space-y-1">
+                  <div className="text-[12px] font-semibold flex items-center gap-1.5">
+                    <MessageSquareQuote className="w-3.5 h-3.5 shrink-0 text-emerald-500" />
+                    <span>业主微信审图批注页 (.html)</span>
+                  </div>
+                  <div className="text-[10px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    打包已选效果图发微信，业主点图插红钉写修改意见，回传 [DW_REVIEW_V1] 直通灯箱局部重绘。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleExportClientReviewPack}
+                  disabled={busyAction !== null || !hasExportableImages}
+                  title={!hasExportableImages ? '请先导入或勾选至少 1 张效果图' : undefined}
+                  className="wb-btn-secondary py-1.5 px-2.5 rounded-[9px] text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {busyAction === 'review-pack' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <MessageSquareQuote className="w-3.5 h-3.5 text-emerald-500" />
+                  )}
+                  <span>
+                    {busyAction === 'review-pack'
+                      ? '正在打包审图页...'
+                      : hasExportableImages
+                        ? `导出审图批注页（${effectiveImages.length} 张）`
+                        : '请至少勾选 1 张效果图'}
+                  </span>
+                </button>
+              </div>
+
+              <div
+                className="rounded-[14px] p-3.5 flex flex-col justify-between gap-2.5"
+                style={{ background: 'var(--bg-elevated)', border: '1px solid var(--accent-brass-border)' }}
+              >
+                <div className="space-y-1">
+                  <div className="text-[12px] font-semibold flex items-center gap-1.5">
+                    <LayoutGrid className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                    <span>空间物料情绪板工坊 (1080P)</span>
+                  </div>
+                  <div className="text-[10px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    一键排版主视觉大图 + PBR 材质贴图卡 + RAL 色卡 + 品牌落款，导出 1920×1080 高清情绪板。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose()
+                    setMoodboardModalOpen(true)
+                  }}
+                  disabled={busyAction !== null}
+                  className="wb-btn-primary py-1.5 px-2.5 rounded-[9px] text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>打开情绪板工坊</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* 勾选参与导出的效果图 */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11.5px]">
@@ -738,6 +1017,8 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
               <div className="grid grid-cols-4 gap-2">
                 {candidateImages.map((img) => {
                   const checked = selectedIds.includes(img.id)
+                  const reviewStatus = clientReviewStatusByAsset[img.id]
+                  const reviewPinCount = clientReviewPinsByAsset[img.id]?.length ?? 0
                   return (
                     <button
                       key={img.id}
@@ -748,6 +1029,16 @@ export const DeliveryExportModal: React.FC<Props> = ({ open, onClose }) => {
                       }}
                     >
                       <img src={img.url} alt={img.title} className="w-full h-full object-cover" />
+                      {reviewStatus === 'approved' && (
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-600/90 text-white text-[8.5px] font-semibold">
+                          ✓ 业主定稿
+                        </span>
+                      )}
+                      {reviewStatus === 'revise' && (
+                        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-white text-[8.5px] font-semibold">
+                          ✎ 待修改{reviewPinCount > 0 ? ` (${reviewPinCount})` : ''}
+                        </span>
+                      )}
                       <div className="absolute inset-x-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/85 to-transparent text-white text-[9.5px] truncate">
                         {img.title}
                       </div>

@@ -41,6 +41,11 @@ import type {
   DesignBriefIR,
   ProjectSopState
 } from './sop/designerSopTypes'
+import type {
+  BudgetTradeoffItem,
+  SiteSurveyPin,
+  StudioBrandProfile
+} from './sop/studioToolkitTypes'
 
 export type {
   GflowProbeResult,
@@ -65,7 +70,10 @@ export type {
   SaveInspirationRequest,
   ConceptOptionItem,
   DesignBriefIR,
-  ProjectSopState
+  ProjectSopState,
+  BudgetTradeoffItem,
+  SiteSurveyPin,
+  StudioBrandProfile
 }
 
 export const ASSET_CATEGORIES = ['floorplans', 'models3d', 'renders', 'videos', 'presentations'] as const
@@ -352,6 +360,9 @@ export interface PptxDeckExportRequest {
   mode?: 'gallery' | 'five-part-proposal'
   brief?: DesignBriefIR
   conceptOptions?: ConceptOptionItem[]
+  brandProfile?: StudioBrandProfile
+  budgetTradeoffs?: BudgetTradeoffItem[]
+  targetBudgetWan?: number
   renders: Array<{
     title: string
     url: string
@@ -373,6 +384,9 @@ export interface ExcelQuoteExportRequest {
   styleName?: string
   scene?: FloorplanSceneIR
   brief?: DesignBriefIR
+  brandProfile?: StudioBrandProfile
+  budgetTradeoffs?: BudgetTradeoffItem[]
+  targetBudgetWan?: number
 }
 
 export type CadColorizeMode = 'colored-floorplan' | 'colored-mep' | 'colored-elevation'
@@ -399,12 +413,51 @@ export interface CadColorizeResult {
 export interface SopReportExportRequest {
   projectTitle: string
   sopState: ProjectSopState
+  brandProfile?: StudioBrandProfile
+  budgetTradeoffs?: BudgetTradeoffItem[]
+  siteSurveyPins?: SiteSurveyPin[]
+  floorplanImageUrl?: string
   openInBrowser?: boolean
 }
 
 export interface SopReportExportResult {
   htmlPath: string
   bytes: number
+}
+
+export interface ClientQuestionnaireExportRequest {
+  projectTitle: string
+  brandProfile?: StudioBrandProfile
+}
+
+export interface ClientQuestionnaireExportResult {
+  htmlPath: string
+  bytes: number
+}
+
+export interface ClientReviewPackExportRequest {
+  projectTitle: string
+  brandProfile?: StudioBrandProfile
+  renders: Array<{ title: string; roomTag?: string; notes?: string; url: string }>
+}
+
+export interface ClientReviewPackExportResult {
+  htmlPath: string
+  bytes: number
+  imageCount: number
+}
+
+export interface SaveDataUrlAssetRequest {
+  dataUrl: string
+  fileName: string
+  kind?: 'renders' | 'cad' | 'moodboard'
+}
+
+export interface SaveDataUrlAssetResult {
+  assetId: string
+  fileName: string
+  previewUrl: string
+  storedPath: string
 }
 
 export interface ExtractDocxTextRequest {
@@ -432,6 +485,7 @@ export interface ExcelQuoteExportResult {
 export interface PanoramaTourExportRequest {
   projectTitle: string
   floorplanUrl?: string
+  brandProfile?: StudioBrandProfile
   scenes: Array<{
     id?: string
     name: string
@@ -574,6 +628,9 @@ export interface WorkbenchBridgeApi {
     listInspirationGallery: () => Promise<InspirationGalleryItem[]>
     saveToInspirationGallery: (request: SaveInspirationRequest) => Promise<InspirationGalleryItem>
     revealInFinder: (filePath: string) => Promise<boolean>
+    exportClientQuestionnaire: (request: ClientQuestionnaireExportRequest) => Promise<ClientQuestionnaireExportResult>
+    exportClientReviewPack: (request: ClientReviewPackExportRequest) => Promise<ClientReviewPackExportResult>
+    saveDataUrlAsset: (request: SaveDataUrlAssetRequest) => Promise<SaveDataUrlAssetResult>
   }
   gateway: {
     getConfig: () => Promise<GatewayConfig>

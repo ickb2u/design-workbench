@@ -398,7 +398,10 @@ async function main() {
       inpaintMod,
       sopTypesMod,
       intakeMod,
-      sopReportMod
+      sopReportMod,
+      toolkitHelpersMod,
+      clientQuestionnaireMod,
+      clientReviewPackMod
     ] = await Promise.all([
       bundleTsModule(bundleDir, 'src/main/security/safeHttpsImageFetch.ts', 'safeHttpsImageFetch'),
       bundleTsModule(bundleDir, 'src/main/presentation/pptxDeckBuilder.ts', 'pptxDeckBuilder'),
@@ -412,7 +415,10 @@ async function main() {
       bundleTsModule(bundleDir, 'src/main/inpaint/inpaintEngine.ts', 'inpaintEngine'),
       bundleTsModule(bundleDir, 'src/shared/sop/designerSopTypes.ts', 'designerSopTypes'),
       bundleTsModule(bundleDir, 'src/shared/sop/intakeParser.ts', 'intakeParser'),
-      bundleTsModule(bundleDir, 'src/main/presentation/sopReportBuilder.ts', 'sopReportBuilder')
+      bundleTsModule(bundleDir, 'src/main/presentation/sopReportBuilder.ts', 'sopReportBuilder'),
+      bundleTsModule(bundleDir, 'src/shared/sop/studioToolkitHelpers.ts', 'studioToolkitHelpers'),
+      bundleTsModule(bundleDir, 'src/main/presentation/clientQuestionnaireBuilder.ts', 'clientQuestionnaireBuilder'),
+      bundleTsModule(bundleDir, 'src/main/presentation/clientReviewPackBuilder.ts', 'clientReviewPackBuilder')
     ])
 
     // Prepare reusable valid PNG fixtures (landscape 800x400, portrait 400x800, plain text)
@@ -2024,6 +2030,368 @@ async function main() {
       assert.equal(rendersOnDisk.length, 1, `Expected exactly 1 file on disk in renders/, found ${rendersOnDisk.length}`)
 
       return `BFS 0 violations across 11 invariants (${totalExploredStates} states: SM1=${sm1.states}, SM2=${sm2.states}, SM3=${sm3a.states + sm3b.states + sm3c.states}, SM4=${sm4.states}, SM5=${sm5a.states + sm5b.states}); live TLA-01 rev 1->1->2->3+stale-reject & TLA-02 3x concurrent import=1 disk copy`
+    })
+
+    // -----------------------------------------------------------------------
+    // 12. v0.6.0 Studio Toolkit (Mobile Questionnaire & Review Loop, White-Label,
+    //     Budget Trade-Offs, Site Survey Pinboard & Whole-House Batch Matrix)
+    // -----------------------------------------------------------------------
+    await runSuite('12. v0.6.0 Studio Toolkit (White-Label, Mobile Loop, Trade-Offs, Survey & Batch Matrix)', async () => {
+      const assertZeroExternalCdnAndSafeScripts = (html, label) => {
+        assert.equal(
+          /<script[^>]+src\s*=\s*["']?https?:\/\//i.test(html),
+          false,
+          `${label}: must not load external scripts via http(s)://`
+        )
+        assert.equal(
+          /<link[^>]+href\s*=\s*["']?https?:\/\//i.test(html),
+          false,
+          `${label}: must not load external stylesheets via http(s)://`
+        )
+        assert.equal(
+          /@import\s+(?:url\()?["']?https?:\/\//i.test(html),
+          false,
+          `${label}: must not use external CSS @import`
+        )
+        assert.equal(
+          /https?:\/\/(?:cdn|unpkg|cdnjs|fonts\.googleapis|jsdelivr)/i.test(html),
+          false,
+          `${label}: must have zero external CDN references`
+        )
+        assert.equal(html.includes('.innerHTML'), false, `${label}: must not use .innerHTML`)
+
+        const scriptRegex = /<script([^>]*)>([\s\S]*?)<\/script>/gi
+        let jsBlockCount = 0
+        let jsonBlockCount = 0
+        let match
+        while ((match = scriptRegex.exec(html)) !== null) {
+          const attrs = match[1] || ''
+          const body = match[2] || ''
+          if (/type\s*=\s*["']application\/json["']/i.test(attrs)) {
+            JSON.parse(body)
+            jsonBlockCount++
+          } else {
+            new Function(body)
+            jsBlockCount++
+          }
+        }
+        assert.ok(jsBlockCount >= 1, `${label}: expected >= 1 compilable inline <script> block`)
+        return { jsBlockCount, jsonBlockCount }
+      }
+
+      // 12a. exportMobileClientQuestionnaire: XSS escaping, zero CDN, zero innerHTML, compilable JS
+      const xssBrandProfile = {
+        studioName: '云栖工作室</script><img src=x onerror=alert(1)>',
+        tagline: 'QUIET IS NOT EMPTY · 全案设计',
+        leadDesigner: '林主案',
+        contactPhone: '13800138000',
+        wechatId: 'yunqi_studio',
+        defaultTheme: 'obsidian'
+      }
+      const qDir = join(workRoot, 'proj-v06-questionnaire')
+      const qRes = clientQuestionnaireMod.exportMobileClientQuestionnaire(
+        { projectTitle: '杭州云栖澜庭·业主调研', brandProfile: xssBrandProfile },
+        qDir
+      )
+      assert.ok(existsSync(qRes.htmlPath), 'Mobile client questionnaire HTML must exist on disk')
+      assert.ok(qRes.bytes > 5000, `Expected questionnaire bytes > 5000, got ${qRes.bytes}`)
+      const qHtml = readFileSync(qRes.htmlPath, 'utf-8')
+      assertZeroExternalCdnAndSafeScripts(qHtml, 'MobileQuestionnaire')
+      assert.equal(
+        qHtml.includes('</script><img src=x onerror=alert(1)>'),
+        false,
+        'MobileQuestionnaire must escape </script><img XSS payload'
+      )
+      assert.ok(qHtml.includes('云栖工作室') && qHtml.includes('林主案'), 'MobileQuestionnaire must embed brand studioName & leadDesigner')
+
+      // 12b. [DW_INTAKE_V1] lossless roundtrip into parseQuestionnaireToBrief
+      const intakeReceipt = toolkitHelpersMod.encodeInteractiveIntakeReceipt({
+        clientName: '陈先生',
+        projectLocation: '杭州云栖澜庭',
+        areaM2: 180,
+        budgetWan: 55,
+        roomLayout: '四室两厅两卫',
+        propertyType: '大平层',
+        styles: ['轻法式'],
+        colors: ['暖白色', '浅灰色', '胡桃木色'],
+        redlines: [
+          '严禁开放式厨房（必须封闭式强排烟中厨）',
+          '主卧严禁电视或视听设备',
+          '卫生间镜前严禁顶射灯（必须改用镜前灯带）'
+        ],
+        mustHaves: [
+          '独立大酒柜与藏酒展示区',
+          '独立钢琴摆放位',
+          '封闭式易清洁中厨（强吸力烟机）'
+        ],
+        equipmentList: ['中央空调', '全屋地暖', '厨房专用空调', '嵌入式蒸箱', '洗碗机']
+      })
+      assert.ok(intakeReceipt.includes('[DW_INTAKE_V1]') && intakeReceipt.includes('[/DW_INTAKE_V1]'))
+
+      const parsedBrief = intakeMod.parseQuestionnaireToBrief(intakeReceipt)
+      assert.equal(parsedBrief.areaM2, 180, `Expected areaM2 === 180, got ${parsedBrief.areaM2}`)
+      assert.equal(parsedBrief.budgetWan, 55, `Expected budgetWan === 55, got ${parsedBrief.budgetWan}`)
+      assert.ok(
+        parsedBrief.stylePalette.styleName.includes('轻法式'),
+        `Expected styleName to include 轻法式, got ${parsedBrief.stylePalette.styleName}`
+      )
+      assert.ok(
+        parsedBrief.redlines.some((r) => /开放式厨房|封闭/.test(r)),
+        'Expected closed-kitchen redline preserved'
+      )
+      assert.ok(
+        parsedBrief.redlines.some((r) => /电视/.test(r)),
+        'Expected no-bedroom-TV redline preserved'
+      )
+      assert.ok(
+        parsedBrief.redlines.some((r) => /镜前|射灯/.test(r)),
+        'Expected mirror-light-strip redline preserved'
+      )
+      assert.ok(
+        parsedBrief.mustHaves.some((m) => m.includes('大酒柜')),
+        'Expected mustHave 大酒柜 preserved'
+      )
+      assert.ok(
+        parsedBrief.mustHaves.some((m) => m.includes('钢琴')),
+        'Expected mustHave 钢琴 preserved'
+      )
+
+      // 12c. exportClientReviewPack (Magic Bytes .txt rejection, zero CDN/innerHTML, XSS safe, compilable JS)
+      //      + [DW_REVIEW_V1] roundtrip coordinate clamping & garbage rejection
+      const reviewDir = join(workRoot, 'proj-v06-review')
+      const reviewRes = await clientReviewPackMod.exportClientReviewPack(
+        {
+          projectTitle: '杭州云栖澜庭·效果图审图包',
+          brandProfile: xssBrandProfile,
+          renders: [
+            { title: '轻法式客厅大酒柜主景', roomTag: '客厅', url: landscapePngPath },
+            { title: '非法文本伪装图片', roomTag: '拦截测试', url: fakeTxtPath }
+          ]
+        },
+        reviewDir
+      )
+      assert.equal(reviewRes.imageCount, 1, `Expected imageCount === 1 (fake .txt rejected), got ${reviewRes.imageCount}`)
+      assert.ok(existsSync(reviewRes.htmlPath), 'Client review pack HTML must exist on disk')
+      assert.ok(reviewRes.bytes > 5000, `Expected review pack bytes > 5000, got ${reviewRes.bytes}`)
+
+      const reviewHtml = readFileSync(reviewRes.htmlPath, 'utf-8')
+      assertZeroExternalCdnAndSafeScripts(reviewHtml, 'ClientReviewPack')
+      assert.equal(
+        reviewHtml.includes('SECRET_PLAINTEXT_SHOULD_NOT_EMBED'),
+        false,
+        'ClientReviewPack must never embed rejected .txt file payload'
+      )
+      assert.equal(
+        reviewHtml.includes('</script><img src=x onerror=alert(1)>'),
+        false,
+        'ClientReviewPack must escape </script><img XSS payload'
+      )
+
+      const rawReviewReceipt = `[DW_REVIEW_V1]\n${JSON.stringify({
+        version: 1,
+        projectTitle: '杭州云栖澜庭·效果图审图包',
+        reviewerName: '陈先生',
+        submittedAt: '2026-12-04T08:00:00.000Z',
+        overallNote: '整体氛围很满意，客厅吊灯需微调',
+        items: [
+          {
+            index: 0,
+            title: '轻法式客厅大酒柜主景',
+            status: 'revise',
+            comment: '吊灯太繁复，改极简线灯',
+            pins: [
+              { xPct: 145, yPct: -10, note: '越界坐标测试点' },
+              { xPct: 48.5, yPct: 62.25, note: '酒柜层板色温再暖一点' }
+            ]
+          },
+          {
+            index: 1,
+            title: '静谧主卧套房',
+            status: 'approved',
+            pins: []
+          }
+        ]
+      })}\n[/DW_REVIEW_V1]`
+      const parsedReview = toolkitHelpersMod.parseClientReviewReceipt(rawReviewReceipt)
+      assert.ok(parsedReview, 'Expected valid ClientReviewReceipt')
+      assert.equal(parsedReview.items.length, 2)
+      assert.equal(parsedReview.items[0].status, 'revise')
+      assert.equal(parsedReview.items[1].status, 'approved')
+      assert.equal(parsedReview.items[0].pins[0].xPct, 100, 'Out-of-range xPct=145 must clamp to 100')
+      assert.equal(parsedReview.items[0].pins[0].yPct, 0, 'Out-of-range yPct=-10 must clamp to 0')
+      assert.equal(parsedReview.items[0].pins[1].xPct, 48.5)
+      assert.equal(
+        toolkitHelpersMod.parseClientReviewReceipt('not a valid review receipt at all'),
+        null,
+        'Garbage string must return null'
+      )
+      assert.equal(
+        toolkitHelpersMod.parseClientReviewReceipt('[DW_REVIEW_V1]{invalid_json[/DW_REVIEW_V1]'),
+        null,
+        'Malformed JSON receipt must return null'
+      )
+
+      // 12d. Budget Trade-Offs + Batch Room Matrix + White-Label across ALL 4 Delivery Engines
+      const studioBrand = {
+        studioName: '云栖建筑室内事务所',
+        tagline: '克制秩序 · 全案落地',
+        leadDesigner: '林主案',
+        contactPhone: '13800138000',
+        wechatId: 'yunqi_design',
+        defaultTheme: 'obsidian'
+      }
+
+      const tradeoffs = toolkitHelpersMod.buildDefaultBudgetTradeoffs(parsedBrief, 160)
+      assert.ok(tradeoffs.length >= 12, `Expected >= 12 default trade-offs, got ${tradeoffs.length}`)
+      for (const item of tradeoffs) {
+        assert.ok(item.deltaCny < 0, `Expected default trade-off ${item.id} deltaCny < 0, got ${item.deltaCny}`)
+      }
+      tradeoffs[0].applied = true
+      tradeoffs[1].applied = true
+      tradeoffs[2].applied = true
+
+      const batchMatrix = toolkitHelpersMod.buildBatchRoomMatrixFromBrief(parsedBrief)
+      assert.ok(batchMatrix.length >= 8, `Expected >= 8 rooms in batch matrix, got ${batchMatrix.length}`)
+      const kitchenShot = batchMatrix.find((r) => /厨/.test(r.roomName))
+      const masterBedShot = batchMatrix.find((r) => /主卧/.test(r.roomName))
+      assert.ok(kitchenShot && /封闭/.test(kitchenShot.prompt), 'Batch matrix kitchen prompt must enforce closed kitchen redline')
+      assert.ok(masterBedShot && /严禁.*电视/.test(masterBedShot.prompt), 'Batch matrix master bedroom prompt must enforce no-TV redline')
+
+      // (1) PPTX with brandProfile + budgetTradeoffs
+      const v06PptxDir = join(workRoot, 'proj-v06-pptx')
+      const conceptOptions = intakeMod.generateThreeConceptOptions(parsedBrief)
+      const v06PptxRes = await pptxMod.exportEditablePptxDeck(
+        {
+          projectTitle: '云栖澜庭·白标与减配提案',
+          theme: 'obsidian',
+          areaM2: 180,
+          mode: 'five-part-proposal',
+          brief: parsedBrief,
+          conceptOptions,
+          brandProfile: studioBrand,
+          budgetTradeoffs: tradeoffs,
+          targetBudgetWan: 48,
+          renders: [
+            { title: '客厅公区主景', url: landscapePngPath, roomTag: '客厅' }
+          ]
+        },
+        v06PptxDir
+      )
+      const v06PptxZip = await JSZip.loadAsync(readFileSync(v06PptxRes.pptxPath))
+      const v06SlideNames = Object.keys(v06PptxZip.files)
+        .filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f))
+        .sort()
+      let v06PptxXml = ''
+      for (const sName of v06SlideNames) {
+        const xml = await v06PptxZip.files[sName].async('string')
+        assert.equal(xml.includes('undefined'), false, `v0.6.0 PPTX ${sName} must not contain "undefined"`)
+        v06PptxXml += xml
+      }
+      assert.ok(v06PptxXml.includes(studioBrand.studioName), 'PPTX XML must contain white-label studioName')
+      assert.ok(
+        v06PptxXml.includes(tradeoffs[0].title) || v06PptxXml.includes('减配'),
+        'PPTX XML must contain applied budget trade-off slide content'
+      )
+
+      // (2) Excel with brandProfile + budgetTradeoffs -> Sheet 1 studioName, applied items & live SUM formula
+      const v06ExcelDir = join(workRoot, 'proj-v06-excel')
+      const v06ExcelRes = await excelMod.exportExcelQuotationAndBom(
+        {
+          projectTitle: '云栖澜庭180平白标报价',
+          areaM2: 180,
+          styleName: parsedBrief.stylePalette.styleName,
+          brief: parsedBrief,
+          brandProfile: studioBrand,
+          budgetTradeoffs: tradeoffs,
+          targetBudgetWan: 48
+        },
+        v06ExcelDir
+      )
+      const v06Wb = new ExcelJS.Workbook()
+      await v06Wb.xlsx.readFile(v06ExcelRes.xlsxPath)
+      const v06S1 = v06Wb.getWorksheet('三档造价总览')
+      assert.ok(v06S1, 'Expected Sheet 1 三档造价总览')
+      let s1TextBlob = ''
+      let foundTradeoffSumFormula = false
+      v06S1.eachRow((row) => {
+        row.eachCell((cell) => {
+          const val = cell.value
+          if (val && typeof val === 'object' && typeof val.formula === 'string') {
+            if (/^SUM\(E\d+:E\d+\)$/i.test(val.formula.trim())) {
+              foundTradeoffSumFormula = true
+            }
+          } else if (val !== null && val !== undefined) {
+            s1TextBlob += `${String(val)}\n`
+          }
+        })
+      })
+      assert.ok(s1TextBlob.includes(studioBrand.studioName), 'Excel Sheet 1 must include brandProfile.studioName')
+      assert.ok(s1TextBlob.includes(tradeoffs[0].title), 'Excel Sheet 1 must include applied trade-off item 1')
+      assert.ok(s1TextBlob.includes(tradeoffs[1].title), 'Excel Sheet 1 must include applied trade-off item 2')
+      assert.ok(foundTradeoffSumFormula, 'Excel Sheet 1 must contain live SUM(E...:E...) adjustment formula')
+
+      // (3) 720° VR Panorama with XSS-probing brandProfile -> escaped studioName, zero external CDN
+      const v06PanoDir = join(workRoot, 'proj-v06-pano')
+      const v06PanoRes = await panoMod.exportOfflinePanoramaTour(
+        {
+          projectTitle: '云栖澜庭 720 全景',
+          brandProfile: xssBrandProfile,
+          scenes: [{ name: '客厅全景', url: landscapePngPath }]
+        },
+        v06PanoDir
+      )
+      const v06PanoHtml = readFileSync(v06PanoRes.htmlPath, 'utf-8')
+      assertZeroExternalCdnAndSafeScripts(v06PanoHtml, 'PanoramaWhiteLabel')
+      assert.ok(v06PanoHtml.includes('云栖工作室'), 'Panorama HTML must include studioName')
+      assert.equal(
+        v06PanoHtml.includes('</script><img src=x onerror=alert(1)>'),
+        false,
+        'Panorama HTML must escape XSS payload in brandProfile.studioName'
+      )
+
+      // (4) A4 SOP Report with brandProfile + budgetTradeoffs + siteSurveyPins (beamHeightMm: 2320 < 2400)
+      const v06SopDir = join(workRoot, 'proj-v06-sop-report')
+      const v06SopState = sopTypesMod.createDefaultSopState()
+      v06SopState.brief = parsedBrief
+      v06SopState.conceptOptions = conceptOptions
+      const surveyPins = [
+        {
+          id: 'pin-s1',
+          code: 'S1',
+          category: 'beam',
+          room: '客厅过道',
+          xPct: 38.5,
+          yPct: 44.2,
+          netHeightMm: 2820,
+          beamHeightMm: 2320,
+          note: '过道主梁下返明显，中央空调风口必须南移避让',
+          createdAt: '2026-12-04T08:00:00.000Z'
+        }
+      ]
+      const v06SopRes = sopReportMod.exportSopDeliveryReport(
+        {
+          projectTitle: '云栖澜庭·全案交付手册',
+          sopState: v06SopState,
+          brandProfile: studioBrand,
+          budgetTradeoffs: tradeoffs,
+          siteSurveyPins: surveyPins
+        },
+        v06SopDir
+      )
+      const v06SopHtml = readFileSync(v06SopRes.htmlPath, 'utf-8')
+      assert.ok(v06SopHtml.includes(studioBrand.studioName), 'SOP Report must contain brandProfile.studioName')
+      assert.ok(v06SopHtml.includes('1.5'), 'SOP Report must include Section 1.5 Site Survey block')
+      assert.ok(v06SopHtml.includes('S1'), 'SOP Report must include site survey pin code S1')
+      assert.ok(
+        v06SopHtml.includes('2320') && v06SopHtml.includes('梁底净高预警'),
+        'SOP Report must display <2400mm beam height warning for S1 (2320mm)'
+      )
+      assert.ok(
+        v06SopHtml.includes('预算减配优化方案对照表') && v06SopHtml.includes(tradeoffs[0].title),
+        'SOP Report must render applied budget trade-off summary'
+      )
+
+      return `Questionnaire(0 CDN/XSS safe/JS ok) + [DW_INTAKE_V1](180m2/55w) + ReviewPack(1/2 MagicBytes + clamp 145->100,-10->0) + TradeOffs(${tradeoffs.length}) + Matrix(${batchMatrix.length} rooms) + WhiteLabel 4 engines(PPTX/Excel SUM/VR/SOP 1.5 S1<2400mm)`
     })
   } finally {
     try {

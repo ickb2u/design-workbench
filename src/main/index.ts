@@ -1,17 +1,18 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, shell } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import mammoth from 'mammoth'
 import type {
   AgentTaskRequest, AssetCategory, AssetPreview, AssetPreviewKind, CadColorizeRequest,
+  ClientQuestionnaireExportRequest, ClientReviewPackExportRequest,
   ExcelQuoteExportRequest, ExtractDocxTextRequest, ExtractDocxTextResult, GatewayConfig,
   GenerateImagesRequest, InpaintRegionRequest, JianyingDraftExportRequest, LoadSampleVillaResult,
   OpenAssetSearchRequest, PanoramaTourExportRequest, PptxDeckExportRequest, PresentationExportRequest,
-  ProjectSession, RenderChannelPayload, RenderChannelType, SaveInspirationRequest,
-  SopReportExportRequest, WalkthroughAssembleRequest, WalkthroughSegmentProgressEvent,
+  ProjectSession, RenderChannelPayload, RenderChannelType, SaveDataUrlAssetRequest, SaveDataUrlAssetResult,
+  SaveInspirationRequest, SopReportExportRequest, WalkthroughAssembleRequest, WalkthroughSegmentProgressEvent,
   WalkthroughSegmentRenderRequest
 } from '../shared/bridgeApi'
 import type { FloorplanSceneIR, PlanAsset, PlanAssetRef, RenderBundle, RenderBundleRef, ScenePatch, SceneRef } from '../shared/sceneContract'
@@ -34,7 +35,10 @@ import { exportPresentationHtml } from './presentation/htmlDeckBuilder'
 import { exportEditablePptxDeck } from './presentation/pptxDeckBuilder'
 import { exportOfflinePanoramaTour } from './presentation/panoramaTourBuilder'
 import { exportSopDeliveryReport } from './presentation/sopReportBuilder'
+import { exportMobileClientQuestionnaire } from './presentation/clientQuestionnaireBuilder'
+import { exportClientReviewPack } from './presentation/clientReviewPackBuilder'
 import { exportExcelQuotationAndBom } from './cad/excelQuoteBuilder'
+import { detectImageMimeFromMagic } from './security/safeHttpsImageFetch'
 import { probeComfyUI } from './comfyui/comfyClient'
 import { exportDraftSealCad, probeDraftSeal } from './cad/draftsealBridge'
 import { generateFloorplanFromPrompt } from '../shared/geometry/nlSceneGenerator'
@@ -563,13 +567,113 @@ function registerIpcHandlers(): void {
     await workspace.assertSession(session)
     const { projectDir } = await workspace.getInfo()
     const res = exportSopDeliveryReport(
-      { projectTitle: request.projectTitle, sopState: request.sopState },
+      {
+        projectTitle: request.projectTitle,
+        sopState: request.sopState,
+        brandProfile: request.brandProfile,
+        budgetTradeoffs: request.budgetTradeoffs,
+        siteSurveyPins: request.siteSurveyPins,
+        floorplanImageUrl: request.floorplanImageUrl
+      },
       projectDir
     )
     if (request.openInBrowser !== false) {
       await shell.openPath(res.htmlPath)
     }
     return res
+  })
+  ipcMain.handle('workspace:exportClientQuestionnaire', async (_event, request: ClientQuestionnaireExportRequest) => {
+    const info = await workspace.getInfo()
+    if (!info?.projectDir) {
+      throw new Error('未找到活动项目工作区目录，请先打开或创建项目')
+    }
+    return exportMobileClientQuestionnaire(request, info.projectDir)
+  })
+  ipcMain.handle('workspace:exportClientReviewPack', async (_event, request: ClientReviewPackExportRequest) => {
+    const info = await workspace.getInfo()
+    if (!info?.projectDir) {
+      throw new Error('未找到活动项目工作区目录，请先打开或创建项目')
+    }
+    return exportClientReviewPack(request, info.projectDir, {
+      resolveProtocolBytes: resolveAssetProtocolBytes
+    })
+  })
+  ipcMain.handle('workspace:saveDataUrlAsset', async (_event, request: SaveDataUrlAssetRequest): Promise<SaveDataUrlAssetResult> => {
+    const MAX_DATA_URL_ASSET_BYTES = 20 * 1024 * 1024
+    const info = await workspace.getInfo()
+    if (!info?.projectDir) {
+      throw new Error('未找到活动项目工作区目录，请先打开或创建项目')
+    }
+
+    const rawDataUrl = typeof request?.dataUrl === 'string' ? request.dataUrl.trim() : ''
+    const match = rawDataUrl.match(/^data:image\/[a-z0-9+.-]+;base64,([A-Za-z0-9+/=\s]+)$/i)
+    if (!match || !match[1]) {
+      throw new Error('无效的图片 Data URL 格式（需为 data:image/*;base64,...）')
+    }
+
+    const normalizedBase64 = match[1].replace(/\s+/g, '')
+    if (normalizedBase64.length > Math.ceil((MAX_DATA_URL_ASSET_BYTES * 4) / 3) + 16) {
+      throw new Error('图片体积超过 20 MB 上限，请压缩后重试')
+    }
+
+    const buf = Buffer.from(normalizedBase64, 'base64')
+    if (buf.length === 0 || buf.length > MAX_DATA_URL_ASSET_BYTES) {
+      throw new Error('图片内容为空或体积超过 20 MB 上限')
+    }
+
+    const detectedMime = detectImageMimeFromMagic(buf)
+    if (!detectedMime) {
+      throw new Error('文件内容校验失败：非有效图片字节头，已拒绝导入')
+    }
+    if (detectedMime !== 'image/png' && detectedMime !== 'image/jpeg' && detectedMime !== 'image/webp') {
+      throw new Error(`暂不支持导入 ${detectedMime} 格式到项目资产库，仅支持 PNG / JPEG / WebP`)
+    }
+
+    const extByMime: Record<'image/png' | 'image/jpeg' | 'image/webp', string> = {
+      'image/png': '.png',
+      'image/jpeg': '.jpg',
+      'image/webp': '.webp'
+    }
+    const ext = extByMime[detectedMime]
+
+    const rawFileName = typeof request?.fileName === 'string' ? request.fileName : 'asset'
+    const sanitizedBase = rawFileName
+      .replace(/[\u0000-\u001f\u007f]/g, '')
+      .replace(/[\\/]+/g, '_')
+      .replace(/\.\.+/g, '_')
+      .replace(/[^\w\u4e00-\u9fa5.-]+/g, '_')
+      .replace(/^\.+/, '')
+      .replace(/\.(png|jpe?g|webp|gif|svg)$/i, '')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 64) || 'asset'
+    const safeName = `${sanitizedBase}${ext}`
+
+    const targetCategory: AssetCategory = request?.kind === 'cad' ? 'floorplans' : 'renders'
+    const tempDir = mkdtempSync(join(tmpdir(), 'dw-dataurl-asset-'))
+    const tempPath = join(tempDir, safeName)
+    try {
+      writeFileSync(tempPath, buf)
+      const session: ProjectSession = { projectId: info.projectId, sessionId: info.sessionId }
+      const imported = await workspace.importFiles([tempPath], targetCategory, session)
+      const asset = imported[0]
+      if (!asset) {
+        throw new Error('导入图片资产失败：未生成资产索引记录')
+      }
+      const storedPath = join(info.projectDir, targetCategory, `${asset.id}${ext}`)
+      const previewUrl = `${ASSET_PREVIEW_SCHEME}://${info.projectId}/${info.sessionId}/${asset.id}/preview`
+      return {
+        assetId: asset.id,
+        fileName: asset.name,
+        previewUrl,
+        storedPath
+      }
+    } finally {
+      try {
+        rmSync(tempDir, { recursive: true, force: true })
+      } catch {
+        // best-effort temp cleanup
+      }
+    }
   })
   ipcMain.handle('workspace:extractDocxText', async (_event, request: ExtractDocxTextRequest): Promise<ExtractDocxTextResult> => {
     const MAX_DOCX_BYTES = 15 * 1024 * 1024

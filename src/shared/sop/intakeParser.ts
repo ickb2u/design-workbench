@@ -3,6 +3,7 @@ import type {
   DesignBriefIR,
   MissingRiskItem
 } from './designerSopTypes'
+import { parseInteractiveIntakeReceipt } from './studioToolkitHelpers'
 
 function normalizeRawText(raw: string): string {
   return (raw || '')
@@ -297,10 +298,289 @@ function extractMaterials(text: string, styleName: string, hasPets: boolean): st
   return dedupeList(materials)
 }
 
+function buildMissingRiskItemsAndFollowUp(params: {
+  clientName: string
+  styleName: string
+  colors: string[]
+  redlines: string[]
+  mustHaves: string[]
+  budgetWan?: number
+  areaM2?: number
+  handoverDate: string
+  moveInDate: string
+  hasResidentAgeInfo: boolean
+  decisionMakerField: string
+  existingResourcesField: string
+  hasPiano: boolean
+}): { missingRiskItems: MissingRiskItem[]; followUpScript: string } {
+  const {
+    clientName,
+    styleName,
+    colors,
+    redlines,
+    mustHaves,
+    budgetWan,
+    areaM2,
+    handoverDate,
+    moveInDate,
+    hasResidentAgeInfo,
+    decisionMakerField,
+    existingResourcesField,
+    hasPiano
+  } = params
+
+  const missingRiskItems: MissingRiskItem[] = []
+
+  if (budgetWan === undefined) {
+    missingRiskItems.push({
+      id: 'missing-budget',
+      dimension: '一 · 预算边界',
+      field: '总装修概预算',
+      severity: 'high',
+      followUpQuestion:
+        '本次装修的总预算区间大概是多少万元？是否包含定制柜体、厨电设备（中央空调/地暖/蒸烤箱/洗碗机等）以及家具软装？'
+    })
+  }
+
+  if (areaM2 === undefined) {
+    missingRiskItems.push({
+      id: 'missing-area',
+      dimension: '二 · 房屋尺标',
+      field: '建筑面积 / 套内实测面积',
+      severity: 'high',
+      followUpQuestion:
+        '麻烦提供一下房屋建筑面积/套内面积以及开发商原始户型图（或预约现场激光复尺时间），便于精确核算预算与平面比例。'
+    })
+  }
+
+  if (!handoverDate && !moveInDate) {
+    missingRiskItems.push({
+      id: 'missing-timeline',
+      dimension: '三 · 工期节点',
+      field: '交房/计划入住时间',
+      severity: 'high',
+      followUpQuestion:
+        '房屋预计什么时候交房，最晚希望什么时间入住？我们要据此倒排设计周期、长交期主材定制与施工工期。'
+    })
+  } else if (!handoverDate || !moveInDate) {
+    missingRiskItems.push({
+      id: 'missing-timeline-partial',
+      dimension: '三 · 工期节点',
+      field: !handoverDate ? '交房时间' : '计划入住时间',
+      severity: 'medium',
+      followUpQuestion: !handoverDate
+        ? '麻烦确认下具体交房/拿钥匙时间，便于安排首批复尺与物业报批。'
+        : '麻烦确认下期望入住时间（含通风散味周期），以便锁定总工期里程碑。'
+    })
+  }
+
+  if (!hasResidentAgeInfo) {
+    missingRiskItems.push({
+      id: 'missing-residents',
+      dimension: '六 · 居住人群与作息',
+      field: '居室常住人数与孩子年龄',
+      severity: 'high',
+      followUpQuestion:
+        '平时常住有几位家庭成员？如有孩子或老人，麻烦告知孩子当前年龄及未来 5–10 年成长需求（以便合理分配卧室尺度、3人书房工位与静音隔声）。'
+    })
+  }
+
+  if (!decisionMakerField) {
+    missingRiskItems.push({
+      id: 'missing-decision-maker',
+      dimension: '四 · 决策机制',
+      field: '决策人权重',
+      severity: 'medium',
+      followUpQuestion:
+        '家庭成员中，后续在空间布局、审美风格、预算拍板环节分别以哪位家人的意见为主？避免后期多方反复返工。'
+    })
+  }
+
+  if (!existingResourcesField) {
+    missingRiskItems.push({
+      id: 'missing-existing-resources',
+      dimension: '五 · 现有资源与约束',
+      field: '现有沿用家具/施工方渠道',
+      severity: 'medium',
+      followUpQuestion: hasPiano
+        ? '除立式钢琴（麻烦提供长宽高尺寸及是否沿用旧琴）外，还有哪些现有家具、藏酒尺寸或自选施工/主材渠道需要提前纳入设计？'
+        : '是否有需要沿用的旧家具/收藏品尺寸（长宽高）或自选施工方/供应链渠道需要我们在出图前提前对接？'
+    })
+  }
+
+  const cleanClientGreeting = clientName === '待确认业主' ? '您好' : `${clientName}您好`
+  const confirmedHighlights = [
+    `整体定调「${styleName}」${colors.length > 0 ? `（${colors.slice(0, 4).join('/')}系）` : ''}`,
+    redlines.length > 0 ? `已牢记您的核心底线（如${redlines.slice(0, 2).join('、')}）` : '',
+    mustHaves.length > 0 ? `重点功能（${mustHaves.slice(0, 3).join('、')}等）已完整建档` : ''
+  ].filter(Boolean)
+
+  const followUpScript =
+    missingRiskItems.length > 0
+      ? `${cleanClientGreeting}！感谢您填写详细的需求问卷，我们已经整理好初步《设计任务书》：${confirmedHighlights.join('，')}。\n\n为确保接下来平面概念方案一次精准落地、不漏项、不超支，麻烦抽空补充确认以下 ${missingRiskItems.length} 个关键信息：\n${missingRiskItems
+          .map((item, idx) => `${idx + 1}. 【${item.field}】${item.followUpQuestion}`)
+          .join('\n')}\n\n确认后我们将立即为您出图并预约首次方案沟通，谢谢配合！`
+      : `${cleanClientGreeting}！您的需求问卷九维度信息非常完整：${confirmedHighlights.join('，')}。我们已整理生成《设计任务书》，请您审阅签字确认后即刻启动 A/B/C 概念平面方案推演！`
+
+  return { missingRiskItems, followUpScript }
+}
+
+function isFilledDimension(val: string | undefined): boolean {
+  if (!val) return false
+  const trimmed = val.trim()
+  if (!trimmed || trimmed.startsWith('【待补问】')) return false
+  return !isPlaceholderOrEmpty(trimmed)
+}
+
+function hydrateBriefFromInteractiveReceipt(receipt: Partial<DesignBriefIR>): DesignBriefIR {
+  const clientName = receipt.clientName?.trim() || '待确认业主'
+  const projectLocation = receipt.projectLocation?.trim() || '待确认项目地址'
+  const areaM2 = receipt.areaM2
+  const budgetWan = receipt.budgetWan
+  const roomLayout = receipt.roomLayout?.trim() || '待确认户型'
+  const propertyType = receipt.propertyType?.trim() || '住宅（待确认物业类型）'
+  const floorInfo = receipt.floorInfo?.trim() || '待确认'
+  const handoverDate = receipt.handoverDate?.trim() || ''
+  const moveInDate = receipt.moveInDate?.trim() || ''
+  const serviceYears = receipt.serviceYears?.trim() || ''
+
+  const redlines = dedupeList(receipt.redlines ?? [])
+  const mustHaves = dedupeList(receipt.mustHaves ?? [])
+  const equipmentList = dedupeList(receipt.equipmentList ?? [])
+
+  const styleName =
+    receipt.stylePalette?.styleName?.trim() || '现代雅致（待进一步确认风格意向图）'
+  const rawColors = dedupeList(receipt.stylePalette?.colors ?? [])
+  const colors = rawColors.length > 0 ? rawColors : ['暖白色', '浅灰色']
+
+  const hasMirrorRedline = redlines.some((r) => /镜前|射灯/.test(r))
+  const lightingNote =
+    receipt.stylePalette?.lightingNote?.trim() ||
+    (hasMirrorRedline
+      ? '镜前采用柔光灯带，严禁在梳妆镜正上方打顶射灯；搭配柔和防眩基础照明'
+      : '3000K-3500K 柔和防眩基础照明 + 重点功能区局部补光')
+
+  const hasPets = mustHaves.some((m) => /宠物/.test(m))
+  const hasPiano = mustHaves.some((m) => /钢琴/.test(m))
+  const materials =
+    receipt.stylePalette?.materials && receipt.stylePalette.materials.length > 0
+      ? dedupeList(receipt.stylePalette.materials)
+      : extractMaterials([...mustHaves, ...colors, ...redlines].join(' '), styleName, hasPets)
+
+  const srcNine = receipt.nineDimensions
+  const decisionMakerField = isFilledDimension(srcNine?.decisionMaker)
+    ? srcNine!.decisionMaker.trim()
+    : ''
+  const existingResourcesField = isFilledDimension(srcNine?.existingResources)
+    ? srcNine!.existingResources.trim()
+    : ''
+  const referencesField = isFilledDimension(srcNine?.references)
+    ? srcNine!.references.trim()
+    : ''
+  const residentField = isFilledDimension(srcNine?.peopleAndTime)
+    ? srcNine!.peopleAndTime.trim()
+    : ''
+  const hasResidentAgeInfo = Boolean(residentField)
+
+  const { missingRiskItems, followUpScript } = buildMissingRiskItemsAndFollowUp({
+    clientName,
+    styleName,
+    colors: rawColors,
+    redlines,
+    mustHaves,
+    budgetWan,
+    areaM2,
+    handoverDate,
+    moveInDate,
+    hasResidentAgeInfo,
+    decisionMakerField,
+    existingResourcesField,
+    hasPiano
+  })
+
+  const nineDimensions: DesignBriefIR['nineDimensions'] = {
+    budget: isFilledDimension(srcNine?.budget)
+      ? srcNine!.budget.trim()
+      : budgetWan !== undefined
+        ? `总预算约 ${budgetWan} 万元（建议预留 10% 不可预见金用于主材升级与隐蔽收口）`
+        : '【待补问】尚未明确总装修概预算及硬装/定制/设备/软装拆分比例',
+    timeline: isFilledDimension(srcNine?.timeline)
+      ? srcNine!.timeline.trim()
+      : handoverDate || moveInDate || serviceYears
+        ? [
+            handoverDate ? `交房：${handoverDate}` : '交房时间待补',
+            moveInDate ? `计划入住：${moveInDate}` : '入住时间待补',
+            serviceYears ? `预计居住：${serviceYears}` : ''
+          ]
+            .filter(Boolean)
+            .join(' ｜ ')
+        : '【待补问】交房时间、计划入住节点与预计居住周期尚未明确',
+    decisionMaker:
+      decisionMakerField || '【待补问】尚未明确家庭核心拍板人及审美/预算/功能决策权重',
+    existingResources:
+      existingResourcesField ||
+      (hasPiano
+        ? '【待补问】需确认钢琴精准尺寸、藏酒/收藏品规格及是否有沿用旧家具/自选施工方'
+        : '【待补问】需确认沿用旧家具清单、物业施工约束及既有供应链资源'),
+    references:
+      referencesField ||
+      `以「${styleName}」为基调${rawColors.length > 0 ? `，偏好${rawColors.join('、')}配色` : ''}；建议补充 5–8 张喜爱的实景参考图锁定质感`,
+    peopleAndTime:
+      residentField ||
+      `【待补问】常住人口与孩子年龄待明确${hasPets ? '（已捕捉：有宠物同住）' : ''}`,
+    circulationAndHabits: isFilledDimension(srcNine?.circulationAndHabits)
+      ? srcNine!.circulationAndHabits.trim()
+      : [...mustHaves.slice(0, 5), lightingNote].filter(Boolean).join('；') ||
+        '待结合现场复尺与日常动线习惯细化',
+    storageAndItems: isFilledDimension(srcNine?.storageAndItems)
+      ? srcNine!.storageAndItems.trim()
+      : mustHaves
+          .filter((m) => /鞋柜|酒柜|收藏|衣帽间|钢琴|挂画|收纳/.test(m))
+          .join('；') || '常规玄关/餐边/衣帽间分区收纳体系',
+    aestheticsAndRedlines: isFilledDimension(srcNine?.aestheticsAndRedlines)
+      ? srcNine!.aestheticsAndRedlines.trim()
+      : `${styleName}${rawColors.length > 0 ? `（${rawColors.join(' / ')}）` : ''}；${
+          redlines.length > 0
+            ? `硬性红线 ${redlines.length} 条：${redlines.join('；')}`
+            : '暂无特殊禁忌红线，待二次访谈确认'
+        }`
+  }
+
+  return {
+    clientName,
+    projectLocation,
+    areaM2,
+    roomLayout,
+    propertyType,
+    floorInfo,
+    handoverDate,
+    moveInDate,
+    serviceYears,
+    budgetWan,
+    nineDimensions,
+    stylePalette: {
+      styleName,
+      colors,
+      lightingNote,
+      materials
+    },
+    redlines,
+    mustHaves,
+    equipmentList,
+    missingRiskItems,
+    followUpScript
+  }
+}
+
 /**
- * Parse raw homeowner questionnaire text / markdown tables / checkboxes into structured DesignBriefIR.
+ * Parse raw homeowner questionnaire text / markdown tables / checkboxes / `[DW_INTAKE_V1]` receipts into structured DesignBriefIR.
  */
 export function parseQuestionnaireToBrief(rawText: string): DesignBriefIR {
+  const interactiveReceipt = parseInteractiveIntakeReceipt(rawText)
+  if (interactiveReceipt) {
+    return hydrateBriefFromInteractiveReceipt(interactiveReceipt)
+  }
+
   const normalized = normalizeRawText(rawText)
   const lines = normalized.split('\n')
   const fields = extractFieldMap(lines)
@@ -547,99 +827,21 @@ export function parseQuestionnaireToBrief(rawText: string): DesignBriefIR {
       normalized
     )
 
-  const missingRiskItems: MissingRiskItem[] = []
-
-  if (budgetWan === undefined) {
-    missingRiskItems.push({
-      id: 'missing-budget',
-      dimension: '一 · 预算边界',
-      field: '总装修概预算',
-      severity: 'high',
-      followUpQuestion:
-        '本次装修的总预算区间大概是多少万元？是否包含定制柜体、厨电设备（中央空调/地暖/蒸烤箱/洗碗机等）以及家具软装？'
-    })
-  }
-
-  if (areaM2 === undefined) {
-    missingRiskItems.push({
-      id: 'missing-area',
-      dimension: '二 · 房屋尺标',
-      field: '建筑面积 / 套内实测面积',
-      severity: 'high',
-      followUpQuestion:
-        '麻烦提供一下房屋建筑面积/套内面积以及开发商原始户型图（或预约现场激光复尺时间），便于精确核算预算与平面比例。'
-    })
-  }
-
-  if (!handoverDate && !moveInDate) {
-    missingRiskItems.push({
-      id: 'missing-timeline',
-      dimension: '三 · 工期节点',
-      field: '交房/计划入住时间',
-      severity: 'high',
-      followUpQuestion:
-        '房屋预计什么时候交房，最晚希望什么时间入住？我们要据此倒排设计周期、长交期主材定制与施工工期。'
-    })
-  } else if (!handoverDate || !moveInDate) {
-    missingRiskItems.push({
-      id: 'missing-timeline-partial',
-      dimension: '三 · 工期节点',
-      field: !handoverDate ? '交房时间' : '计划入住时间',
-      severity: 'medium',
-      followUpQuestion: !handoverDate
-        ? '麻烦确认下具体交房/拿钥匙时间，便于安排首批复尺与物业报批。'
-        : '麻烦确认下期望入住时间（含通风散味周期），以便锁定总工期里程碑。'
-    })
-  }
-
-  if (!hasResidentAgeInfo) {
-    missingRiskItems.push({
-      id: 'missing-residents',
-      dimension: '六 · 居住人群与作息',
-      field: '居室常住人数与孩子年龄',
-      severity: 'high',
-      followUpQuestion:
-        '平时常住有几位家庭成员？如有孩子或老人，麻烦告知孩子当前年龄及未来 5–10 年成长需求（以便合理分配卧室尺度、3人书房工位与静音隔声）。'
-    })
-  }
-
-  if (!decisionMakerField) {
-    missingRiskItems.push({
-      id: 'missing-decision-maker',
-      dimension: '四 · 决策机制',
-      field: '决策人权重',
-      severity: 'medium',
-      followUpQuestion:
-        '家庭成员中，后续在空间布局、审美风格、预算拍板环节分别以哪位家人的意见为主？避免后期多方反复返工。'
-    })
-  }
-
-  if (!existingResourcesField) {
-    missingRiskItems.push({
-      id: 'missing-existing-resources',
-      dimension: '五 · 现有资源与约束',
-      field: '现有沿用家具/施工方渠道',
-      severity: 'medium',
-      followUpQuestion: hasPositiveMention(lines, /钢琴/)
-        ? '除立式钢琴（麻烦提供长宽高尺寸及是否沿用旧琴）外，还有哪些现有家具、藏酒尺寸或自选施工/主材渠道需要提前纳入设计？'
-        : '是否有需要沿用的旧家具/收藏品尺寸（长宽高）或自选施工方/供应链渠道需要我们在出图前提前对接？'
-    })
-  }
-
-  // Compile polite copy-ready follow-up script
-  const cleanClientGreeting = clientName === '待确认业主' ? '您好' : `${clientName}您好`
-  const confirmedHighlights = [
-    `整体定调「${styleName}」${colors.length > 0 ? `（${colors.slice(0, 4).join('/')}系）` : ''}`,
-    redlines.length > 0 ? `已牢记您的核心底线（如${redlines.slice(0, 2).join('、')}）` : '',
-    mustHaves.length > 0 ? `重点功能（${mustHaves.slice(0, 3).join('、')}等）已完整建档` : ''
-  ].filter(Boolean)
-
-  const followUpScript =
-    missingRiskItems.length > 0
-      ? `${cleanClientGreeting}！感谢您填写详细的需求问卷，我们已经整理好初步《设计任务书》：${confirmedHighlights.join('，')}。\n\n为确保接下来平面概念方案一次精准落地、不漏项、不超支，麻烦抽空补充确认以下 ${missingRiskItems.length} 个关键信息：\n${missingRiskItems
-          .map((item, idx) => `${idx + 1}. 【${item.field}】${item.followUpQuestion}`)
-          .join('\n')}\n\n确认后我们将立即为您出图并预约首次方案沟通，谢谢配合！`
-      : `${cleanClientGreeting}！您的需求问卷九维度信息非常完整：${confirmedHighlights.join('，')}。我们已整理生成《设计任务书》，请您审阅签字确认后即刻启动 A/B/C 概念平面方案推演！`
+  const { missingRiskItems, followUpScript } = buildMissingRiskItemsAndFollowUp({
+    clientName,
+    styleName,
+    colors,
+    redlines,
+    mustHaves,
+    budgetWan,
+    areaM2,
+    handoverDate,
+    moveInDate,
+    hasResidentAgeInfo,
+    decisionMakerField,
+    existingResourcesField,
+    hasPiano: hasPositiveMention(lines, /钢琴/)
+  })
 
   // Synthesize Nine Dimensions summary
   const nineDimensions: DesignBriefIR['nineDimensions'] = {

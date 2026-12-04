@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { PanoramaTourExportRequest, PanoramaTourExportResult } from '../../shared/bridgeApi'
+import { DEFAULT_STUDIO_BRAND, type StudioBrandProfile } from '../../shared/sop/studioToolkitTypes'
 import { detectImageMimeFromMagic, fetchSafePublicHttpsImage } from '../security/safeHttpsImageFetch'
 
 function safeFileName(raw: string): string {
@@ -14,12 +15,30 @@ function safeFileName(raw: string): string {
 }
 
 function escapeHtml(s: string): string {
-  return s
+  return String(s ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
+    .replace(/\u2028/g, '&#8232;')
+    .replace(/\u2029/g, '&#8233;')
+}
+
+function validateBrandLogoDataUrl(raw?: string): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  const match = trimmed.match(/^data:image\/[a-z0-9+.-]+;base64,([A-Za-z0-9+/=\s]+)$/i)
+  if (!match || !match[1]) return ''
+  try {
+    const buf = Buffer.from(match[1].replace(/\s+/g, ''), 'base64')
+    if (buf.length === 0 || buf.length > 5 * 1024 * 1024) return ''
+    const mime = detectImageMimeFromMagic(buf)
+    if (!mime) return ''
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch {
+    return ''
+  }
 }
 
 function readLocalImageFile(localPath: string): string | null {
@@ -130,6 +149,30 @@ export async function exportOfflinePanoramaTour(
     : null
 
   const title = request.projectTitle?.trim() || '全屋 720° VR 交互看房展厅'
+  const brand: StudioBrandProfile = {
+    ...DEFAULT_STUDIO_BRAND,
+    ...(request.brandProfile || {})
+  }
+  const studioName = brand.studioName?.trim() || DEFAULT_STUDIO_BRAND.studioName
+  const leadDesigner = brand.leadDesigner?.trim() || DEFAULT_STUDIO_BRAND.leadDesigner
+  const contactPhone = brand.contactPhone?.trim() || ''
+  const wechatId = brand.wechatId?.trim() || ''
+  const safeLogo = validateBrandLogoDataUrl(brand.logoDataUrl)
+  const studioMetaLine = [
+    studioName,
+    leadDesigner ? `主案：${leadDesigner}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const watermarkLine = [
+    studioName,
+    leadDesigner ? `主案 ${leadDesigner}` : '',
+    contactPhone ? `Tel ${contactPhone}` : '',
+    wechatId ? `微信 ${wechatId}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
   const payloadJson = JSON.stringify({ title, floorplanDataUrl, scenes })
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
@@ -142,7 +185,7 @@ export async function exportOfflinePanoramaTour(
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<title>${escapeHtml(title)} · 720° VR 看房展厅</title>
+<title>${escapeHtml(title)} · ${escapeHtml(studioName)} · 720° VR 看房展厅</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none}
   html,body{width:100%;height:100%;overflow:hidden;background:#0d0e12;color:#f5efe4;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif}
@@ -154,9 +197,12 @@ export async function exportOfflinePanoramaTour(
   .error-banner{position:fixed;top:84px;left:50%;transform:translateX(-50%);padding:10px 16px;border-radius:10px;background:rgba(127,29,29,.88);border:1px solid rgba(248,113,113,.55);color:#fee2e2;font-size:12px;z-index:30;display:none;max-width:85vw;text-align:center;backdrop-filter:blur(8px)}
   .hud-top{position:fixed;top:18px;left:20px;right:20px;display:flex;align-items:center;justify-content:space-between;pointer-events:none;z-index:20}
   .brand-pill{pointer-events:auto;display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:14px;background:rgba(13,15,20,.76);border:1px solid rgba(226,192,120,.34);backdrop-filter:blur(12px)}
-  .bar{width:3px;height:18px;border-radius:2px;background:#e2c078}
+  .brand-logo{width:34px;height:34px;object-fit:contain;border-radius:7px;background:rgba(255,255,255,.06);padding:2px;flex-shrink:0}
+  .bar{width:3px;height:28px;border-radius:2px;background:#e2c078;flex-shrink:0}
+  .brand-studio{font-size:10.5px;font-weight:600;color:#e2c078;letter-spacing:.6px;margin-bottom:2px}
   .brand-title{font-size:15px;font-weight:600;letter-spacing:.8px}
   .brand-sub{font-size:11px;color:rgba(245,239,228,.65);margin-top:2px}
+  .brand-watermark{position:fixed;top:72px;right:20px;padding:5px 11px;border-radius:999px;background:rgba(13,15,20,.68);border:1px solid rgba(226,192,120,.26);font-size:11px;color:rgba(245,239,228,.78);backdrop-filter:blur(8px);pointer-events:none;z-index:20;max-width:52vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ctrl-group{pointer-events:auto;display:flex;align-items:center;gap:8px}
   .btn{padding:8px 13px;border-radius:10px;background:rgba(13,15,20,.78);border:1px solid rgba(255,255,255,.14);color:#f5efe4;font-size:12px;cursor:pointer;backdrop-filter:blur(10px);transition:.18s}
   .btn:hover{border-color:rgba(226,192,120,.65);color:#f6dfaa}
@@ -174,7 +220,7 @@ export async function exportOfflinePanoramaTour(
   .hotspot{position:absolute;width:22px;height:22px;border-radius:50%;transform:translate(-50%,-50%);background:rgba(15,17,22,.88);border:2px solid #e2c078;color:#f7e2b2;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:.2s}
   .hotspot.active{background:#ef4444;border-color:#fff;color:#fff;box-shadow:0 0 0 6px rgba(239,68,68,.32);transform:translate(-50%,-50%) scale(1.16)}
   .mode-badge{position:fixed;bottom:106px;left:20px;padding:5px 11px;border-radius:999px;background:rgba(13,15,20,.72);border:1px solid rgba(255,255,255,.12);font-size:11px;color:rgba(245,239,228,.78);pointer-events:none;z-index:20}
-  @media(max-width:720px){.minimap{display:none}.room-strip{max-width:100%}}
+  @media(max-width:720px){.minimap{display:none}.room-strip{max-width:100%}.brand-watermark{display:none}}
 </style>
 </head>
 <body>
@@ -184,8 +230,9 @@ export async function exportOfflinePanoramaTour(
 
 <div class="hud-top">
   <div class="brand-pill">
-    <div class="bar"></div>
+    ${safeLogo ? `<img class="brand-logo" src="${safeLogo}" alt="${escapeHtml(studioName)}" />` : '<div class="bar"></div>'}
     <div>
+      <div class="brand-studio">${escapeHtml(studioMetaLine)}</div>
       <div class="brand-title" id="projTitle">${escapeHtml(title)}</div>
       <div class="brand-sub" id="roomSubtitle">720° 沉浸式看房 · 拖拽环视 / 滚轮缩放</div>
     </div>
@@ -197,6 +244,7 @@ export async function exportOfflinePanoramaTour(
   </div>
 </div>
 
+<div class="brand-watermark">${escapeHtml(watermarkLine)}</div>
 <div class="mode-badge" id="modeBadge">载入空间全景...</div>
 
 <div class="hud-bottom">

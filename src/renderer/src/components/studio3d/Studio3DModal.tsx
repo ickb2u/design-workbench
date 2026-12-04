@@ -1069,7 +1069,7 @@ export const Studio3DModal: React.FC = () => {
     if (!activeStudioNodeId) return
     const handleKeyDown = (e: KeyboardEvent) => {
       const st = useWorkbenchStore.getState()
-      if (st.inpaintModal.open || st.compareLightbox.open || st.sopModalOpen || st.deliveryModalOpen) return
+      if (st.inpaintModal.open || st.compareLightbox.open || st.sopModalOpen || st.deliveryModalOpen || st.moodboardModalOpen) return
 
       const target = e.target as HTMLElement | null
       const isNonTextInput =

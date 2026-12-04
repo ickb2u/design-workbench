@@ -4,9 +4,13 @@ import {
   ArrowRight,
   Ban,
   Bot,
+  Calculator,
+  Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   ClipboardCheck,
   Copy,
   FileCheck2,
@@ -15,20 +19,26 @@ import {
   FolderOpen,
   Info,
   Layers,
+  LayoutGrid,
   Lightbulb,
   Loader2,
   Lock,
+  MapPin,
   Palette,
   PenTool,
   Plus,
   Presentation,
   Printer,
   RefreshCw,
+  RotateCcw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Star,
+  StopCircle,
   Trash2,
   Unlock,
   Upload,
@@ -45,6 +55,12 @@ import {
   type DesignBriefIR,
   type SopStageId
 } from '../../../shared/sop/designerSopTypes'
+import {
+  SITE_SURVEY_CATEGORY_LABELS,
+  type BatchRoomRenderItem,
+  type BudgetTradeoffCategory,
+  type SiteSurveyCategory
+} from '../../../shared/sop/studioToolkitTypes'
 import {
   buildGlobalBriefPromptGuard,
   generateThreeConceptOptions
@@ -63,10 +79,29 @@ interface ColorizeResultState {
 }
 
 interface ExportFeedback {
-  kind: 'pptx' | 'excel' | 'sop-report'
+  kind: 'pptx' | 'excel' | 'sop-report' | 'client-questionnaire'
   path: string
   summary: string
 }
+
+const BUDGET_TRADEOFF_CATEGORIES: Array<'全部' | BudgetTradeoffCategory> = [
+  '全部',
+  '地面',
+  '木作定制',
+  '五金卫浴',
+  '暖通设备',
+  '智能灯光',
+  '软装石材'
+]
+
+const SITE_SURVEY_CATEGORIES: SiteSurveyCategory[] = [
+  'beam',
+  'electrical',
+  'plumbing',
+  'structural',
+  'hvac',
+  'window'
+]
 
 const STAGE_STEP_SHORT_LABELS: Record<SopStageId, string> = {
   'stage1-brief': '① 需求定向',
@@ -164,6 +199,46 @@ function readFileAsDataUrl(file: File): Promise<string> {
   })
 }
 
+async function resizeImageFileToDataUrl(
+  file: File,
+  maxDimension: number,
+  jpegQuality = 0.84
+): Promise<string> {
+  const rawDataUrl = await readFileAsDataUrl(file)
+  return new Promise((resolve) => {
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width
+        const h = img.naturalHeight || img.height
+        if (!w || !h) {
+          resolve(rawDataUrl)
+          return
+        }
+        const scale = Math.min(1, maxDimension / Math.max(w, h))
+        const targetW = Math.max(1, Math.round(w * scale))
+        const targetH = Math.max(1, Math.round(h * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = targetW
+        canvas.height = targetH
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(rawDataUrl)
+          return
+        }
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, targetW, targetH)
+        ctx.drawImage(img, 0, 0, targetW, targetH)
+        resolve(canvas.toDataURL('image/jpeg', jpegQuality))
+      } catch {
+        resolve(rawDataUrl)
+      }
+    }
+    img.onerror = () => resolve(rawDataUrl)
+    img.src = rawDataUrl
+  })
+}
+
 async function copyTextToClipboard(text: string): Promise<boolean> {
   if (!text) return false
   try {
@@ -194,6 +269,19 @@ function formatCnyDelta(amount: number): string {
   if (safe === 0) return '¥0'
   const sign = safe > 0 ? '+' : '-'
   return `${sign}¥${Math.abs(safe).toLocaleString('zh-CN')}`
+}
+
+function formatWanDelta(amountCny: number): string {
+  const safe = Number.isFinite(amountCny) ? amountCny : 0
+  if (Math.abs(safe) < 1) return '¥0'
+  const sign = safe > 0 ? '+' : '-'
+  const abs = Math.abs(safe)
+  if (abs >= 1000) {
+    const wan = abs / 10000
+    const formatted = wan >= 10 ? wan.toFixed(1) : wan.toFixed(2).replace(/0$/, '')
+    return `${sign}¥${formatted} 万`
+  }
+  return `${sign}¥${Math.round(abs).toLocaleString('zh-CN')}`
 }
 
 function formatShortTimestamp(iso?: string): string {
@@ -355,6 +443,7 @@ export const DesignerSopModal: React.FC = () => {
     sopModalOpen,
     setSopModalOpen,
     sopState,
+    setSopState,
     parseAndSaveQuestionnaire,
     setEnforceRedlinesGlobally,
     setSopActiveStage,
@@ -366,6 +455,24 @@ export const DesignerSopModal: React.FC = () => {
     addChangeOrder,
     toggleChangeOrderSigned,
     deleteChangeOrder,
+    brandProfile,
+    setMoodboardModalOpen,
+    siteSurveyPins,
+    siteSurveyPlanUrl,
+    setSiteSurveyPlanUrl,
+    addSiteSurveyPin,
+    deleteSiteSurveyPin,
+    budgetTradeoffs,
+    targetBudgetWan,
+    setTargetBudgetWan,
+    toggleBudgetTradeoff,
+    addCustomBudgetTradeoff,
+    deleteBudgetTradeoff,
+    resetBudgetTradeoffsFromBrief,
+    batchRoomMatrix,
+    setBatchRoomMatrix,
+    updateBatchRoomItem,
+    regenerateBatchRoomMatrixFromBrief,
     projectName,
     projectSession,
     assets,
@@ -377,16 +484,43 @@ export const DesignerSopModal: React.FC = () => {
   // --- Stage 1 state ---
   const [questionnaireDraft, setQuestionnaireDraft] = useState<string>(sopState.rawQuestionnaireText || '')
   const [importingDocx, setImportingDocx] = useState(false)
+  const [exportingClientForm, setExportingClientForm] = useState(false)
+  const [clientFormFeedback, setClientFormFeedback] = useState<ExportFeedback | null>(null)
   const [copiedFollowUp, setCopiedFollowUp] = useState(false)
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null)
   const docxFileInputRef = useRef<HTMLInputElement | null>(null)
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // --- Stage 1 Site Survey Pinboard state ---
+  const [surveyExpanded, setSurveyExpanded] = useState(true)
+  const [pendingPinCoord, setPendingPinCoord] = useState<{ xPct: number; yPct: number } | null>(null)
+  const [pinCategory, setPinCategory] = useState<SiteSurveyCategory>('beam')
+  const [pinRoom, setPinRoom] = useState('')
+  const [pinNetHeight, setPinNetHeight] = useState('2850')
+  const [pinBeamHeight, setPinBeamHeight] = useState('')
+  const [pinNote, setPinNote] = useState('')
+  const [pinPhotoDataUrl, setPinPhotoDataUrl] = useState<string | undefined>(undefined)
+  const [uploadingSurveyPlan, setUploadingSurveyPlan] = useState(false)
+  const [uploadingPinPhoto, setUploadingPinPhoto] = useState(false)
+  const surveyPlanFileInputRef = useRef<HTMLInputElement | null>(null)
+  const surveyPhotoFileInputRef = useRef<HTMLInputElement | null>(null)
 
   // --- Stage 2 state ---
   const [pptxTheme, setPptxTheme] = useState<'obsidian' | 'ivory'>('obsidian')
   const [exportingPptx, setExportingPptx] = useState(false)
   const [pptxFeedback, setPptxFeedback] = useState<ExportFeedback | null>(null)
   const baseCadInputRef = useRef<HTMLInputElement | null>(null)
+
+  // --- Stage 2 Budget Trade-Off Simulator state ---
+  const [tradeoffExpanded, setTradeoffExpanded] = useState(true)
+  const [tradeoffCategoryFilter, setTradeoffCategoryFilter] = useState<'全部' | BudgetTradeoffCategory>('全部')
+  const [customTradeoffOpen, setCustomTradeoffOpen] = useState(false)
+  const [customTitle, setCustomTitle] = useState('')
+  const [customCategory, setCustomCategory] = useState<BudgetTradeoffCategory>('木作定制')
+  const [customBaseline, setCustomBaseline] = useState('')
+  const [customDowngrade, setCustomDowngrade] = useState('')
+  const [customDeltaCny, setCustomDeltaCny] = useState('-10000')
+  const [customNote, setCustomNote] = useState('')
 
   // --- Stage 3 state ---
   const [colorizeMode, setColorizeMode] = useState<ColorizeMode>('colored-floorplan')
@@ -399,6 +533,12 @@ export const DesignerSopModal: React.FC = () => {
   const [excelFeedback, setExcelFeedback] = useState<ExportFeedback | null>(null)
   const colorizeFileInputRef = useRef<HTMLInputElement | null>(null)
   const colorizePanelRef = useRef<HTMLDivElement | null>(null)
+
+  // --- Stage 3 Whole-House Batch Render Matrix state (TLA+ monotonic cancelable guard) ---
+  const [batchMatrixExpanded, setBatchMatrixExpanded] = useState(true)
+  const [batchDispatching, setBatchDispatching] = useState(false)
+  const batchRunTokenRef = useRef(0)
+  const batchCancelRef = useRef(false)
 
   // --- Stage 4 state ---
   const [coReason, setCoReason] = useState('')
@@ -464,6 +604,71 @@ export const DesignerSopModal: React.FC = () => {
     return { total, signed, cumulativeDelta }
   }, [sopState.changeOrders])
 
+  const surveySummaryStats = useMemo(() => {
+    const beams = siteSurveyPins
+      .map((p) => p.beamHeightMm)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)
+    const nets = siteSurveyPins
+      .map((p) => p.netHeightMm)
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)
+    const lowBeamPins = siteSurveyPins.filter(
+      (p) => typeof p.beamHeightMm === 'number' && Number.isFinite(p.beamHeightMm) && p.beamHeightMm < 2400
+    )
+    return {
+      count: siteSurveyPins.length,
+      minBeamMm: beams.length > 0 ? Math.min(...beams) : undefined,
+      minNetMm: nets.length > 0 ? Math.min(...nets) : undefined,
+      lowBeamCount: lowBeamPins.length
+    }
+  }, [siteSurveyPins])
+
+  const budgetSimStats = useMemo(() => {
+    const baseWan =
+      typeof brief?.budgetWan === 'number' && Number.isFinite(brief.budgetWan) && brief.budgetWan > 0
+        ? brief.budgetWan
+        : 45
+    const appliedItems = budgetTradeoffs.filter((item) => item.applied)
+    const appliedDeltaCny = appliedItems.reduce(
+      (sum, item) => sum + (Number.isFinite(item.deltaCny) ? item.deltaCny : 0),
+      0
+    )
+    const appliedDeltaWan = appliedDeltaCny / 10000
+    const adjustedWan = Math.max(0, Math.round((baseWan + appliedDeltaWan) * 10) / 10)
+    const effectiveTargetWan =
+      typeof targetBudgetWan === 'number' && Number.isFinite(targetBudgetWan) && targetBudgetWan > 0
+        ? targetBudgetWan
+        : baseWan
+    const diffToTargetWan = Math.round((adjustedWan - effectiveTargetWan) * 10) / 10
+    const ratio = effectiveTargetWan > 0 ? adjustedWan / effectiveTargetWan : 1
+    const progressPct = Math.max(4, Math.min(100, Math.round(ratio * 100)))
+    const statusLevel: 'ok' | 'warn' | 'over' =
+      adjustedWan <= effectiveTargetWan ? 'ok' : ratio <= 1.15 ? 'warn' : 'over'
+    return {
+      baseWan,
+      appliedCount: appliedItems.length,
+      appliedDeltaCny,
+      appliedDeltaWan,
+      adjustedWan,
+      effectiveTargetWan,
+      diffToTargetWan,
+      progressPct,
+      statusLevel
+    }
+  }, [brief?.budgetWan, budgetTradeoffs, targetBudgetWan])
+
+  const filteredBudgetTradeoffs = useMemo(
+    () =>
+      tradeoffCategoryFilter === '全部'
+        ? budgetTradeoffs
+        : budgetTradeoffs.filter((item) => item.category === tradeoffCategoryFilter),
+    [budgetTradeoffs, tradeoffCategoryFilter]
+  )
+
+  const batchSelectedCount = useMemo(
+    () => batchRoomMatrix.filter((item) => item.selected).length,
+    [batchRoomMatrix]
+  )
+
   const bodyScrollRef = useRef<HTMLDivElement | null>(null)
 
   // Reset main stage scroll position whenever switching between stages 1–4
@@ -476,6 +681,8 @@ export const DesignerSopModal: React.FC = () => {
     setPptxFeedback(null)
     setExcelFeedback(null)
     setReportFeedback(null)
+    setClientFormFeedback(null)
+    setPendingPinCoord(null)
     setColorizeResult(null)
     setColorizeSourceUrl('')
     setNoticeBanner(null)
@@ -486,6 +693,10 @@ export const DesignerSopModal: React.FC = () => {
     if (sopModalOpen) {
       setQuestionnaireDraft(sopState.rawQuestionnaireText || '')
       setNoticeBanner(null)
+    } else {
+      batchRunTokenRef.current += 1
+      batchCancelRef.current = true
+      setBatchDispatching(false)
     }
   }, [sopModalOpen, sopState.rawQuestionnaireText])
 
@@ -513,12 +724,14 @@ export const DesignerSopModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [sopModalOpen, setSopModalOpen])
 
-  // Cleanup copy reset timer on unmount
+  // Cleanup copy reset timer & cancel monotonic batch queue on unmount
   useEffect(() => {
     return () => {
       if (copyResetTimerRef.current) {
         clearTimeout(copyResetTimerRef.current)
       }
+      batchRunTokenRef.current += 1
+      batchCancelRef.current = true
     }
   }, [])
 
@@ -722,7 +935,335 @@ export const DesignerSopModal: React.FC = () => {
     }
   }, [brief?.followUpScript, pushToast])
 
+  const handleExportClientQuestionnaire = useCallback(async () => {
+    if (!window.workbenchApi?.workspace?.exportClientQuestionnaire) {
+      const msg =
+        '当前处于浏览器预览模式，无法导出离线手机端互动问卷 (.html)。请在桌面端打开项目后重试。'
+      setNoticeBanner(msg)
+      pushToast({
+        kind: 'warning',
+        title: '无法在浏览器预览模式导出手机问卷',
+        detail: '请在桌面端打开本地项目后重试'
+      })
+      return
+    }
+    setExportingClientForm(true)
+    setNoticeBanner(null)
+    try {
+      const titleText = projectName || brief?.projectLocation || '住宅全案'
+      const res = await window.workbenchApi.workspace.exportClientQuestionnaire({
+        projectTitle: titleText,
+        brandProfile
+      })
+      const kb = Math.max(1, Math.round(res.bytes / 1024))
+      const summary = `微信手机互动问卷已保存（${kb} KB）· 业主填写后复制 [DW_INTAKE_V1] 回执粘贴至上方即可 100% 无损解析`
+      setClientFormFeedback({
+        kind: 'client-questionnaire',
+        path: res.htmlPath,
+        summary
+      })
+      pushToast({
+        kind: 'success',
+        title: '业主手机互动问卷 (.html) 已生成',
+        detail: `已保存至 ${res.htmlPath}（业主复制的 [DW_INTAKE_V1] 回执可直接粘贴至上方问卷框无损解析）`
+      })
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err)
+      setNoticeBanner(`手机互动问卷导出失败：${detail}`)
+      pushToast({ kind: 'error', title: '手机互动问卷导出失败', detail })
+    } finally {
+      setExportingClientForm(false)
+    }
+  }, [projectName, brief?.projectLocation, brandProfile, pushToast])
+
+  const handleUploadSurveyPlan = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0]
+      e.target.value = ''
+      if (!file) return
+      if (isStage1Frozen) {
+        pushToast({
+          kind: 'warning',
+          title: '阶段一任务书已签字冻结',
+          detail: '请先解冻任务书后再更换量房底图'
+        })
+        return
+      }
+      setUploadingSurveyPlan(true)
+      try {
+        const resized = await resizeImageFileToDataUrl(file, 1200, 0.86)
+        setSiteSurveyPlanUrl(resized)
+        setPendingPinCoord(null)
+        pushToast({
+          kind: 'success',
+          title: `已载入现场量房底图：${file.name}`,
+          detail: '点击平面图任意位置即可钉入梁位 / 管井 / 强弱电箱标注'
+        })
+      } catch (err) {
+        pushToast({
+          kind: 'error',
+          title: '量房底图读取失败',
+          detail: err instanceof Error ? err.message : String(err)
+        })
+      } finally {
+        setUploadingSurveyPlan(false)
+      }
+    },
+    [isStage1Frozen, setSiteSurveyPlanUrl, pushToast]
+  )
+
+  const handleSurveyPlanClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (isStage1Frozen) {
+        pushToast({
+          kind: 'warning',
+          title: '阶段一已冻结只读',
+          detail: '请先点击上方「解冻任务书」再新增量房钉点'
+        })
+        return
+      }
+      const rect = e.currentTarget.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+      const xPct = Math.round(Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)) * 10) / 10
+      const yPct = Math.round(Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100)) * 10) / 10
+      setPendingPinCoord({ xPct, yPct })
+    },
+    [isStage1Frozen, pushToast]
+  )
+
+  const handleUploadPinPhoto = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0]
+      e.target.value = ''
+      if (!file) return
+      setUploadingPinPhoto(true)
+      try {
+        const compressed = await resizeImageFileToDataUrl(file, 480, 0.78)
+        setPinPhotoDataUrl(compressed)
+      } catch (err) {
+        pushToast({
+          kind: 'error',
+          title: '现场照片读取失败',
+          detail: err instanceof Error ? err.message : String(err)
+        })
+      } finally {
+        setUploadingPinPhoto(false)
+      }
+    },
+    [pushToast]
+  )
+
+  const handleSaveSurveyPin = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault()
+      if (isStage1Frozen || !pendingPinCoord) return
+      const room = pinRoom.trim() || '未命名空间'
+      const note = pinNote.trim() || `${SITE_SURVEY_CATEGORY_LABELS[pinCategory]}现场勘察记录`
+      const parsedNet = pinNetHeight.trim() ? Number(pinNetHeight.trim()) : undefined
+      const parsedBeam = pinBeamHeight.trim() ? Number(pinBeamHeight.trim()) : undefined
+      const netHeightMm =
+        parsedNet !== undefined && Number.isFinite(parsedNet) && parsedNet >= 500 && parsedNet <= 12000
+          ? Math.round(parsedNet)
+          : undefined
+      const beamHeightMm =
+        parsedBeam !== undefined && Number.isFinite(parsedBeam) && parsedBeam >= 500 && parsedBeam <= 12000
+          ? Math.round(parsedBeam)
+          : undefined
+
+      addSiteSurveyPin({
+        category: pinCategory,
+        room,
+        xPct: pendingPinCoord.xPct,
+        yPct: pendingPinCoord.yPct,
+        netHeightMm,
+        beamHeightMm,
+        note,
+        photoDataUrl: pinPhotoDataUrl
+      })
+
+      setPendingPinCoord(null)
+      setPinRoom('')
+      setPinBeamHeight('')
+      setPinNote('')
+      setPinPhotoDataUrl(undefined)
+
+      if (beamHeightMm !== undefined && beamHeightMm < 2400) {
+        pushToast({
+          kind: 'warning',
+          title: `已钉入低梁预警点位（梁底 ${beamHeightMm}mm < 2400mm）`,
+          detail: `${room} · ${SITE_SURVEY_CATEGORY_LABELS[pinCategory]}，建议同步约束到任务书防吊顶/空调碰梁`
+        })
+      } else {
+        pushToast({
+          kind: 'success',
+          title: `已保存现场量房钉点（${room} · ${SITE_SURVEY_CATEGORY_LABELS[pinCategory]}）`
+        })
+      }
+    },
+    [
+      isStage1Frozen,
+      pendingPinCoord,
+      pinRoom,
+      pinNote,
+      pinCategory,
+      pinNetHeight,
+      pinBeamHeight,
+      pinPhotoDataUrl,
+      addSiteSurveyPin,
+      pushToast
+    ]
+  )
+
+  const handleSyncSurveyToBrief = useCallback(() => {
+    if (isStage1Frozen) {
+      pushToast({
+        kind: 'warning',
+        title: '阶段一任务书已冻结',
+        detail: '请先点击「解冻任务书」后再同步量房约束'
+      })
+      return
+    }
+    if (siteSurveyPins.length === 0) {
+      pushToast({
+        kind: 'warning',
+        title: '尚未录入现场量房钉点',
+        detail: '请先在量房底图上点击落点标注梁高、强弱电箱或立管位置'
+      })
+      return
+    }
+    if (!brief) {
+      pushToast({
+        kind: 'warning',
+        title: '请先解析生成《设计任务书》',
+        detail: '解析业主问卷后即可将现场梁高与管井约束一键同步写入任务书'
+      })
+      return
+    }
+
+    const lowBeamPins = siteSurveyPins.filter(
+      (p) => typeof p.beamHeightMm === 'number' && Number.isFinite(p.beamHeightMm) && p.beamHeightMm < 2400
+    )
+    const mepPins = siteSurveyPins.filter(
+      (p) => p.category === 'electrical' || p.category === 'plumbing' || p.category === 'hvac'
+    )
+    const summarySegments: string[] = [`共 ${siteSurveyPins.length} 处现场实测点位`]
+    if (surveySummaryStats.minNetMm !== undefined) {
+      summarySegments.push(`实测最低净高 ${surveySummaryStats.minNetMm}mm`)
+    }
+    if (surveySummaryStats.minBeamMm !== undefined) {
+      summarySegments.push(
+        `实测最低梁底 ${surveySummaryStats.minBeamMm}mm${surveySummaryStats.minBeamMm < 2400 ? '（⚠ 低梁预警 <2400mm）' : ''}`
+      )
+    }
+    if (mepPins.length > 0) {
+      const mepDesc = mepPins
+        .slice(0, 4)
+        .map((p) => `${p.code} ${p.room}${SITE_SURVEY_CATEGORY_LABELS[p.category]}`)
+        .join('、')
+      summarySegments.push(`强弱电/管井/暖通定位：${mepDesc}`)
+    }
+    const surveyLine = `【现场量房实测】${summarySegments.join('；')}。`
+
+    setSopState((prev) => {
+      if (!prev.brief) return prev
+      const cleanedExisting = (prev.brief.nineDimensions.existingResources || '')
+        .replace(/\n?【现场量房实测】[^\n]*/g, '')
+        .trim()
+      const nextExisting = cleanedExisting ? `${cleanedExisting}\n${surveyLine}` : surveyLine
+
+      let nextRedlines = prev.brief.redlines.filter((r) => !r.startsWith('现场低梁标高约束：'))
+      if (lowBeamPins.length > 0 && surveySummaryStats.minBeamMm !== undefined) {
+        const roomsText = Array.from(new Set(lowBeamPins.map((p) => p.room))).slice(0, 4).join('/')
+        nextRedlines = [
+          ...nextRedlines,
+          `现场低梁标高约束：${roomsText}实测最低梁底 ${surveySummaryStats.minBeamMm}mm（<2400mm），吊顶、空调风口与通顶柜体严禁碰梁`
+        ]
+      }
+
+      return {
+        ...prev,
+        brief: {
+          ...prev.brief,
+          nineDimensions: {
+            ...prev.brief.nineDimensions,
+            existingResources: nextExisting
+          },
+          redlines: nextRedlines
+        }
+      }
+    })
+
+    pushToast({
+      kind: 'success',
+      title: '已将最低梁高与强弱电约束同步写入《设计任务书》',
+      detail:
+        lowBeamPins.length > 0
+          ? `已更新维度 04「现有资源与约束」，并自动追加 ${lowBeamPins.length} 处低梁红线预警`
+          : '已更新维度 04「现有资源与约束」，下游 PPTX / A4 手册将同步生效'
+    })
+  }, [isStage1Frozen, siteSurveyPins, brief, surveySummaryStats, setSopState, pushToast])
+
   // Stage 2 handlers
+  const handleOpenMoodboard = useCallback(() => {
+    setSopModalOpen(false)
+    setMoodboardModalOpen(true)
+  }, [setSopModalOpen, setMoodboardModalOpen])
+
+  const handleAddCustomTradeoff = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault()
+      if (isStage2Frozen) return
+      const title = customTitle.trim()
+      if (!title) {
+        pushToast({
+          kind: 'warning',
+          title: '请填写自定义减配 / 增配项名称',
+          detail: '例如：实木楼梯踏步 → 成品微水泥踏步'
+        })
+        return
+      }
+      const parsedDelta = Number(customDeltaCny.trim())
+      if (!Number.isFinite(parsedDelta) || parsedDelta === 0) {
+        pushToast({
+          kind: 'warning',
+          title: '请输入有效的金额变动（元）',
+          detail: '减配节省请填负数（如 -15000），增配请填正数（如 8000）'
+        })
+        return
+      }
+      addCustomBudgetTradeoff({
+        category: customCategory,
+        title,
+        baselineSpec: customBaseline.trim() || '原配标准做法',
+        downgradeSpec: customDowngrade.trim() || '优化替代方案',
+        deltaCny: Math.round(parsedDelta),
+        applied: true,
+        note: customNote.trim() || undefined
+      })
+      setCustomTitle('')
+      setCustomBaseline('')
+      setCustomDowngrade('')
+      setCustomDeltaCny('-10000')
+      setCustomNote('')
+      setCustomTradeoffOpen(false)
+      pushToast({
+        kind: 'success',
+        title: `已添加自定义项：${title}（${formatWanDelta(parsedDelta)}）`,
+        detail: '已默认勾选并计入实时试算与下游 Excel / PPTX 导出'
+      })
+    },
+    [
+      isStage2Frozen,
+      customTitle,
+      customDeltaCny,
+      customCategory,
+      customBaseline,
+      customDowngrade,
+      customNote,
+      addCustomBudgetTradeoff,
+      pushToast
+    ]
+  )
   const handleUploadBaseCad = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0]
@@ -935,6 +1476,9 @@ export const DesignerSopModal: React.FC = () => {
           mode: 'five-part-proposal',
           brief: brief ?? undefined,
           conceptOptions: sanitizedOptions,
+          brandProfile,
+          budgetTradeoffs,
+          targetBudgetWan: budgetSimStats.effectiveTargetWan,
           renders
         },
         projectSession
@@ -961,6 +1505,9 @@ export const DesignerSopModal: React.FC = () => {
     projectRenderAssets,
     pptxTheme,
     sopState.conceptOptions,
+    brandProfile,
+    budgetTradeoffs,
+    budgetSimStats.effectiveTargetWan,
     pushToast
   ])
 
@@ -1101,7 +1648,10 @@ export const DesignerSopModal: React.FC = () => {
           projectTitle: projectName || brief?.projectLocation || '全案造价与三件套互校表',
           areaM2,
           styleName: brief?.stylePalette.styleName,
-          brief: brief ?? undefined
+          brief: brief ?? undefined,
+          brandProfile,
+          budgetTradeoffs,
+          targetBudgetWan: budgetSimStats.effectiveTargetWan
         },
         projectSession
       )
@@ -1119,7 +1669,144 @@ export const DesignerSopModal: React.FC = () => {
     } finally {
       setExportingExcel(false)
     }
-  }, [projectSession, brief, projectName, pushToast])
+  }, [
+    projectSession,
+    brief,
+    projectName,
+    brandProfile,
+    budgetTradeoffs,
+    budgetSimStats.effectiveTargetWan,
+    pushToast
+  ])
+
+  const handleToggleSelectAllBatchRooms = useCallback(() => {
+    const allSelected = batchRoomMatrix.length > 0 && batchRoomMatrix.every((item) => item.selected)
+    setBatchRoomMatrix(batchRoomMatrix.map((item) => ({ ...item, selected: !allSelected })))
+  }, [batchRoomMatrix, setBatchRoomMatrix])
+
+  const handleResetBatchRoomStatuses = useCallback(() => {
+    setBatchRoomMatrix(
+      batchRoomMatrix.map((item) => ({ ...item, status: 'idle', error: undefined }))
+    )
+  }, [batchRoomMatrix, setBatchRoomMatrix])
+
+  const handleCancelBatchMatrix = useCallback(() => {
+    batchRunTokenRef.current += 1
+    batchCancelRef.current = true
+    setBatchDispatching(false)
+    setBatchRoomMatrix(
+      batchRoomMatrix.map((item) =>
+        item.status === 'running' ? { ...item, status: 'idle' } : item
+      )
+    )
+    pushToast({
+      kind: 'info',
+      title: '已取消全屋批量出图队列'
+    })
+  }, [batchRoomMatrix, setBatchRoomMatrix, pushToast])
+
+  const handleDispatchBatchRoomMatrix = useCallback(() => {
+    const selectedRooms = batchRoomMatrix.filter((item) => item.selected)
+    if (selectedRooms.length === 0) {
+      pushToast({
+        kind: 'warning',
+        title: '请至少勾选 1 个空间分镜',
+        detail: '勾选需要生成的空间卡片后即可一键打包派发给智能体批量出图'
+      })
+      return
+    }
+
+    const runToken = ++batchRunTokenRef.current
+    batchCancelRef.current = false
+    setBatchDispatching(true)
+
+    setBatchRoomMatrix(
+      batchRoomMatrix.map((item) =>
+        item.selected ? { ...item, status: 'running', error: undefined } : item
+      )
+    )
+
+    const redlineGuard =
+      sopState.enforceRedlinesGlobally && brief ? buildGlobalBriefPromptGuard(brief) : ''
+    const styleLine = brief
+      ? `全屋统一风格：${brief.stylePalette.styleName}｜配色：${brief.stylePalette.colors.join('、')}｜核心材质：${brief.stylePalette.materials.slice(0, 3).join('、')}｜照明：${brief.stylePalette.lightingNote}`
+      : '请保持全屋空间材质、色温与建筑摄影质感高度统一。'
+    const shotsBlock = selectedRooms
+      .map(
+        (room, idx) =>
+          `${idx + 1}. 【${room.roomName} · ${room.angleLabel}】\n${room.prompt.trim()}`
+      )
+      .join('\n\n')
+
+    const combinedPrompt = [
+      `请按以下《全屋多空间批量分镜清单》（项目：${projectName || brief?.projectLocation || '全案住宅'}，共 ${selectedRooms.length} 个空间）依次渲染高质量建筑写实效果图，严格保持跨房间材质连续性、统一 3000K-3500K 柔和光影，并 100% 遵守业主底线红线：`,
+      styleLine,
+      redlineGuard,
+      shotsBlock
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+
+    if (batchCancelRef.current || batchRunTokenRef.current !== runToken) {
+      setBatchDispatching(false)
+      return
+    }
+
+    setBatchRoomMatrix(
+      batchRoomMatrix.map((item) =>
+        item.selected ? { ...item, status: 'succeeded', error: undefined } : item
+      )
+    )
+    setBatchDispatching(false)
+    setSopModalOpen(false)
+    void sendCodePrompt(combinedPrompt)
+    pushToast({
+      kind: 'success',
+      title: `已打包派发 ${selectedRooms.length} 个空间分镜给 AI 批量出图`,
+      detail: '可在 Code 智能体面板实时查看流式出图进度与一致性自检'
+    })
+  }, [
+    batchRoomMatrix,
+    setBatchRoomMatrix,
+    sopState.enforceRedlinesGlobally,
+    brief,
+    projectName,
+    setSopModalOpen,
+    sendCodePrompt,
+    pushToast
+  ])
+
+  const handleDispatchSingleBatchRoom = useCallback(
+    (item: BatchRoomRenderItem) => {
+      const redlineGuard =
+        sopState.enforceRedlinesGlobally && brief ? buildGlobalBriefPromptGuard(brief) : ''
+      const prompt = [
+        `请渲染单空间建筑写实效果图【${item.roomName} · ${item.angleLabel}】（项目：${projectName || brief?.projectLocation || '全案住宅'}）：`,
+        item.prompt.trim(),
+        redlineGuard
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+
+      updateBatchRoomItem(item.id, { status: 'succeeded', error: undefined })
+      setSopModalOpen(false)
+      void sendCodePrompt(prompt)
+      pushToast({
+        kind: 'info',
+        title: `已单独派发「${item.roomName}」给 AI 出图`,
+        detail: '已自动锁入全屋风格与业主底线红线，请在智能体面板查看出图'
+      })
+    },
+    [
+      sopState.enforceRedlinesGlobally,
+      brief,
+      projectName,
+      updateBatchRoomItem,
+      setSopModalOpen,
+      sendCodePrompt,
+      pushToast
+    ]
+  )
 
   // Stage 4 handlers
   const handleAddChangeOrder = useCallback(
@@ -1185,6 +1872,10 @@ export const DesignerSopModal: React.FC = () => {
         {
           projectTitle: projectName || brief?.projectLocation || '全案设计交付 SOP 手册',
           sopState,
+          brandProfile,
+          budgetTradeoffs,
+          siteSurveyPins,
+          floorplanImageUrl: siteSurveyPlanUrl || sopState.baseCadPlanUrl || undefined,
           openInBrowser: true
         },
         projectSession
@@ -1204,7 +1895,17 @@ export const DesignerSopModal: React.FC = () => {
     } finally {
       setExportingReport(false)
     }
-  }, [projectSession, projectName, brief?.projectLocation, sopState, pushToast])
+  }, [
+    projectSession,
+    projectName,
+    brief?.projectLocation,
+    sopState,
+    brandProfile,
+    budgetTradeoffs,
+    siteSurveyPins,
+    siteSurveyPlanUrl,
+    pushToast
+  ])
 
   // Strict Rules of Hooks: conditional return strictly AFTER all hooks
   if (!sopModalOpen) return null
@@ -1463,6 +2164,21 @@ export const DesignerSopModal: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={exportingClientForm}
+                    title="生成零外链微信手机互动问卷 (.html)，业主点选后复制 [DW_INTAKE_V1] 回执直接粘贴回上方即可 100% 无损解析"
+                    onClick={handleExportClientQuestionnaire}
+                    className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {exportingClientForm ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Smartphone className="w-3.5 h-3.5" style={{ color: 'var(--accent-brass)' }} />
+                    )}
+                    <span>生成业主手机互动问卷 (.html)</span>
+                  </button>
+
+                  <button
+                    type="button"
                     disabled={isStage1Frozen}
                     title={isStage1Frozen ? '阶段一任务书已冻结，请先点击「解冻任务书」' : undefined}
                     onClick={handleLoadSampleQuestionnaire}
@@ -1488,6 +2204,23 @@ export const DesignerSopModal: React.FC = () => {
                   </button>
                 </div>
 
+                {clientFormFeedback && (
+                  <div className="px-3 py-2 rounded-[10px] bg-emerald-500/10 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-700 dark:text-emerald-400">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span className="leading-snug">{clientFormFeedback.summary}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRevealPath(clientFormFeedback.path)}
+                      className="px-2 py-1 rounded-[7px] bg-emerald-500/15 hover:bg-emerald-500/25 font-medium flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>在访达中显示</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Resizable Textarea */}
                 <textarea
                   value={questionnaireDraft}
@@ -1495,7 +2228,7 @@ export const DesignerSopModal: React.FC = () => {
                   onChange={(e) => {
                     if (!isStage1Frozen) setQuestionnaireDraft(e.target.value)
                   }}
-                  placeholder={`直接粘贴业主微信调研文字、Word 问卷或 Markdown 表格，例如：\n| 客户姓名 | 林女士 |\n| 偏好风格 | 轻法式 |\n- 烹饪方式：中餐爆炒，完全不能接受开放式厨房\n- 厨电设备：中央空调、地暖、厨房专用空调、嵌入式蒸烤箱、洗碗机...\n\n也可直接点击上方「✦ 填入轻法式样板问卷」一键体验全链路解析。`}
+                  placeholder={`直接粘贴业主微信调研文字、手机问卷发回的 [DW_INTAKE_V1] 回执、Word 问卷或 Markdown 表格，例如：\n| 客户姓名 | 林女士 |\n| 偏好风格 | 轻法式 |\n- 烹饪方式：中餐爆炒，完全不能接受开放式厨房\n- 厨电设备：中央空调、地暖、厨房专用空调、嵌入式蒸烤箱、洗碗机...\n\n也可直接点击上方「✦ 填入轻法式样板问卷」一键体验全链路解析。`}
                   className={`apple-input w-full min-h-[380px] lg:min-h-[500px] rounded-[12px] p-3.5 text-[12px] leading-relaxed font-mono resize-y ${
                     isStage1Frozen ? 'opacity-80 cursor-default' : ''
                   }`}
@@ -1509,7 +2242,7 @@ export const DesignerSopModal: React.FC = () => {
                     border: '1px solid var(--border-subtle)'
                   }}
                 >
-                  解析引擎自动识别 9 大需求维度、否定勾选（如 ☑否 投影仪/鱼缸）、业主底线红线、缺失追问项及全屋厨电暖通清单，并联动下游 PPTX 与 6 表 Excel。
+                  解析引擎原生支持手机端互动问卷复制回来的 <code className="font-mono">[DW_INTAKE_V1]</code> 结构化回执（100% 无损解析），以及微信文字、Markdown 与 Word (.docx)，自动锁定 9 大维度、红线与全屋厨电暖通清单。
                 </div>
               </section>
 
@@ -1976,6 +2709,529 @@ export const DesignerSopModal: React.FC = () => {
                 )}
               </section>
               </div>
+
+              {/* Stage 1 Collapsible Card: Site Survey Photo & Beam/Pipe Pinboard */}
+              <section
+                className="rounded-[14px] overflow-hidden"
+                style={{
+                  background: 'var(--bg-base)',
+                  border: '1px solid var(--border-default)'
+                }}
+              >
+                <div
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderBottom: surveyExpanded ? '1px solid var(--border-subtle)' : 'none'
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSurveyExpanded((prev) => !prev)}
+                    className="flex items-center gap-2 text-left cursor-pointer"
+                  >
+                    <MapPin className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                    <h3 className="text-[13px] font-semibold">
+                      现场量房照片与梁位 / 管井钉板（Site Survey Pinboard）
+                    </h3>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums"
+                      style={{
+                        background: 'var(--accent-brass-soft)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      已钉 {surveySummaryStats.count} 点
+                    </span>
+                    {surveySummaryStats.minBeamMm !== undefined && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums ${
+                          surveySummaryStats.minBeamMm < 2400
+                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/35'
+                            : 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30'
+                        }`}
+                      >
+                        最低梁底 {surveySummaryStats.minBeamMm}mm
+                        {surveySummaryStats.minBeamMm < 2400 ? ' ⚠ 矮梁预警' : ''}
+                      </span>
+                    )}
+                    {isStage1Frozen && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30 flex items-center gap-1">
+                        <Lock className="w-2.5 h-2.5" />
+                        已冻结只读
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isStage1Frozen || siteSurveyPins.length === 0}
+                      title={
+                        isStage1Frozen
+                          ? '阶段一任务书已冻结，请先解冻后再同步'
+                          : siteSurveyPins.length === 0
+                            ? '请先在平面图上添加至少 1 个量房钉点'
+                            : '将最低梁高、净高与强弱电/管井实测约束同步写入《设计任务书》'
+                      }
+                      onClick={handleSyncSurveyToBrief}
+                      className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[11px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      style={{
+                        borderColor: 'var(--accent-brass-border)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>同步最低梁高 / 强弱电约束到任务书</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSurveyExpanded((prev) => !prev)}
+                      aria-label={surveyExpanded ? '折叠现场量房钉板' : '展开现场量房钉板'}
+                      className="wb-btn-secondary px-2 py-1 rounded-[8px] text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      {surveyExpanded ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          <span>收起</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span>展开</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {surveyExpanded && (
+                  <div className="p-4 space-y-4">
+                    {/* Floorplan Picker Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          ref={surveyPlanFileInputRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleUploadSurveyPlan}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          disabled={isStage1Frozen || uploadingSurveyPlan}
+                          onClick={() => surveyPlanFileInputRef.current?.click()}
+                          className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {uploadingSurveyPlan ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>上传量房户型底图（自动压缩 ≤1200px）</span>
+                        </button>
+
+                        {(sopState.baseCadPlanUrl || projectPlanCandidates.length > 0) && (
+                          <select
+                            disabled={isStage1Frozen}
+                            value={
+                              siteSurveyPlanUrl &&
+                              (siteSurveyPlanUrl === sopState.baseCadPlanUrl ||
+                                projectPlanCandidates.some((p) => p.previewUrl === siteSurveyPlanUrl))
+                                ? siteSurveyPlanUrl
+                                : ''
+                            }
+                            onChange={(e) => {
+                              setSiteSurveyPlanUrl(e.target.value || null)
+                              setPendingPinCoord(null)
+                            }}
+                            aria-label="从项目已有平面图选择量房底图"
+                            className="apple-input rounded-[9px] px-2.5 py-1.5 text-[11.5px] max-w-[240px] disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            <option value="">或选取项目已有 CAD / 平面图…</option>
+                            {sopState.baseCadPlanUrl && (
+                              <option value={sopState.baseCadPlanUrl}>[阶段二] 基准 CAD 平面图</option>
+                            )}
+                            {projectPlanCandidates.map((a) => (
+                              <option key={a.id} value={a.previewUrl}>
+                                [{a.category === 'floorplans' ? '平面图' : '效果图'}] {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+
+                        {siteSurveyPlanUrl && !isStage1Frozen && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSiteSurveyPlanUrl(null)
+                              setPendingPinCoord(null)
+                            }}
+                            className="wb-btn-secondary px-2 py-1.5 rounded-[8px] text-[11px] flex items-center gap-1 cursor-pointer"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <X className="w-3 h-3" />
+                            <span>清除底图</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {isStage1Frozen
+                          ? '阶段一已冻结，当前仅供查阅量房点位与照片'
+                          : '点击平面图任意梁位 / 管井 / 强弱电箱位置即可落点并附加压缩现场照片'}
+                      </span>
+                    </div>
+
+                    {/* Interactive Floorplan Canvas + Inline Pin Composer */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                      <div
+                        className="lg:col-span-7 rounded-[12px] p-3 flex items-center justify-center min-h-[240px]"
+                        style={{
+                          background: 'var(--bg-canvas)',
+                          border: '1px solid var(--border-default)'
+                        }}
+                      >
+                        {siteSurveyPlanUrl ? (
+                          <div
+                            onClick={handleSurveyPlanClick}
+                            className={`relative inline-block max-w-full select-none ${
+                              isStage1Frozen ? 'cursor-default' : 'cursor-crosshair'
+                            }`}
+                          >
+                            <img
+                              src={siteSurveyPlanUrl}
+                              alt="现场量房平面底图"
+                              draggable={false}
+                              className="block max-w-full max-h-[380px] rounded-[8px] object-contain"
+                            />
+                            {/* Numbered Existing Pins */}
+                            {siteSurveyPins.map((pin) => {
+                              const isLowBeam =
+                                typeof pin.beamHeightMm === 'number' &&
+                                Number.isFinite(pin.beamHeightMm) &&
+                                pin.beamHeightMm < 2400
+                              return (
+                                <div
+                                  key={pin.id}
+                                  title={`${pin.code} · ${pin.room} · ${SITE_SURVEY_CATEGORY_LABELS[pin.category]}${
+                                    pin.beamHeightMm ? ` · 梁底 ${pin.beamHeightMm}mm` : ''
+                                  } — ${pin.note}`}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="absolute -translate-x-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded-full text-[10px] font-bold font-mono shadow-md pointer-events-auto"
+                                  style={{
+                                    left: `${pin.xPct}%`,
+                                    top: `${pin.yPct}%`,
+                                    background: isLowBeam ? '#e11d48' : 'var(--accent-brass)',
+                                    color: isLowBeam ? '#ffffff' : '#09090b',
+                                    border: '2px solid #ffffff'
+                                  }}
+                                >
+                                  {pin.code}
+                                </div>
+                              )
+                            })}
+                            {/* Pending Pin Preview */}
+                            {pendingPinCoord && (
+                              <div
+                                className="absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold shadow-lg animate-pulse pointer-events-none bg-emerald-500 text-white border-2 border-white"
+                                style={{
+                                  left: `${pendingPinCoord.xPct}%`,
+                                  top: `${pendingPinCoord.yPct}%`
+                                }}
+                              >
+                                +
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-center py-8 px-4 space-y-2">
+                            <MapPin className="w-7 h-7 mx-auto opacity-55" style={{ color: 'var(--accent-brass)' }} />
+                            <div className="text-[12.5px] font-medium">尚未载入现场量房户型底图</div>
+                            <p className="text-[11px] max-w-sm mx-auto" style={{ color: 'var(--text-muted)' }}>
+                              上传户型图或从上方选取已有 CAD 平面图，点击图面落点记录梁底标高、强弱电箱、立管与实拍照片，自动归档至 A4 SOP 手册 1.5 节。
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Inline Mini Pin Composer */}
+                      <div
+                        className="lg:col-span-5 rounded-[12px] p-3.5 space-y-3"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          border: pendingPinCoord
+                            ? '1px solid var(--accent-brass-border)'
+                            : '1px solid var(--border-subtle)'
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-semibold">
+                            {pendingPinCoord
+                              ? `新增量房钉点（坐标 ${pendingPinCoord.xPct}% , ${pendingPinCoord.yPct}%）`
+                              : '点位标注录入卡'}
+                          </span>
+                          {pendingPinCoord && (
+                            <button
+                              type="button"
+                              onClick={() => setPendingPinCoord(null)}
+                              className="text-[10.5px] cursor-pointer hover:underline"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              取消落点
+                            </button>
+                          )}
+                        </div>
+
+                        {!pendingPinCoord ? (
+                          <div className="text-[11.5px] leading-relaxed py-4 space-y-2" style={{ color: 'var(--text-secondary)' }}>
+                            <p>
+                              在左侧平面图任意位置<strong>单击</strong>即可放置临时标记，随后在此处填写：
+                            </p>
+                            <ul className="space-y-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              <li>• 类别（梁底标高 / 强弱电箱 / 给排水立管 / 承重墙 / 空调孔 / 门窗洞）</li>
+                              <li>• 房间名称、实测净高 (mm) 与梁底高度 (mm，&lt;2400mm 自动红标预警)</li>
+                              <li>• 现场实拍照片（自动压缩至 ≤480px JPEG，省空间防卡顿）</li>
+                            </ul>
+                          </div>
+                        ) : (
+                          <form onSubmit={handleSaveSurveyPin} className="space-y-2.5">
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                  勘察类别
+                                </label>
+                                <select
+                                  value={pinCategory}
+                                  disabled={isStage1Frozen}
+                                  onChange={(e) => setPinCategory(e.target.value as SiteSurveyCategory)}
+                                  className="apple-input w-full rounded-[8px] px-2 py-1.5 text-[11.5px]"
+                                >
+                                  {SITE_SURVEY_CATEGORIES.map((cat) => (
+                                    <option key={cat} value={cat}>
+                                      {SITE_SURVEY_CATEGORY_LABELS[cat]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                  所在空间
+                                </label>
+                                <input
+                                  value={pinRoom}
+                                  disabled={isStage1Frozen}
+                                  onChange={(e) => setPinRoom(e.target.value)}
+                                  placeholder="如：客厅走道 / 中厨"
+                                  className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px]"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                  原始净高 (mm)
+                                </label>
+                                <input
+                                  type="number"
+                                  value={pinNetHeight}
+                                  disabled={isStage1Frozen}
+                                  onChange={(e) => setPinNetHeight(e.target.value)}
+                                  placeholder="2850"
+                                  className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-mono tabular-nums"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                  梁底高度 (mm，&lt;2400 预警)
+                                </label>
+                                <input
+                                  type="number"
+                                  value={pinBeamHeight}
+                                  disabled={isStage1Frozen}
+                                  onChange={(e) => setPinBeamHeight(e.target.value)}
+                                  placeholder="如 2350"
+                                  className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-mono tabular-nums"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                现场实测说明
+                              </label>
+                              <input
+                                value={pinNote}
+                                disabled={isStage1Frozen}
+                                onChange={(e) => setPinNote(e.target.value)}
+                                placeholder="如：横梁下返 450mm，中央空调内机需避让至南侧"
+                                className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px]"
+                              />
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <input
+                                ref={surveyPhotoFileInputRef}
+                                type="file"
+                                accept="image/png,image/jpeg,image/webp"
+                                onChange={handleUploadPinPhoto}
+                                className="hidden"
+                              />
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isStage1Frozen || uploadingPinPhoto}
+                                  onClick={() => surveyPhotoFileInputRef.current?.click()}
+                                  className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[11px] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                >
+                                  {uploadingPinPhoto ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Camera className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>{pinPhotoDataUrl ? '更换现场照片' : '上传现场实拍照片'}</span>
+                                </button>
+                                {pinPhotoDataUrl && (
+                                  <div className="flex items-center gap-1">
+                                    <img
+                                      src={pinPhotoDataUrl}
+                                      alt="现场实拍预览"
+                                      className="w-8 h-8 rounded object-cover border"
+                                      style={{ borderColor: 'var(--border-default)' }}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => setPinPhotoDataUrl(undefined)}
+                                      aria-label="移除照片"
+                                      className="p-0.5 rounded hover:bg-black/15 cursor-pointer"
+                                      style={{ color: 'var(--text-muted)' }}
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+
+                              <button
+                                type="submit"
+                                disabled={isStage1Frozen}
+                                className="wb-btn-primary px-3 py-1.5 rounded-[8px] text-[11.5px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>保存钉点</span>
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Site Survey Pin Table */}
+                    {siteSurveyPins.length > 0 && (
+                      <div
+                        className="rounded-[11px] overflow-x-auto"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--border-subtle)'
+                        }}
+                      >
+                        <table className="w-full text-left border-collapse text-[11.5px]">
+                          <thead>
+                            <tr
+                              style={{
+                                borderBottom: '1px solid var(--border-default)',
+                                color: 'var(--text-muted)'
+                              }}
+                            >
+                              <th className="py-2 px-3 font-medium">编号</th>
+                              <th className="py-2 px-3 font-medium">类别</th>
+                              <th className="py-2 px-3 font-medium">空间</th>
+                              <th className="py-2 px-3 font-medium">净高 / 梁底标高</th>
+                              <th className="py-2 px-3 font-medium">现场实测说明</th>
+                              <th className="py-2 px-3 font-medium">实拍</th>
+                              <th className="py-2 px-3 font-medium text-right">操作</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {siteSurveyPins.map((pin) => {
+                              const isLowBeam =
+                                typeof pin.beamHeightMm === 'number' &&
+                                Number.isFinite(pin.beamHeightMm) &&
+                                pin.beamHeightMm < 2400
+                              return (
+                                <tr
+                                  key={pin.id}
+                                  style={{ borderBottom: '1px solid var(--border-subtle)' }}
+                                >
+                                  <td className="py-2 px-3 font-mono font-bold" style={{ color: 'var(--accent-brass)' }}>
+                                    {pin.code}
+                                  </td>
+                                  <td className="py-2 px-3 whitespace-nowrap">
+                                    {SITE_SURVEY_CATEGORY_LABELS[pin.category]}
+                                  </td>
+                                  <td className="py-2 px-3 whitespace-nowrap font-medium">{pin.room}</td>
+                                  <td className="py-2 px-3 whitespace-nowrap font-mono tabular-nums">
+                                    <span>{pin.netHeightMm ? `净 ${pin.netHeightMm}mm` : '净 —'}</span>
+                                    {pin.beamHeightMm !== undefined && (
+                                      <span
+                                        className={`ml-1.5 px-1.5 py-0.5 rounded text-[10.5px] font-semibold ${
+                                          isLowBeam
+                                            ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/35'
+                                            : ''
+                                        }`}
+                                        style={
+                                          isLowBeam
+                                            ? undefined
+                                            : {
+                                                background: 'var(--bg-base)',
+                                                color: 'var(--text-secondary)'
+                                              }
+                                        }
+                                      >
+                                        梁 {pin.beamHeightMm}mm{isLowBeam ? ' ⚠ 矮梁' : ''}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 max-w-[280px]" style={{ color: 'var(--text-secondary)' }}>
+                                    {pin.note}
+                                  </td>
+                                  <td className="py-2 px-3">
+                                    {pin.photoDataUrl ? (
+                                      <img
+                                        src={pin.photoDataUrl}
+                                        alt={`${pin.code} 实拍`}
+                                        className="w-10 h-10 rounded-[6px] object-cover border"
+                                        style={{ borderColor: 'var(--border-default)' }}
+                                      />
+                                    ) : (
+                                      <span className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                                        —
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-3 text-right">
+                                    <button
+                                      type="button"
+                                      disabled={isStage1Frozen}
+                                      onClick={() => deleteSiteSurveyPin(pin.id)}
+                                      aria-label={`删除量房钉点 ${pin.code}`}
+                                      className="p-1.5 rounded-[7px] text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
@@ -2116,6 +3372,20 @@ export const DesignerSopModal: React.FC = () => {
 
                   {/* Primary Action Buttons */}
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenMoodboard}
+                      title="关闭 SOP 弹窗并启动 1080P 空间物料情绪板工坊"
+                      className="wb-btn-secondary px-3 py-1.5 rounded-[9px] text-[11.5px] font-medium flex items-center gap-1.5 cursor-pointer"
+                      style={{
+                        borderColor: 'var(--accent-brass-border)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      <Palette className="w-3.5 h-3.5" />
+                      <span>✦ 制作空间物料情绪板 (1080P)</span>
+                    </button>
+
                     <button
                       type="button"
                       disabled={isStage2Frozen}
@@ -2499,11 +3769,492 @@ export const DesignerSopModal: React.FC = () => {
                   })}
                 </div>
               )}
+
+              {/* Stage 2 Interactive Budget Trade-Off Simulator */}
+              <section
+                className="rounded-[14px] overflow-hidden"
+                style={{
+                  background: 'var(--bg-base)',
+                  border: '1px solid var(--border-default)'
+                }}
+              >
+                <div
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderBottom: tradeoffExpanded ? '1px solid var(--border-subtle)' : 'none'
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTradeoffExpanded((prev) => !prev)}
+                    className="flex flex-wrap items-center gap-2 text-left cursor-pointer"
+                  >
+                    <Calculator className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                    <h3 className="text-[13px] font-semibold">
+                      预算超支实时减配试算器（Budget Trade-Off Simulator）
+                    </h3>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-medium tabular-nums"
+                      style={{
+                        background: 'var(--accent-brass-soft)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      已勾 {budgetSimStats.appliedCount} / {budgetTradeoffs.length} 项
+                    </span>
+                    {budgetSimStats.appliedDeltaCny !== 0 && (
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums ${
+                          budgetSimStats.appliedDeltaCny < 0
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/35'
+                            : 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/35'
+                        }`}
+                      >
+                        {budgetSimStats.appliedDeltaCny < 0 ? '累计节省 ' : '累计增配 '}
+                        {formatWanDelta(budgetSimStats.appliedDeltaCny)}
+                      </span>
+                    )}
+                    {isStage2Frozen && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-700 dark:text-amber-400 border border-amber-500/30 flex items-center gap-1">
+                        <Lock className="w-2.5 h-2.5" />
+                        方案已冻结只读
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isStage2Frozen}
+                      title={
+                        isStage2Frozen
+                          ? '阶段二方案已冻结，请先解冻后再重置减配池'
+                          : '根据当前任务书面积与需求重新生成 12 项减配池'
+                      }
+                      onClick={() => {
+                        resetBudgetTradeoffsFromBrief()
+                        pushToast({
+                          kind: 'info',
+                          title: '已按当前任务书重置 12 项减配池'
+                        })
+                      }}
+                      className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>按当前任务书重置 12 项减配池</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTradeoffExpanded((prev) => !prev)}
+                      className="wb-btn-secondary px-2 py-1 rounded-[8px] text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      {tradeoffExpanded ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          <span>收起</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span>展开</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {tradeoffExpanded && (
+                  <div className="p-4 space-y-4">
+                    {/* Live Telemetry Strip */}
+                    <div
+                      className="rounded-[12px] p-3.5 space-y-3"
+                      style={{
+                        background: 'var(--bg-surface)',
+                        border: '1px solid var(--border-subtle)'
+                      }}
+                    >
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 items-center">
+                        <div className="p-2.5 rounded-[10px]" style={{ background: 'var(--bg-base)' }}>
+                          <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            当前预算基准
+                          </div>
+                          <div className="text-[16px] font-bold tabular-nums mt-0.5">
+                            ¥{budgetSimStats.baseWan.toFixed(1)} 万
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-[10px]" style={{ background: 'var(--bg-base)' }}>
+                          <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            已累计节省 / 调整
+                          </div>
+                          <div
+                            className={`text-[16px] font-bold tabular-nums mt-0.5 ${
+                              budgetSimStats.appliedDeltaCny < 0
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : budgetSimStats.appliedDeltaCny > 0
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : ''
+                            }`}
+                          >
+                            {formatWanDelta(budgetSimStats.appliedDeltaCny)}
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-[10px]" style={{ background: 'var(--bg-base)' }}>
+                          <div className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            调整后预估造价
+                          </div>
+                          <div
+                            className={`text-[16px] font-bold tabular-nums mt-0.5 ${
+                              budgetSimStats.statusLevel === 'ok'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : budgetSimStats.statusLevel === 'warn'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            ¥{budgetSimStats.adjustedWan.toFixed(1)} 万
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-[10px] space-y-1" style={{ background: 'var(--bg-base)' }}>
+                          <label
+                            htmlFor="dw-target-budget-wan"
+                            className="text-[10.5px] block"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            业主心理红线目标 (万元)
+                          </label>
+                          <input
+                            id="dw-target-budget-wan"
+                            type="number"
+                            min={1}
+                            max={5000}
+                            step={1}
+                            disabled={isStage2Frozen}
+                            value={targetBudgetWan}
+                            onChange={(e) => {
+                              const nextVal = Number(e.target.value)
+                              if (Number.isFinite(nextVal) && nextVal >= 0) {
+                                setTargetBudgetWan(nextVal)
+                              }
+                            }}
+                            className="apple-input w-full rounded-[7px] px-2 py-1 text-[13px] font-bold font-mono tabular-nums disabled:opacity-60 disabled:cursor-not-allowed"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Target Progress Bar */}
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span
+                            className={`font-medium ${
+                              budgetSimStats.statusLevel === 'ok'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : budgetSimStats.statusLevel === 'warn'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                            }`}
+                          >
+                            {budgetSimStats.statusLevel === 'ok'
+                              ? `✓ 已控制在业主红线目标 ¥${budgetSimStats.effectiveTargetWan} 万以内（余量 ${Math.abs(budgetSimStats.diffToTargetWan).toFixed(1)} 万）`
+                              : `⚠ 当前预估超出业主红线目标 ${budgetSimStats.diffToTargetWan.toFixed(1)} 万，建议勾选下方高性价比减配项`}
+                          </span>
+                          <span className="tabular-nums font-mono" style={{ color: 'var(--text-muted)' }}>
+                            {budgetSimStats.adjustedWan.toFixed(1)} / {budgetSimStats.effectiveTargetWan} 万
+                          </span>
+                        </div>
+                        <div
+                          className="w-full h-2 rounded-full overflow-hidden"
+                          style={{ background: 'var(--bg-base)' }}
+                        >
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${
+                              budgetSimStats.statusLevel === 'ok'
+                                ? 'bg-emerald-500'
+                                : budgetSimStats.statusLevel === 'warn'
+                                  ? 'bg-amber-500'
+                                  : 'bg-rose-500'
+                            }`}
+                            style={{ width: `${budgetSimStats.progressPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Category Filter Pills + Add Custom Toggle */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {BUDGET_TRADEOFF_CATEGORIES.map((cat) => {
+                          const active = tradeoffCategoryFilter === cat
+                          const count =
+                            cat === '全部'
+                              ? budgetTradeoffs.length
+                              : budgetTradeoffs.filter((item) => item.category === cat).length
+                          return (
+                            <button
+                              key={cat}
+                              type="button"
+                              onClick={() => setTradeoffCategoryFilter(cat)}
+                              className="px-2.5 py-1 rounded-full text-[11px] font-medium cursor-pointer transition-all"
+                              style={
+                                active
+                                  ? {
+                                      background: 'var(--accent-brass-soft)',
+                                      border: '1px solid var(--accent-brass-border)',
+                                      color: 'var(--accent-brass)'
+                                    }
+                                  : {
+                                      background: 'var(--bg-surface)',
+                                      border: '1px solid var(--border-default)',
+                                      color: 'var(--text-secondary)'
+                                    }
+                              }
+                            >
+                              {cat} ({count})
+                            </button>
+                          )
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isStage2Frozen}
+                        onClick={() => setCustomTradeoffOpen((prev) => !prev)}
+                        className="wb-btn-secondary px-2.5 py-1 rounded-[8px] text-[11px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{customTradeoffOpen ? '收起自定义表单' : '添加自定义减配/增配项'}</span>
+                      </button>
+                    </div>
+
+                    {/* Compact Inline Add Custom Trade-Off Form */}
+                    {customTradeoffOpen && !isStage2Frozen && (
+                      <form
+                        onSubmit={handleAddCustomTradeoff}
+                        className="p-3 rounded-[11px] grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          border: '1px solid var(--accent-brass-border)'
+                        }}
+                      >
+                        <div className="sm:col-span-3 space-y-1">
+                          <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            项目名称 *
+                          </label>
+                          <input
+                            value={customTitle}
+                            onChange={(e) => setCustomTitle(e.target.value)}
+                            placeholder="如：定制木饰面 → 局部格栅"
+                            className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 space-y-1">
+                          <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            分类
+                          </label>
+                          <select
+                            value={customCategory}
+                            onChange={(e) => setCustomCategory(e.target.value as BudgetTradeoffCategory)}
+                            className="apple-input w-full rounded-[8px] px-2 py-1.5 text-[11.5px]"
+                          >
+                            {BUDGET_TRADEOFF_CATEGORIES.filter((c): c is BudgetTradeoffCategory => c !== '全部').map(
+                              (cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-2 space-y-1">
+                          <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            原配方案
+                          </label>
+                          <input
+                            value={customBaseline}
+                            onChange={(e) => setCustomBaseline(e.target.value)}
+                            placeholder="全墙实木护墙"
+                            className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 space-y-1">
+                          <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            优化方案
+                          </label>
+                          <input
+                            value={customDowngrade}
+                            onChange={(e) => setCustomDowngrade(e.target.value)}
+                            placeholder="局部格栅 + 乳胶漆"
+                            className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px]"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 space-y-1">
+                          <label className="text-[10.5px]" style={{ color: 'var(--text-muted)' }}>
+                            变动金额 (元, 负省)
+                          </label>
+                          <input
+                            type="number"
+                            step={500}
+                            value={customDeltaCny}
+                            onChange={(e) => setCustomDeltaCny(e.target.value)}
+                            placeholder="-12000"
+                            className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11.5px] font-mono tabular-nums"
+                          />
+                        </div>
+                        <div className="sm:col-span-1">
+                          <button
+                            type="submit"
+                            className="wb-btn-primary w-full py-1.5 rounded-[8px] text-[11.5px] cursor-pointer"
+                          >
+                            添加
+                          </button>
+                        </div>
+                        <div className="sm:col-span-12 space-y-1">
+                          <input
+                            value={customNote}
+                            onChange={(e) => setCustomNote(e.target.value)}
+                            placeholder="可选备注：向业主解释该减配项的视觉保真度或后期维护优势…"
+                            className="apple-input w-full rounded-[8px] px-2.5 py-1 text-[11px]"
+                          />
+                        </div>
+                      </form>
+                    )}
+
+                    {/* Toggleable Trade-Off Cards */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[420px] overflow-y-auto pr-1">
+                      {filteredBudgetTradeoffs.map((item) => {
+                        const isSaving = item.deltaCny < 0
+                        return (
+                          <div
+                            key={item.id}
+                            className="p-3 rounded-[11px] flex flex-col justify-between gap-2 transition-all"
+                            style={{
+                              background: item.applied ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                              border: item.applied
+                                ? isSaving
+                                  ? '1px solid rgba(16, 185, 129, 0.45)'
+                                  : '1px solid rgba(244, 63, 94, 0.4)'
+                                : '1px solid var(--border-subtle)'
+                            }}
+                          >
+                            <div className="space-y-1.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isStage2Frozen}
+                                  onClick={() => toggleBudgetTradeoff(item.id)}
+                                  className="flex items-start gap-2 text-left flex-1 min-w-0 cursor-pointer disabled:cursor-not-allowed"
+                                >
+                                  <span
+                                    className={`mt-0.5 w-4 h-4 rounded-[4px] shrink-0 flex items-center justify-center ${
+                                      item.applied
+                                        ? 'bg-emerald-600 text-white border border-emerald-500'
+                                        : 'border'
+                                    }`}
+                                    style={
+                                      item.applied
+                                        ? undefined
+                                        : {
+                                            background: 'var(--bg-base)',
+                                            borderColor: 'var(--border-strong)'
+                                          }
+                                    }
+                                  >
+                                    {item.applied && <Check className="w-3 h-3" />}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="text-[12px] font-semibold leading-snug">
+                                      {item.title}
+                                    </div>
+                                    <span
+                                      className="inline-block mt-1 px-1.5 py-0.5 rounded text-[9.5px]"
+                                      style={{
+                                        background: 'var(--bg-base)',
+                                        color: 'var(--text-muted)'
+                                      }}
+                                    >
+                                      {item.category}
+                                    </span>
+                                  </div>
+                                </button>
+
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[11px] font-bold font-mono tabular-nums ${
+                                      isSaving
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                        : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                    }`}
+                                  >
+                                    {formatWanDelta(item.deltaCny)}
+                                  </span>
+                                  {!isStage2Frozen && (
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteBudgetTradeoff(item.id)}
+                                      aria-label={`删除减配项 ${item.title}`}
+                                      className="p-1 rounded text-rose-600 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div
+                                className="text-[10.5px] leading-relaxed p-2 rounded-[8px] space-y-1"
+                                style={{
+                                  background: 'var(--bg-base)',
+                                  color: 'var(--text-secondary)'
+                                }}
+                              >
+                                <div>
+                                  <span style={{ color: 'var(--text-muted)' }}>原配：</span>
+                                  {item.baselineSpec}
+                                </div>
+                                <div>
+                                  <span style={{ color: 'var(--accent-brass)' }}>优化 → </span>
+                                  {item.downgradeSpec}
+                                </div>
+                              </div>
+                            </div>
+
+                            {item.note && (
+                              <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                                提示：{item.note}
+                              </div>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    {/* Propagation Hint */}
+                    <div
+                      className="px-3 py-2 rounded-[10px] text-[11px] flex items-center gap-2"
+                      style={{
+                        background: 'var(--accent-brass-soft)',
+                        border: '1px solid var(--accent-brass-border)',
+                        color: 'var(--text-primary)'
+                      }}
+                    >
+                      <Info className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                      <span>
+                        勾选的减配项将自动写入「六表联动 Excel 报价 Sheet 1（含实时 SUM 公式）」与「五段式提案 PPTX 减配对照页」。
+                      </span>
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
           {/* ==================== STAGE 3: CAD COLORIZE & 9 DRAWINGS + 6-SHEET EXCEL ==================== */}
           {activeStage === 'stage3-deepening' && (
+            <div className="space-y-4">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Left Panel: CAD Line Drawing -> AI Material Colorizer Studio */}
               <section
@@ -2974,6 +4725,271 @@ export const DesignerSopModal: React.FC = () => {
                     </div>
                   )}
                 </div>
+              </section>
+            </div>
+
+              {/* Stage 3 Whole-House Brief-Driven Multi-Room Batch Render Matrix */}
+              <section
+                className="rounded-[14px] overflow-hidden"
+                style={{
+                  background: 'var(--bg-base)',
+                  border: '1px solid var(--border-default)'
+                }}
+              >
+                <div
+                  className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderBottom: batchMatrixExpanded ? '1px solid var(--border-subtle)' : 'none'
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setBatchMatrixExpanded((prev) => !prev)}
+                    className="flex flex-wrap items-center gap-2 text-left cursor-pointer"
+                  >
+                    <LayoutGrid className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-brass)' }} />
+                    <h3 className="text-[13px] font-semibold">
+                      全屋多空间一键列队出图矩阵（Whole-House Batch Render Matrix）
+                    </h3>
+                    <span
+                      className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold tabular-nums"
+                      style={{
+                        background: 'var(--accent-brass-soft)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      已选 {batchSelectedCount} / {batchRoomMatrix.length} 个空间
+                    </span>
+                    {sopState.enforceRedlinesGlobally && redlines.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/35">
+                        已自动锁入 {redlines.length} 条红线
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        regenerateBatchRoomMatrixFromBrief()
+                        pushToast({
+                          kind: 'success',
+                          title: '已按最新《设计任务书》生成全屋 9 空间分镜清单',
+                          detail: '每个空间提示词均已自动嵌入业主红线、功能刚需与风格色系'
+                        })
+                      }}
+                      className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11px] font-medium flex items-center gap-1.5 cursor-pointer"
+                      style={{
+                        borderColor: 'var(--accent-brass-border)',
+                        color: 'var(--accent-brass)'
+                      }}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>✦ 按任务书生成全屋 9 空间分镜清单</span>
+                    </button>
+
+                    {batchRoomMatrix.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleToggleSelectAllBatchRooms}
+                        className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11px] cursor-pointer"
+                      >
+                        {batchSelectedCount === batchRoomMatrix.length ? '取消全选' : '全选空间'}
+                      </button>
+                    )}
+
+                    {batchRoomMatrix.some((r) => r.status !== 'idle') && (
+                      <button
+                        type="button"
+                        onClick={handleResetBatchRoomStatuses}
+                        className="wb-btn-secondary px-2.5 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>重置状态</span>
+                      </button>
+                    )}
+
+                    {batchDispatching ? (
+                      <button
+                        type="button"
+                        onClick={handleCancelBatchMatrix}
+                        className="px-3 py-1.5 rounded-[9px] text-[11.5px] font-semibold flex items-center gap-1.5 cursor-pointer bg-rose-600 text-white hover:bg-rose-500"
+                      >
+                        <StopCircle className="w-3.5 h-3.5" />
+                        <span>暂停 / 取消队列</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={batchSelectedCount === 0}
+                        onClick={handleDispatchBatchRoomMatrix}
+                        className="wb-btn-primary px-3 py-1.5 rounded-[9px] text-[11.5px] flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <Bot className="w-3.5 h-3.5" />
+                        <span>✦ 一键打包发送全屋清单给 AI 批量出图</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setBatchMatrixExpanded((prev) => !prev)}
+                      className="wb-btn-secondary px-2 py-1.5 rounded-[9px] text-[11px] flex items-center gap-1 cursor-pointer"
+                    >
+                      {batchMatrixExpanded ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5" />
+                          <span>收起</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5" />
+                          <span>展开</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {batchMatrixExpanded && (
+                  <div className="p-4 space-y-3">
+                    {batchRoomMatrix.length === 0 ? (
+                      <div
+                        className="rounded-[12px] py-8 px-4 text-center space-y-2"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          border: '1px dashed var(--border-strong)'
+                        }}
+                      >
+                        <div className="text-[12.5px] font-medium">尚未生成全屋多空间分镜清单</div>
+                        <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          点击上方「✦ 按任务书生成全屋 9 空间分镜清单」，自动围绕业主红线与风格圣经编排入户、客厅、餐厅、中厨、主卧、衣帽间、书房、主卫、阳台分镜。
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                        {batchRoomMatrix.map((item) => {
+                          const statusMeta =
+                            item.status === 'running'
+                              ? {
+                                  label: '生成中...',
+                                  cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/35'
+                                }
+                              : item.status === 'succeeded'
+                                ? {
+                                    label: '已派发',
+                                    cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/35'
+                                  }
+                                : item.status === 'failed'
+                                  ? {
+                                      label: '失败',
+                                      cls: 'bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/35'
+                                    }
+                                  : {
+                                      label: '待执行',
+                                      cls: ''
+                                    }
+                          return (
+                            <article
+                              key={item.id}
+                              className="p-3 rounded-[11px] flex flex-col gap-2 transition-all"
+                              style={{
+                                background: item.selected ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                                border: item.selected
+                                  ? '1px solid var(--accent-brass-border)'
+                                  : '1px solid var(--border-subtle)'
+                              }}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateBatchRoomItem(item.id, { selected: !item.selected })
+                                  }
+                                  className="flex items-start gap-2 text-left flex-1 min-w-0 cursor-pointer"
+                                >
+                                  <span
+                                    className={`mt-0.5 w-4 h-4 rounded-[4px] shrink-0 flex items-center justify-center ${
+                                      item.selected
+                                        ? 'bg-emerald-600 text-white border border-emerald-500'
+                                        : 'border'
+                                    }`}
+                                    style={
+                                      item.selected
+                                        ? undefined
+                                        : {
+                                            background: 'var(--bg-base)',
+                                            borderColor: 'var(--border-strong)'
+                                          }
+                                    }
+                                  >
+                                    {item.selected && <Check className="w-3 h-3" />}
+                                  </span>
+                                  <div className="min-w-0">
+                                    <div className="text-[12px] font-semibold truncate">
+                                      {item.roomName}
+                                    </div>
+                                    <div
+                                      className="text-[10.5px] truncate"
+                                      style={{ color: 'var(--text-muted)' }}
+                                    >
+                                      {item.angleLabel}
+                                    </div>
+                                  </div>
+                                </button>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${statusMeta.cls}`}
+                                    style={
+                                      item.status === 'idle'
+                                        ? {
+                                            background: 'var(--bg-base)',
+                                            borderColor: 'var(--border-default)',
+                                            color: 'var(--text-muted)'
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    {statusMeta.label}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title={`单独派发「${item.roomName}」给 AI 出图`}
+                                    onClick={() => handleDispatchSingleBatchRoom(item)}
+                                    className="wb-btn-secondary px-2 py-1 rounded-[7px] text-[10.5px] font-medium flex items-center gap-1 cursor-pointer"
+                                    style={{
+                                      borderColor: 'var(--accent-brass-border)',
+                                      color: 'var(--accent-brass)'
+                                    }}
+                                  >
+                                    <Send className="w-3 h-3" />
+                                    <span>单独派发</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              <textarea
+                                rows={3}
+                                value={item.prompt}
+                                onChange={(e) =>
+                                  updateBatchRoomItem(item.id, { prompt: e.target.value })
+                                }
+                                aria-label={`${item.roomName} 出图提示词`}
+                                className="apple-input w-full rounded-[8px] px-2.5 py-1.5 text-[11px] leading-relaxed resize-y"
+                              />
+                              {item.error && (
+                                <div className="text-[10.5px] text-rose-600 dark:text-rose-400">
+                                  {item.error}
+                                </div>
+                              )}
+                            </article>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </section>
             </div>
           )}

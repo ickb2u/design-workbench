@@ -1,19 +1,29 @@
-# 造境工作台 · Design Workbench `v0.5.0`
+# 造境工作台 · Design Workbench `v0.6.0`
 
 [![CI](https://github.com/ickb2u/design-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/ickb2u/design-workbench/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-0.5.0-d4b483)
+![Version](https://img.shields.io/badge/version-0.6.0-d4b483)
 ![Electron](https://img.shields.io/badge/Electron-33-47848f)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6)
 ![TLA+](https://img.shields.io/badge/TLA%2B-11%20Invariants%20Verified-6ee7b7)
 ![License](https://img.shields.io/badge/license-MIT-6ee7b7)
 
-面向室内设计、建筑与景观设计师的 **AI 全链路桌面端空间设计工作台**（macOS + Windows Electron 客户端）。融合 **全流程设计师 SOP 四阶段工作台**、**Code 模式智能体** 与 **无限节点画布** 引擎，打通 **「客户需求表解析与红线锁 → A/B/C 三案取舍 → 毫米级 3D 轻建模 & GPU 路径追踪 → AI 并发渲染、CAD 彩平着色 & 局部多区精修 → 房主情景漫游视频 → 五段式商业 PPTX / 6 表互校 Excel 报价与防替换五金 / 720° VR 看房 / A4 可打印 SOP 交底手册 / 国标多图层 CAD 施工图」** 全案商业交付闭环。
+面向室内设计、建筑与景观设计师的 **AI 全链路桌面端空间设计工作台**（macOS + Windows Electron 客户端）。融合 **全流程设计师 SOP 四阶段工作台**、**v0.6.0 设计师日常签单与交付效率套件**、**Code 模式智能体** 与 **无限节点画布** 引擎，打通 **「白标品牌配置 & 微信互动问卷 → 现场量房梁位钉板 & 红线锁 → A/B/C 三案取舍、1080P 物料情绪板 & 预算实时减配试算 → 毫米级 3D 轻建模 & 全屋 9 空间列队出图、CAD 彩平着色 & 局部多区精修 → 业主手机审图点位批注闭环 → 房主情景漫游视频 → 五段式商业 PPTX / 6 表互校 Excel 报价与防替换五金 / 720° VR 看房 / A4 可打印 SOP 交底手册 / 国标多图层 CAD 施工图」** 全案商业交付闭环。
 
 ---
 
-## 核心旗舰能力（v0.5.0）
+## 核心旗舰能力（v0.6.0）
 
-### 0. 全流程室内设计师 SOP 四阶段工作台 & TLA+ 形式化并发验证（`v0.5.0` 全新硬化）
+### ✨ 设计师日常签单与交付效率套件（`v0.6.0` Studio Toolkit 全新上线）
+- **白标工作室品牌配置（White-Label Brand Profile）**：一次配置工作室名称、Slogan、主案设计师、联系电话、微信号、Logo 与二维码，全自动写入五段式提案 PPTX、六表互校 Excel、720° VR 看房、A4 SOP 手册、微信手机互动问卷与审图批注包，零水印专业交付。
+- **1080P 空间物料情绪板（CMF Moodboard Studio）**：可视化编排项目色板、核心主材贴图、灯具/软装意向与灯光策略，一键导出 1920×1080 高清 PNG 情绪板并直存项目资产，支持从 SOP 阶段二一键直达。
+- **微信手机互动问卷 & 业主审图点位批注闭环（零外链离线 HTML）**：
+  - **阶段一手机问卷**：一键导出带工作室 Logo 与二维码的离线手机端互动问卷（`.html`），业主微信打开点选风格/色系/红线/厨电后一键复制 `[DW_INTAKE_V1]` 结构化回执，粘贴回阶段一 100% 无损解析入库。
+  - **业主审图批注包**：一键导出离线手机审图包，业主直接在效果图上点选满意/需修改并钉点批注，发回 `[DW_REVIEW_V1]` 回执自动钳位坐标并回灌工作台审图修改清单。
+- **阶段一 · 现场量房照片与梁位/管井钉板（Site Survey Pinboard）**：在户型平面图上交互式落点标注强弱电箱、给排水立管、梁底标高（`< 2400mm` 自动标红矮梁预警）、承重墙与压缩现场实拍图，一键将最低梁高与强弱电约束同步写入《设计任务书》，并随 A4 SOP 手册 1.5 节打印归档。
+- **阶段二 · 预算超支实时减配试算器（Budget Trade-Off Simulator）**：按面积与任务书自动生成 12 项高性价比减配杠杆（地面 / 木作定制 / 五金卫浴 / 暖通设备 / 智能灯光 / 软装石材），实时对照业主心理红线目标试算并支持自定义增减项，勾选结果自动联动写入 **六表 Excel Sheet 1（含实时 `SUM` 调整公式）** 与 **五段式提案 PPTX 减配对照页**。
+- **阶段三 · 全屋 9 空间一键列队出图矩阵（Whole-House Batch Render Matrix）**：基于《设计任务书》红线（封闭中厨、主卧无电视、镜前灯带等）与风格圣经自动生成入户、客厅、餐厅、中厨、主卧、衣帽间、书房、主卫、阳台 9 空间定制分镜提示词，支持逐镜编辑、单空间派发或一键打包发给 Code 智能体批量渲染。
+
+### 0. 全流程室内设计师 SOP 四阶段工作台 & TLA+ 形式化并发验证（`v0.5.0` 硬化）
 - **阶段一 · 需求定向 & 客户问卷一键解析**：支持粘贴文本、Markdown 表格或直接上传 `.docx`（`mammoth` 本地离线解析）客户需求问卷，自动提取九维度《设计任务书》、风格色系与灯光策略、绝对底线红线（如严禁开放式厨房、卧室严禁电视、镜前忌顶射灯等）、刚需功能、专项设备清单与缺失风险项追问话术。
 - **全局红线强约束（Global Redline Lock）**：一键开启后自动将《设计任务书》与业主底线红线注入 **Code 智能体** 与 **局部重绘工作室** 的每次出图提示词，杜绝 AI 越线发挥。
 - **阶段二 · A/B/C 三案概念对比与冻结**：自动围绕需求痛点生成「基准均衡 / 极致收纳大酒柜衣帽间 / 双暗卫扩容钢琴书房」3 套取舍清晰的对比方案，支持 CAD 基准图关联与阶段签字门控冻结。
@@ -94,7 +104,7 @@ design-workbench/
 │   ├── audio/                # 内置展厅背景音乐
 │   └── inspiration/          # 内置 18 套标杆别墅成片与 1-Click 样板资产
 ├── scripts/
-│   └── qa-regression.mjs     # 零网络自动化 11 套件 QA 回归测试（含 TLA+ BFS 验证，npm test）
+│   └── qa-regression.mjs     # 零网络自动化 12 套件 QA 回归测试（含 TLA+ BFS 与 v0.6.0 Studio Toolkit，npm test）
 └── .github/workflows/ci.yml  # GitHub Actions 持续集成（typecheck + test + build）
 ```
 
@@ -118,7 +128,7 @@ npm run dev
 ### 常用工程命令
 
 ```bash
-# 运行永久自动化 QA 回归测试套件（零网络依赖，覆盖安全/导出/翻译/场景契约/多区重绘/全流程 SOP/TLA+ 形式化验证 11 大套件）
+# 运行永久自动化 QA 回归测试套件（零网络依赖，覆盖安全/导出/翻译/场景契约/多区重绘/全流程 SOP/TLA+ 形式化验证/v0.6.0 效率套件 12 大套件）
 npm test
 
 # 全仓 TypeScript 严格类型检查
@@ -149,12 +159,13 @@ node scripts/verify-draftseal.mjs
 
 ## 自动化 QA 回归测试与 CI
 
-本仓库内置零网络依赖的自动化 11 套件回归测试 [`scripts/qa-regression.mjs`](scripts/qa-regression.mjs)（`npm test`），并在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中配置了每次 `push` / `pull_request` 到 `main` 的全自动流水线（`ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci` → `npm run typecheck` → `npm run test` → `npm run build`）：
+本仓库内置零网络依赖的自动化 12 套件回归测试 [`scripts/qa-regression.mjs`](scripts/qa-regression.mjs)（`npm test`），并在 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 中配置了每次 `push` / `pull_request` 到 `main` 的全自动流水线（`ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci` → `npm run typecheck` → `npm run test` → `npm run build`）：
 
 - **SSRF & 文件头安全回归**：验证 18 个高危 SSRF 向量（含 `[::ffff:127.0.0.1]`、`::1`、`169.254.169.254`、`10.0.0.1`、`http://`、`:8443`）、PNG/JPEG/WebP/SVG vs `.txt` Magic Bytes 识别，以及本机存在 `ffmpeg` 时的实时 WebP→PNG 无损转码。
 - **商业交付物契约回归**：验证 PPTX 双主题/横竖图原始纵横比/异常面积归一化/中文标题零 `undefined`；验证 Excel 六表互校结构、`=SUM`/`=IF`/`=ROUND` 与跨表三件套互校公式联动且零 `_bom_cache` 残留；验证 HTML 提案协议图内联与 `.txt` 拦截；验证 720° VR 全景零 `.innerHTML`、完整字符转义、热点坐标钳位及 Node VM 无 WebGL 2D 降级零异常执行。
 - **核心引擎与全流程 SOP 回归**：验证 BOM 空间归类优先级、中文开源素材检索 5 次重复翻译幂等性、`WorkspaceManager` 参数化场景保存 / Patch 提交与位图资产 ID 冲突拦截、`inpaintEngine` 多区分色（`A 红 / B 蓝 / C 绿`）局部重绘指令编排，以及 **Suite 10 全流程 SOP**（客户问卷解析与红线提取、A/B/C 三案取舍生成、五段式商业 PPTX XML 内容、6 表含任务书水电点位 Excel 互校、A4 SOP 手册零 CDN/XSS 转义与 `≥ 3` 变更复盘预警）。
 - **Suite 11 · TLA+ 形式化状态机验证与实时并发证明**：校验 [`specs/DesignWorkbench_Model.tla`](specs/DesignWorkbench_Model.tla) 11 项安全不变量声明，运行 5 大状态机全空间 BFS 穷举验证（`5,083` 状态、**0 违规**），并在真实 `WorkspaceManager` 上实测 `TLA-01`（`saveScene` `rev 1 → 1(幂等) → 2 → 3(自动递增)` + 过期版本拦截）与 `TLA-02`（3 路并发 `importFilesIfMissingByName` 磁盘严格仅落盘 1 份，零 TOCTOU 重复）。
+- **Suite 12 · v0.6.0 Studio Toolkit 效率套件回归**：验证微信手机互动问卷与审图批注包零 CDN / 零 `.innerHTML` / XSS 转义 / 内联脚本可编译与 Magic Bytes 拦截、`[DW_INTAKE_V1]` 与 `[DW_REVIEW_V1]`（含越界坐标钳位）无损往返、12 项减配试算与 9 空间红线分镜矩阵，以及白标工作室品牌、减配公式与量房梁高预警在 PPTX / Excel / 720° VR / A4 SOP 手册四引擎中的全链路透传。
 
 ---
 

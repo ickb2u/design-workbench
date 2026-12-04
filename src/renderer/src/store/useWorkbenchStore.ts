@@ -16,6 +16,19 @@ import {
   parseQuestionnaireToBrief
 } from '../../../shared/sop/intakeParser'
 import {
+  DEFAULT_STUDIO_BRAND,
+  type BatchRoomRenderItem,
+  type BudgetTradeoffItem,
+  type ClientReviewPinFeedback,
+  type ClientReviewReceipt,
+  type SiteSurveyPin,
+  type StudioBrandProfile
+} from '../../../shared/sop/studioToolkitTypes'
+import {
+  buildBatchRoomMatrixFromBrief,
+  buildDefaultBudgetTradeoffs
+} from '../../../shared/sop/studioToolkitHelpers'
+import {
   Node,
   Edge,
   OnNodesChange,
@@ -192,6 +205,134 @@ function saveSopStateToStorage(projectId: string | undefined, sopState: ProjectS
   }
 }
 
+const STUDIO_BRAND_STORAGE_KEY = 'wb-studio-brand-v1'
+
+function loadStudioBrandFromStorage(): StudioBrandProfile {
+  try {
+    if (typeof localStorage === 'undefined') return { ...DEFAULT_STUDIO_BRAND }
+    const raw = localStorage.getItem(STUDIO_BRAND_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_STUDIO_BRAND }
+    const parsed = JSON.parse(raw) as Partial<StudioBrandProfile> | null
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_STUDIO_BRAND }
+    return {
+      ...DEFAULT_STUDIO_BRAND,
+      ...parsed,
+      defaultTheme: parsed.defaultTheme === 'ivory' ? 'ivory' : 'obsidian'
+    }
+  } catch {
+    return { ...DEFAULT_STUDIO_BRAND }
+  }
+}
+
+function saveStudioBrandToStorage(brand: StudioBrandProfile): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(STUDIO_BRAND_STORAGE_KEY, JSON.stringify(brand))
+  } catch {
+    // ignore storage quota / private-mode errors
+  }
+}
+
+interface PersistedProjectToolkit {
+  siteSurveyPins: SiteSurveyPin[]
+  siteSurveyPlanUrl: string | null
+  budgetTradeoffs: BudgetTradeoffItem[]
+  targetBudgetWan: number
+  batchRoomMatrix: BatchRoomRenderItem[]
+  clientReviewPinsByAsset: Record<string, ClientReviewPinFeedback[]>
+  clientReviewStatusByAsset: Record<string, 'approved' | 'revise' | 'pending'>
+}
+
+function getToolkitStorageKey(projectId?: string): string {
+  return `wb-toolkit-v1-${projectId || 'default'}`
+}
+
+function createDefaultProjectToolkit(sopState: ProjectSopState): PersistedProjectToolkit {
+  return {
+    siteSurveyPins: [],
+    siteSurveyPlanUrl: null,
+    budgetTradeoffs: buildDefaultBudgetTradeoffs(sopState.brief, sopState.brief?.areaM2),
+    targetBudgetWan: sopState.brief?.budgetWan || 45,
+    batchRoomMatrix: buildBatchRoomMatrixFromBrief(sopState.brief),
+    clientReviewPinsByAsset: {},
+    clientReviewStatusByAsset: {}
+  }
+}
+
+function loadProjectToolkitFromStorage(
+  projectId: string | undefined,
+  sopState: ProjectSopState
+): PersistedProjectToolkit {
+  const defaults = createDefaultProjectToolkit(sopState)
+  try {
+    if (typeof localStorage === 'undefined') return defaults
+    const raw = localStorage.getItem(getToolkitStorageKey(projectId))
+    if (!raw) return defaults
+    const parsed = JSON.parse(raw) as Partial<PersistedProjectToolkit> | null
+    if (!parsed || typeof parsed !== 'object') return defaults
+    const rawTarget = parsed.targetBudgetWan
+    const targetBudgetWan =
+      typeof rawTarget === 'number' && Number.isFinite(rawTarget) && rawTarget > 0
+        ? rawTarget
+        : defaults.targetBudgetWan
+    const rawBatch = Array.isArray(parsed.batchRoomMatrix)
+      ? parsed.batchRoomMatrix.map((item) =>
+          item.status === 'running' ? { ...item, status: 'idle' as const } : item
+        )
+      : defaults.batchRoomMatrix
+    return {
+      siteSurveyPins: Array.isArray(parsed.siteSurveyPins) ? parsed.siteSurveyPins : [],
+      siteSurveyPlanUrl:
+        typeof parsed.siteSurveyPlanUrl === 'string' && parsed.siteSurveyPlanUrl.trim()
+          ? parsed.siteSurveyPlanUrl
+          : null,
+      budgetTradeoffs: Array.isArray(parsed.budgetTradeoffs)
+        ? parsed.budgetTradeoffs
+        : defaults.budgetTradeoffs,
+      targetBudgetWan,
+      batchRoomMatrix: rawBatch,
+      clientReviewPinsByAsset:
+        parsed.clientReviewPinsByAsset &&
+        typeof parsed.clientReviewPinsByAsset === 'object' &&
+        !Array.isArray(parsed.clientReviewPinsByAsset)
+          ? parsed.clientReviewPinsByAsset
+          : {},
+      clientReviewStatusByAsset:
+        parsed.clientReviewStatusByAsset &&
+        typeof parsed.clientReviewStatusByAsset === 'object' &&
+        !Array.isArray(parsed.clientReviewStatusByAsset)
+          ? parsed.clientReviewStatusByAsset
+          : {}
+    }
+  } catch {
+    return defaults
+  }
+}
+
+function saveProjectToolkitToStorage(
+  projectId: string | undefined,
+  toolkit: PersistedProjectToolkit
+): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(getToolkitStorageKey(projectId), JSON.stringify(toolkit))
+  } catch {
+    // ignore storage quota / private-mode errors
+  }
+}
+
+function pickToolkitSlice(state: PersistedProjectToolkit): PersistedProjectToolkit {
+  return {
+    siteSurveyPins: state.siteSurveyPins,
+    siteSurveyPlanUrl: state.siteSurveyPlanUrl,
+    budgetTradeoffs: state.budgetTradeoffs,
+    targetBudgetWan: state.targetBudgetWan,
+    batchRoomMatrix: state.batchRoomMatrix,
+    clientReviewPinsByAsset: state.clientReviewPinsByAsset,
+    clientReviewStatusByAsset: state.clientReviewStatusByAsset
+  }
+}
+
 const INITIAL_NODES: Node[] = [
   {
     id: 'node-input-1',
@@ -315,12 +456,40 @@ interface WorkbenchState {
 
   /** 客户交付中心弹窗状态（统一由 store 托管以配合 Studio3DModal 弹层仲裁） */
   deliveryModalOpen: boolean
+  /** 空间物料情绪板工坊弹窗状态 */
+  moodboardModalOpen: boolean
   /** 全流程设计师 SOP 工作台弹窗与持久化状态 */
   sopModalOpen: boolean
   sopState: ProjectSopState
 
+  /** 全局白标工作室品牌信息（持久化于 localStorage wb-studio-brand-v1） */
+  brandProfile: StudioBrandProfile
+  /** 按项目隔离持久化的 v0.6.0 Studio Toolkit 状态 */
+  siteSurveyPins: SiteSurveyPin[]
+  siteSurveyPlanUrl: string | null
+  budgetTradeoffs: BudgetTradeoffItem[]
+  targetBudgetWan: number
+  batchRoomMatrix: BatchRoomRenderItem[]
+  clientReviewPinsByAsset: Record<string, ClientReviewPinFeedback[]>
+  clientReviewStatusByAsset: Record<string, 'approved' | 'revise' | 'pending'>
+
   setDeliveryModalOpen: (open: boolean) => void
+  setMoodboardModalOpen: (open: boolean) => void
   setSopModalOpen: (open: boolean) => void
+  updateBrandProfile: (patch: Partial<StudioBrandProfile>) => void
+  resetBrandProfile: () => void
+  setSiteSurveyPlanUrl: (url: string | null) => void
+  addSiteSurveyPin: (pin: Omit<SiteSurveyPin, 'id' | 'code' | 'createdAt'>) => void
+  deleteSiteSurveyPin: (id: string) => void
+  setTargetBudgetWan: (wan: number) => void
+  toggleBudgetTradeoff: (id: string) => void
+  addCustomBudgetTradeoff: (item: Omit<BudgetTradeoffItem, 'id'>) => void
+  deleteBudgetTradeoff: (id: string) => void
+  resetBudgetTradeoffsFromBrief: () => void
+  setBatchRoomMatrix: (items: BatchRoomRenderItem[]) => void
+  updateBatchRoomItem: (id: string, patch: Partial<BatchRoomRenderItem>) => void
+  regenerateBatchRoomMatrixFromBrief: () => void
+  hydrateClientReviewStatuses: (receipt: ClientReviewReceipt) => { matchedCount: number; pinCount: number }
   setSopState: (updater: ProjectSopState | ((prev: ProjectSopState) => ProjectSopState)) => void
   parseAndSaveQuestionnaire: (rawText: string) => DesignBriefIR
   setEnforceRedlinesGlobally: (enforce: boolean) => void
@@ -444,6 +613,8 @@ function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
           : node
       })
     : useStarterCanvas && canvas === null ? INITIAL_NODES : []
+  const sopState = loadSopStateFromStorage(project.projectId)
+  const toolkit = loadProjectToolkitFromStorage(project.projectId, sopState)
   return {
     projectName: project.projectName,
     projectDir: project.projectDir,
@@ -456,8 +627,10 @@ function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
     inpaintModal: { open: false },
     compareLightbox: { open: false },
     deliveryModalOpen: false,
+    moodboardModalOpen: false,
     sopModalOpen: false,
-    sopState: loadSopStateFromStorage(project.projectId),
+    sopState,
+    ...toolkit,
     activeTaskId: null,
     inFlightAgentTaskIds: [],
     liveProgressEvents: [],
@@ -469,6 +642,9 @@ function restoreProject(snapshot: ProjectSnapshot, useStarterCanvas = false) {
     pendingCodePrompt: ''
   }
 }
+
+const INITIAL_SOP_STATE = loadSopStateFromStorage(undefined)
+const INITIAL_TOOLKIT_STATE = loadProjectToolkitFromStorage(undefined, INITIAL_SOP_STATE)
 
 export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   projectName: 'DefaultProject',
@@ -528,11 +704,298 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
   })(),
   toasts: [],
   deliveryModalOpen: false,
+  moodboardModalOpen: false,
   sopModalOpen: false,
-  sopState: loadSopStateFromStorage(undefined),
+  sopState: INITIAL_SOP_STATE,
+  brandProfile: loadStudioBrandFromStorage(),
+  ...INITIAL_TOOLKIT_STATE,
 
   setDeliveryModalOpen: (open) => set({ deliveryModalOpen: open }),
+  setMoodboardModalOpen: (open) => set({ moodboardModalOpen: open }),
   setSopModalOpen: (open) => set({ sopModalOpen: open }),
+
+  updateBrandProfile: (patch) => {
+    set((s) => {
+      const merged: StudioBrandProfile = {
+        ...s.brandProfile,
+        ...patch
+      }
+      if ('logoDataUrl' in patch && !patch.logoDataUrl) {
+        delete merged.logoDataUrl
+      }
+      if ('qrCodeDataUrl' in patch && !patch.qrCodeDataUrl) {
+        delete merged.qrCodeDataUrl
+      }
+      merged.defaultTheme = merged.defaultTheme === 'ivory' ? 'ivory' : 'obsidian'
+      saveStudioBrandToStorage(merged)
+      return { brandProfile: merged }
+    })
+  },
+
+  resetBrandProfile: () => {
+    const next: StudioBrandProfile = { ...DEFAULT_STUDIO_BRAND }
+    saveStudioBrandToStorage(next)
+    set({ brandProfile: next })
+  },
+
+  setSiteSurveyPlanUrl: (url) => {
+    const projectId = get().projectSession?.projectId
+    const cleaned = url && url.trim() ? url.trim() : null
+    set((s) => {
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        siteSurveyPlanUrl: cleaned
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { siteSurveyPlanUrl: cleaned }
+    })
+  },
+
+  addSiteSurveyPin: (pin) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      let maxNum = 0
+      for (const existing of s.siteSurveyPins) {
+        const m = existing.code.match(/^S(\d+)$/i)
+        if (m) {
+          const n = Number(m[1])
+          if (Number.isFinite(n) && n > maxNum) maxNum = n
+        }
+      }
+      const nextNum = maxNum + 1
+      const nextPin: SiteSurveyPin = {
+        ...pin,
+        id: `survey_${Date.now()}_${nextNum}_${Math.random().toString(36).slice(2, 6)}`,
+        code: `S${nextNum}`,
+        createdAt: new Date().toISOString()
+      }
+      const nextPins = [...s.siteSurveyPins, nextPin]
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        siteSurveyPins: nextPins
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { siteSurveyPins: nextPins }
+    })
+  },
+
+  deleteSiteSurveyPin: (id) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextPins = s.siteSurveyPins.filter((p) => p.id !== id)
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        siteSurveyPins: nextPins
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { siteSurveyPins: nextPins }
+    })
+  },
+
+  setTargetBudgetWan: (wan) => {
+    const projectId = get().projectSession?.projectId
+    const sanitized =
+      typeof wan === 'number' && Number.isFinite(wan) && wan > 0
+        ? Math.max(1, Math.min(10000, Math.round(wan * 10) / 10))
+        : 45
+    set((s) => {
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        targetBudgetWan: sanitized
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { targetBudgetWan: sanitized }
+    })
+  },
+
+  toggleBudgetTradeoff: (id) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextTradeoffs = s.budgetTradeoffs.map((item) =>
+        item.id === id ? { ...item, applied: !item.applied } : item
+      )
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        budgetTradeoffs: nextTradeoffs
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { budgetTradeoffs: nextTradeoffs }
+    })
+  },
+
+  addCustomBudgetTradeoff: (item) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextItem: BudgetTradeoffItem = {
+        ...item,
+        id: `tradeoff_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        deltaCny: Number.isFinite(Number(item.deltaCny)) ? Math.round(Number(item.deltaCny)) : 0
+      }
+      const nextTradeoffs = [...s.budgetTradeoffs, nextItem]
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        budgetTradeoffs: nextTradeoffs
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { budgetTradeoffs: nextTradeoffs }
+    })
+  },
+
+  deleteBudgetTradeoff: (id) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextTradeoffs = s.budgetTradeoffs.filter((item) => item.id !== id)
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        budgetTradeoffs: nextTradeoffs
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { budgetTradeoffs: nextTradeoffs }
+    })
+  },
+
+  resetBudgetTradeoffsFromBrief: () => {
+    const { projectSession, sopState } = get()
+    const projectId = projectSession?.projectId
+    const nextTradeoffs = buildDefaultBudgetTradeoffs(sopState.brief, sopState.brief?.areaM2)
+    const nextTarget = sopState.brief?.budgetWan || 45
+    set((s) => {
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        budgetTradeoffs: nextTradeoffs,
+        targetBudgetWan: nextTarget
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return {
+        budgetTradeoffs: nextTradeoffs,
+        targetBudgetWan: nextTarget
+      }
+    })
+  },
+
+  setBatchRoomMatrix: (items) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        batchRoomMatrix: items
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { batchRoomMatrix: items }
+    })
+  },
+
+  updateBatchRoomItem: (id, patch) => {
+    const projectId = get().projectSession?.projectId
+    set((s) => {
+      const nextMatrix = s.batchRoomMatrix.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      )
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        batchRoomMatrix: nextMatrix
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { batchRoomMatrix: nextMatrix }
+    })
+  },
+
+  regenerateBatchRoomMatrixFromBrief: () => {
+    const { projectSession, sopState } = get()
+    const projectId = projectSession?.projectId
+    const nextMatrix = buildBatchRoomMatrixFromBrief(sopState.brief)
+    set((s) => {
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        batchRoomMatrix: nextMatrix
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      return { batchRoomMatrix: nextMatrix }
+    })
+  },
+
+  hydrateClientReviewStatuses: (receipt) => {
+    const state = get()
+    const projectId = state.projectSession?.projectId
+    const previewRenderAssets = state.assets.filter(
+      (a) => Boolean(a.previewUrl) && (a.category === 'renders' || /\.(png|jpe?g|webp)$/i.test(a.name))
+    )
+    const renderAssets =
+      previewRenderAssets.length > 0
+        ? previewRenderAssets
+        : state.assets.filter((a) => a.category === 'renders' || /\.(png|jpe?g|webp)$/i.test(a.name))
+    const normalize = (str: string) => str.replace(/\.[^.]+$/, '').trim().toLowerCase()
+
+    const nextPinsByAsset: Record<string, ClientReviewPinFeedback[]> = {
+      ...state.clientReviewPinsByAsset
+    }
+    const nextStatusByAsset: Record<string, 'approved' | 'revise' | 'pending'> = {
+      ...state.clientReviewStatusByAsset
+    }
+    const nextAssetStatuses: Record<string, 'draft' | 'candidate' | 'approved'> = {
+      ...state.assetStatuses
+    }
+
+    let matchedCount = 0
+    let pinCount = 0
+    let assetStatusesChanged = false
+
+    for (const item of receipt.items) {
+      const normTitle = normalize(item.title)
+      const rawTitle = item.title.trim().toLowerCase()
+      let matched = renderAssets.find(
+        (a) => normalize(a.name) === normTitle || a.name.trim().toLowerCase() === rawTitle
+      )
+      if (!matched && Number.isInteger(item.index) && item.index >= 0 && item.index < renderAssets.length) {
+        matched = renderAssets[item.index]
+      }
+      if (!matched) continue
+
+      matchedCount += 1
+      nextStatusByAsset[matched.id] = item.status
+      if (item.status === 'approved') {
+        nextAssetStatuses[matched.id] = 'approved'
+        assetStatusesChanged = true
+      } else if (item.status === 'revise') {
+        nextAssetStatuses[matched.id] = 'draft'
+        assetStatusesChanged = true
+      }
+
+      if (item.pins.length > 0) {
+        nextPinsByAsset[matched.id] = item.pins.map((p) => ({
+          xPct: p.xPct,
+          yPct: p.yPct,
+          note: p.note
+        }))
+        pinCount += item.pins.length
+      } else {
+        delete nextPinsByAsset[matched.id]
+      }
+    }
+
+    set((s) => {
+      const nextToolkit: PersistedProjectToolkit = {
+        ...pickToolkitSlice(s),
+        clientReviewPinsByAsset: nextPinsByAsset,
+        clientReviewStatusByAsset: nextStatusByAsset
+      }
+      saveProjectToolkitToStorage(projectId, nextToolkit)
+      if (assetStatusesChanged) {
+        try {
+          localStorage.setItem('dw_asset_statuses', JSON.stringify(nextAssetStatuses))
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return {
+        clientReviewPinsByAsset: nextPinsByAsset,
+        clientReviewStatusByAsset: nextStatusByAsset,
+        ...(assetStatusesChanged ? { assetStatuses: nextAssetStatuses } : {})
+      }
+    })
+
+    return { matchedCount, pinCount }
+  },
 
   setSopState: (updater) => {
     const projectId = get().projectSession?.projectId
@@ -570,6 +1033,38 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => ({
         ? prev.digitalHumanScript
         : buildHomeownerDialogueScript(brief)
     }))
+    const st = get()
+    const hasCustomOrAppliedTradeoffs = st.budgetTradeoffs.some(
+      (item) => item.applied || item.id.startsWith('tradeoff_custom_')
+    )
+    const hasRenderedBatchShots = st.batchRoomMatrix.some(
+      (item) => item.status !== 'idle' || Boolean(item.previewUrl)
+    )
+    if (!hasCustomOrAppliedTradeoffs || !hasRenderedBatchShots) {
+      const projectId = st.projectSession?.projectId
+      set((s) => {
+        const nextTradeoffs = hasCustomOrAppliedTradeoffs
+          ? s.budgetTradeoffs
+          : buildDefaultBudgetTradeoffs(brief, brief.areaM2)
+        const nextTarget =
+          !hasCustomOrAppliedTradeoffs && brief.budgetWan ? brief.budgetWan : s.targetBudgetWan
+        const nextBatch = hasRenderedBatchShots
+          ? s.batchRoomMatrix
+          : buildBatchRoomMatrixFromBrief(brief)
+        const nextToolkit: PersistedProjectToolkit = {
+          ...pickToolkitSlice(s),
+          budgetTradeoffs: nextTradeoffs,
+          targetBudgetWan: nextTarget,
+          batchRoomMatrix: nextBatch
+        }
+        saveProjectToolkitToStorage(projectId, nextToolkit)
+        return {
+          budgetTradeoffs: nextTradeoffs,
+          targetBudgetWan: nextTarget,
+          batchRoomMatrix: nextBatch
+        }
+      })
+    }
     return brief
   },
 

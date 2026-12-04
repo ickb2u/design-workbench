@@ -5,6 +5,20 @@ All notable changes to **Design Workbench（造境工作台）** are documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-04
+
+### Added
+- **v0.6.0 Studio Toolkit — Daily Signing, White-Label Branding & Delivery Efficiency Suite**:
+  - **White-Label Studio Brand Profile (`StudioBrandProfile`)**: Configure studio name, tagline, lead designer, contact phone, WeChat ID, studio logo, WeChat QR code, and default theme (`obsidian` / `ivory`) once in Settings and automatically inject your studio identity into every client deliverable (5-part PPTX, 6-sheet Excel, 720° VR Panorama, A4 SOP Manual, Mobile Questionnaire, and Client Review Pack).
+  - **1080P CMF Material Moodboard Studio (`MoodboardModal`)**: Visual layout composer combining color palette swatches, architectural CMF textures, fixture/furniture inspirations, lighting specs, and studio branding into crisp 1920×1080 PNG presentation boards saved directly into workspace assets, with 1-click quick launch from Stage 2 of the SOP Workbench.
+  - **Mobile Client Interactive Questionnaire & `[DW_INTAKE_V1]` Lossless Receipt (`clientQuestionnaireBuilder.ts`)**: Generate zero-CDN, XSS-safe, mobile-first HTML questionnaires branded with studio logo & QR code for WeChat sharing; clients tap style/color/redline/equipment pills and copy a `[DW_INTAKE_V1]...[/DW_INTAKE_V1]` receipt that pastes into SOP Stage 1 for 100% lossless parsing into `DesignBriefIR`.
+  - **Mobile Client Render Review & Pin-Annotation Loop (`clientReviewPackBuilder.ts`)**: Export zero-CDN, XSS-safe mobile review packs where homeowners approve/request revisions and drop `(xPct, yPct)` pin annotations directly on renders, returning a `[DW_REVIEW_V1]...[/DW_REVIEW_V1]` receipt parsed safely with finite coordinate clamping (`0..100`) back into the workspace.
+  - **Stage 1 Site Survey Photo & Beam/Pipe Pinboard (`DesignerSopModal.tsx`)**: Drop numbered site survey pins (`S1`, `S2`, ...) directly onto uploaded or project floorplans with category (`强弱电箱` / `给排水立管` / `梁底/顶面标高` / `承重墙/柱` / `空调/新风孔位` / `门窗洞口尺寸`), net/beam heights (`< 2400mm` low-beam warning badges), compressed field photos (`≤ 480px`), 1-click sync of lowest beam clearance & MEP constraints into `DesignBriefIR`, and Section `1.5` inclusion in the printable A4 SOP Manual — strictly respecting Stage 1 frozen read-only locks.
+  - **Stage 2 Interactive Budget Trade-Off Simulator (`DesignerSopModal.tsx`)**: Dynamic 12-item residential cost-saving lever pool (`buildDefaultBudgetTradeoffs`) scaled by area and brief, live telemetry comparing baseline vs adjusted cost against the homeowner's target budget redline, category filtering, custom trade-off/upgrade items, and automatic propagation into **6-Sheet Excel Sheet 1 (with live `SUM` adjustment formulas)** and **5-Part Proposal PPTX trade-off slides** — strictly respecting Stage 2 frozen read-only locks.
+  - **Stage 3 Whole-House Brief-Driven Multi-Room Batch Render Matrix (`DesignerSopModal.tsx`)**: Automatically builds an 8–9 room tailored shot matrix (`buildBatchRoomMatrixFromBrief`) locked to homeowner redlines (closed kitchen, no bedroom TV, mirror light strip, etc.) and Style Bible, with editable per-room prompts, single-room dispatch, cancelable monotonic queue control, and 1-click structured batch dispatch to the Code Agent.
+- **QA Regression Expansion (12/12 Suites)**:
+  - Added **Suite 12: `Studio Toolkit v0.6.0`** in `scripts/qa-regression.mjs`, deterministically verifying zero-CDN/XSS-escaped/compilable mobile questionnaires, lossless `[DW_INTAKE_V1]` intake roundtrips, client review packs (Magic Bytes `.txt` rejection + `[DW_REVIEW_V1]` coordinate clamping), 12-item budget trade-offs, 9-room brief-driven matrices, and white-label brand + trade-off + site-survey propagation across PPTX, Excel (`ExcelJS` live `SUM` formulas), 720° VR Panorama, and A4 SOP Report.
+
 ## [0.5.0] - 2026-12-03
 
 ### Added

@@ -9,6 +9,14 @@ import {
   type ProjectSopState,
   type SopStageId
 } from '../../shared/sop/designerSopTypes'
+import {
+  DEFAULT_STUDIO_BRAND,
+  SITE_SURVEY_CATEGORY_LABELS,
+  type BudgetTradeoffItem,
+  type SiteSurveyPin,
+  type StudioBrandProfile
+} from '../../shared/sop/studioToolkitTypes'
+import { detectImageMimeFromMagic } from '../security/safeHttpsImageFetch'
 
 function escapeHtml(text: string): string {
   return String(text ?? '')
@@ -17,6 +25,24 @@ function escapeHtml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;')
+    .replace(/\u2028/g, '&#8232;')
+    .replace(/\u2029/g, '&#8233;')
+}
+
+function sanitizeImageDataUrl(raw?: string): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  const match = trimmed.match(/^data:image\/[a-z0-9+.-]+;base64,([A-Za-z0-9+/=\s]+)$/i)
+  if (!match || !match[1]) return ''
+  try {
+    const buf = Buffer.from(match[1].replace(/\s+/g, ''), 'base64')
+    if (buf.length === 0 || buf.length > 8 * 1024 * 1024) return ''
+    const mime = detectImageMimeFromMagic(buf)
+    if (!mime) return ''
+    return `data:${mime};base64,${buf.toString('base64')}`
+  } catch {
+    return ''
+  }
 }
 
 function safeFileName(raw: string): string {
@@ -55,8 +81,136 @@ function renderStageGateBadge(sopState: ProjectSopState, stageId: SopStageId): s
   </div>`
 }
 
-function renderBriefSection(brief: DesignBriefIR | null, sopState: ProjectSopState): string {
+function renderSiteSurveyBlock(siteSurveyPins?: SiteSurveyPin[]): string {
+  const pins = Array.isArray(siteSurveyPins) ? siteSurveyPins : []
+  if (pins.length === 0) {
+    return `<div class="sub-block avoid-break">
+      <h3>1.5 现场量房勘察与梁位/管井点位记录</h3>
+      <div class="info-note">尚未录入现场量房点位，可在「设计 SOP → 阶段一 → 现场量房钉板」中标注。</div>
+    </div>`
+  }
+
+  const beamHeights = pins
+    .map((p) => p.beamHeightMm)
+    .filter((h): h is number => typeof h === 'number' && Number.isFinite(h) && h > 0)
+  const minBeamMm = beamHeights.length > 0 ? Math.min(...beamHeights) : null
+
+  const beamWarningHtml =
+    minBeamMm !== null && minBeamMm < 2400
+      ? `<div class="redline-box avoid-break">
+          <div class="redline-title">⚠ 梁底净高预警：实测最低梁底标高 ${minBeamMm} mm（低于 2400 mm 标准净高红线）</div>
+          <div style="color:#7a1b1b;font-size:11px">请于深化吊顶、中央空调内机隐藏、新风过梁及通顶定制柜复尺前重点复核该梁位避让与局部跌级方案，避免现场压抑或返工。</div>
+        </div>`
+      : ''
+
+  return `<div class="sub-block">
+    <h3>1.5 现场量房勘察与梁位/管井点位记录（共 ${pins.length} 个实测点位）</h3>
+    ${beamWarningHtml}
+    <table class="data-table compact">
+      <thead>
+        <tr>
+          <th style="width:8%">编号</th>
+          <th style="width:14%">类型</th>
+          <th style="width:13%">所在空间</th>
+          <th style="width:17%">净高 / 梁底标高 (mm)</th>
+          <th>现场记录说明</th>
+          <th style="width:14%">现场实拍缩略图</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${pins
+          .map((pin, idx) => {
+            const code = pin.code?.trim() || `S${idx + 1}`
+            const categoryLabel = SITE_SURVEY_CATEGORY_LABELS[pin.category] || String(pin.category || '')
+            const room = pin.room?.trim() || '未标注空间'
+            const hasNet = typeof pin.netHeightMm === 'number' && Number.isFinite(pin.netHeightMm) && pin.netHeightMm > 0
+            const hasBeam = typeof pin.beamHeightMm === 'number' && Number.isFinite(pin.beamHeightMm) && pin.beamHeightMm > 0
+            const beamLow = hasBeam && (pin.beamHeightMm as number) < 2400
+            const heightParts: string[] = []
+            if (hasNet) heightParts.push(`净高 ${Math.round(pin.netHeightMm as number)}`)
+            if (hasBeam) heightParts.push(`梁底 ${Math.round(pin.beamHeightMm as number)}`)
+            const heightDisplay = heightParts.length > 0 ? heightParts.join(' / ') : '未测录'
+            const coordTag =
+              Number.isFinite(pin.xPct) && Number.isFinite(pin.yPct)
+                ? ` <span class="muted">(${Math.round(pin.xPct)}%, ${Math.round(pin.yPct)}%)</span>`
+                : ''
+            const safePhoto = sanitizeImageDataUrl(pin.photoDataUrl)
+            const photoCell = safePhoto
+              ? `<img class="survey-thumb" src="${safePhoto}" alt="${escapeHtml(code)}" />`
+              : '<span class="muted">—</span>'
+            return `<tr>
+              <td class="center"><strong>${escapeHtml(code)}</strong></td>
+              <td>${escapeHtml(categoryLabel)}</td>
+              <td>${escapeHtml(room)}</td>
+              <td class="${beamLow ? 'delta-up' : ''}">${beamLow ? `<strong>${escapeHtml(heightDisplay)} ⚠</strong>` : escapeHtml(heightDisplay)}</td>
+              <td>${escapeHtml(pin.note || '—')}${coordTag}</td>
+              <td class="center">${photoCell}</td>
+            </tr>`
+          })
+          .join('')}
+      </tbody>
+    </table>
+  </div>`
+}
+
+function renderBudgetTradeoffsBlock(budgetTradeoffs?: BudgetTradeoffItem[]): string {
+  const applied = Array.isArray(budgetTradeoffs)
+    ? budgetTradeoffs.filter((item) => Boolean(item && item.applied))
+    : []
+  if (applied.length === 0) return ''
+
+  const totalDeltaCny = applied.reduce(
+    (sum, item) => sum + (Number.isFinite(item.deltaCny) ? Math.round(item.deltaCny) : 0),
+    0
+  )
+  const deltaWanSign = totalDeltaCny > 0 ? '+' : totalDeltaCny < 0 ? '-' : ''
+  const deltaWanAbs = (Math.abs(totalDeltaCny) / 10000).toFixed(2)
+
+  return `<div class="sub-block avoid-break">
+    <h3>预算减配优化方案对照表（已采纳 ${applied.length} 项调整）</h3>
+    <table class="data-table compact">
+      <thead>
+        <tr>
+          <th style="width:7%">序号</th>
+          <th style="width:12%">类别</th>
+          <th style="width:20%">调整项</th>
+          <th>原配基准方案 → 优化替代方案</th>
+          <th style="width:15%">单次增减额</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${applied
+          .map((item, idx) => {
+            const delta = Number.isFinite(item.deltaCny) ? Math.round(item.deltaCny) : 0
+            const noteLine = item.note?.trim()
+              ? `<div class="muted" style="font-size:10px;margin-top:2px">备注：${escapeHtml(item.note.trim())}</div>`
+              : ''
+            return `<tr>
+              <td class="center muted">${String(idx + 1).padStart(2, '0')}</td>
+              <td class="center">${escapeHtml(item.category)}</td>
+              <td><strong>${escapeHtml(item.title)}</strong></td>
+              <td>${escapeHtml(item.baselineSpec)} → <strong>${escapeHtml(item.downgradeSpec)}</strong>${noteLine}</td>
+              <td class="right ${delta > 0 ? 'delta-up' : delta < 0 ? 'delta-down' : ''}"><strong>${escapeHtml(formatCny(delta))}</strong></td>
+            </tr>`
+          })
+          .join('')}
+        <tr class="tradeoff-total-row">
+          <td colspan="4"><strong>减配/增配优化净额合计（共 ${applied.length} 项生效）</strong></td>
+          <td class="right ${totalDeltaCny > 0 ? 'delta-up' : totalDeltaCny < 0 ? 'delta-down' : ''}"><strong>${escapeHtml(formatCny(totalDeltaCny))}（${deltaWanSign}${deltaWanAbs} 万元）</strong></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>`
+}
+
+function renderBriefSection(
+  brief: DesignBriefIR | null,
+  sopState: ProjectSopState,
+  siteSurveyPins?: SiteSurveyPin[],
+  leadDesigner?: string
+): string {
   const stage1 = sopState.stageConfirmations?.['stage1-brief']
+  const siteSurveyHtml = renderSiteSurveyBlock(siteSurveyPins)
 
   if (!brief) {
     return `<section class="section">
@@ -65,6 +219,7 @@ function renderBriefSection(brief: DesignBriefIR | null, sopState: ProjectSopSta
         ${renderStageGateBadge(sopState, 'stage1-brief')}
       </div>
       <div class="empty-box">尚未解析客户需求问卷。请在工作台「阶段一 · 需求定向」粘贴原始问卷并生成结构化《设计任务书》后重新导出。</div>
+      ${siteSurveyHtml}
     </section>`
   }
 
@@ -225,6 +380,7 @@ function renderBriefSection(brief: DesignBriefIR | null, sopState: ProjectSopSta
     </div>
 
     ${missingHtml}
+    ${siteSurveyHtml}
 
     <div class="sign-box avoid-break">
       <div class="sign-title">《设计任务书》双签字确认栏（签字即锁定九维度需求与底线红线）</div>
@@ -237,9 +393,9 @@ function renderBriefSection(brief: DesignBriefIR | null, sopState: ProjectSopSta
           <div class="sign-meta">日期：${stage1?.confirmed ? formatDateDisplay(stage1.confirmedAt) : '____ 年 __ 月 __ 日'}</div>
         </div>
         <div class="sign-cell">
-          <div class="sign-label">主案设计师签字：</div>
+          <div class="sign-label">主案设计师签字${leadDesigner ? `（${escapeHtml(leadDesigner)}）` : ''}：</div>
           <div class="sign-line"></div>
-          <div class="sign-meta">备注：${stage1?.note ? escapeHtml(stage1.note) : '已完整核对全部红线与缺失补问项'}</div>
+          <div class="sign-meta">备注：${stage1?.note ? escapeHtml(stage1.note) : '已完整核对全部红线、量房点位与缺失补问项'}</div>
         </div>
       </div>
     </div>
@@ -248,9 +404,11 @@ function renderBriefSection(brief: DesignBriefIR | null, sopState: ProjectSopSta
 
 function renderConceptSection(
   options: ConceptOptionItem[],
-  sopState: ProjectSopState
+  sopState: ProjectSopState,
+  budgetTradeoffs?: BudgetTradeoffItem[]
 ): string {
   const stage2 = sopState.stageConfirmations?.['stage2-concept']
+  const tradeoffsHtml = renderBudgetTradeoffsBlock(budgetTradeoffs)
   if (!options || options.length === 0) {
     return `<section class="section">
       <div class="section-head">
@@ -258,6 +416,7 @@ function renderConceptSection(
         ${renderStageGateBadge(sopState, 'stage2-concept')}
       </div>
       <div class="empty-box">尚未生成 A / B / C 概念对比方案。可在工作台「阶段二 · 概念提案」一键生成三套取舍对比方案并选定冻结。</div>
+      ${tradeoffsHtml}
     </section>`
   }
 
@@ -304,6 +463,7 @@ function renderConceptSection(
         )
         .join('')}
     </div>
+    ${tradeoffsHtml}
     <div class="sign-box avoid-break">
       <div class="sign-title">平面概念方案选定冻结签字（冻结后转入施工图深化，重大格局变更将进入变更签证流程）</div>
       <div class="sign-grid">
@@ -623,7 +783,14 @@ function renderDeliverySection(sopState: ProjectSopState): string {
  * Export an A4 print-ready, zero-CDN, 100% XSS-escaped standalone HTML Designer SOP Delivery Manual.
  */
 export function exportSopDeliveryReport(
-  request: { projectTitle: string; sopState: ProjectSopState },
+  request: {
+    projectTitle: string
+    sopState: ProjectSopState
+    brandProfile?: StudioBrandProfile
+    budgetTradeoffs?: BudgetTradeoffItem[]
+    siteSurveyPins?: SiteSurveyPin[]
+    floorplanImageUrl?: string
+  },
   projectDir: string
 ): { htmlPath: string; bytes: number } {
   const projectTitle = request.projectTitle?.trim() || '全屋空间设计方案'
@@ -632,12 +799,30 @@ export function exportSopDeliveryReport(
   const clientName = sopState.brief?.clientName || '待确认业主'
   const location = sopState.brief?.projectLocation || '待确认项目地址'
 
+  const brand: StudioBrandProfile = {
+    ...DEFAULT_STUDIO_BRAND,
+    ...(request.brandProfile || {})
+  }
+  const studioName = brand.studioName?.trim() || DEFAULT_STUDIO_BRAND.studioName
+  const studioTagline = brand.tagline?.trim() || DEFAULT_STUDIO_BRAND.tagline
+  const leadDesigner = brand.leadDesigner?.trim() || DEFAULT_STUDIO_BRAND.leadDesigner
+  const contactPhone = brand.contactPhone?.trim() || ''
+  const wechatId = brand.wechatId?.trim() || ''
+  const safeLogo = sanitizeImageDataUrl(brand.logoDataUrl)
+  const safeQr = sanitizeImageDataUrl(brand.qrCodeDataUrl)
+  const contactLine = [
+    contactPhone ? `电话：${contactPhone}` : '',
+    wechatId ? `微信：${wechatId}` : ''
+  ]
+    .filter(Boolean)
+    .join(' ｜ ')
+
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(projectTitle)} · 全案设计师 SOP 交付手册</title>
+  <title>${escapeHtml(projectTitle)} · ${escapeHtml(studioName)} · 全案设计师 SOP 交付手册</title>
   <style>
     @page {
       size: A4 portrait;
@@ -1191,6 +1376,77 @@ export function exportSopDeliveryReport(
       border-top: 1px solid #d6dbe2;
       font-size: 11px;
     }
+    .brand-head-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+    .brand-logo {
+      width: 46px;
+      height: 46px;
+      object-fit: contain;
+      border: 1px solid #d9dde3;
+      border-radius: 6px;
+      padding: 3px;
+      background: #ffffff;
+      flex-shrink: 0;
+    }
+    .survey-thumb {
+      width: 68px;
+      height: 48px;
+      object-fit: cover;
+      border-radius: 4px;
+      border: 1px solid #d6dbe2;
+      display: block;
+      margin: 0 auto;
+    }
+    .tradeoff-total-row td {
+      background: #fbf6eb !important;
+      border-top: 1.5px solid #c69f5d;
+    }
+    .brand-signoff {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border: 1px solid #d6c3a1;
+      border-radius: 6px;
+      background: #fbf9f4;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand-signoff-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: #161920;
+    }
+    .brand-signoff-sub {
+      font-size: 10.5px;
+      color: #5b6370;
+      margin-top: 3px;
+    }
+    .brand-qr-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .brand-qr-img {
+      width: 64px;
+      height: 64px;
+      object-fit: contain;
+      border: 1px solid #d6dbe2;
+      border-radius: 4px;
+      background: #ffffff;
+      padding: 2px;
+    }
+    .brand-qr-cap {
+      font-size: 9.5px;
+      color: #5b6370;
+      line-height: 1.4;
+      max-width: 72px;
+    }
     .doc-footer {
       margin-top: 18px;
       padding-top: 8px;
@@ -1226,20 +1482,24 @@ export function exportSopDeliveryReport(
 </head>
 <body>
   <div class="screen-toolbar">
-    <div class="tb-title">${escapeHtml(projectTitle)} · 全案设计师 SOP 交付手册（A4 打印随图版）</div>
+    <div class="tb-title">${escapeHtml(studioName)} · ${escapeHtml(projectTitle)} · 全案设计师 SOP 交付手册（A4 打印随图版）</div>
     <button class="print-btn" type="button" onclick="window.print()">打印 / 另存为 PDF</button>
   </div>
 
   <main class="sheet">
     <header class="doc-header">
-      <div>
-        <div class="doc-kicker">DESIGN WORKBENCH · FULL-CYCLE DESIGNER SOP MANUAL</div>
-        <h1 class="doc-title">${escapeHtml(projectTitle)} · 全案交付 SOP 手册</h1>
-        <div class="doc-sub">业主：${escapeHtml(clientName)} ｜ 项目地址：${escapeHtml(location)}</div>
+      <div class="brand-head-left">
+        ${safeLogo ? `<img class="brand-logo" src="${safeLogo}" alt="${escapeHtml(studioName)}" />` : ''}
+        <div>
+          <div class="doc-kicker">${escapeHtml(studioName)} · ${escapeHtml(studioTagline)}</div>
+          <h1 class="doc-title">${escapeHtml(projectTitle)} · 全案交付 SOP 手册</h1>
+          <div class="doc-sub">业主：${escapeHtml(clientName)} ｜ 项目地址：${escapeHtml(location)} ｜ 主案设计师：${escapeHtml(leadDesigner)}</div>
+        </div>
       </div>
       <div class="doc-meta">
-        <div>文档版本：v0.4.0 A4 随图版</div>
+        <div>文档版本：v0.6.0 A4 随图版</div>
         <div>生成日期：${escapeHtml(generatedAt)}</div>
+        ${contactLine ? `<div>${escapeHtml(contactLine)}</div>` : ''}
       </div>
     </header>
 
@@ -1254,14 +1514,34 @@ export function exportSopDeliveryReport(
       }).join('')}
     </div>
 
-    ${renderBriefSection(sopState.brief, sopState)}
-    ${renderConceptSection(sopState.conceptOptions, sopState)}
+    ${renderBriefSection(sopState.brief, sopState, request.siteSurveyPins, leadDesigner)}
+    ${renderConceptSection(sopState.conceptOptions, sopState, request.budgetTradeoffs)}
     ${renderDeepeningSection(sopState)}
     ${renderChangeOrdersSection(sopState)}
     ${renderDeliverySection(sopState)}
 
+    ${
+      contactLine || safeQr
+        ? `<div class="brand-signoff avoid-break">
+            <div>
+              <div class="brand-signoff-title">${escapeHtml(studioName)} · 主案团队签发</div>
+              <div class="brand-signoff-sub">主案设计师：${escapeHtml(leadDesigner)}${contactLine ? ` ｜ ${escapeHtml(contactLine)}` : ''}</div>
+              <div class="brand-signoff-sub">${escapeHtml(studioTagline)}</div>
+            </div>
+            ${
+              safeQr
+                ? `<div class="brand-qr-box">
+                    <img class="brand-qr-img" src="${safeQr}" alt="设计师联系二维码" />
+                    <div class="brand-qr-cap">扫码联系主案设计师对接项目</div>
+                  </div>`
+                : ''
+            }
+          </div>`
+        : ''
+    }
+
     <footer class="doc-footer">
-      <span>造境工作台 Design Workbench · 室内全案设计师 SOP 闭环交付系统</span>
+      <span>${escapeHtml(studioName)} · 主案：${escapeHtml(leadDesigner)}${contactLine ? ` ｜ ${escapeHtml(contactLine)}` : ''}</span>
       <span>本文件可离线 A4 直接打印随施工图装订归档</span>
     </footer>
   </main>

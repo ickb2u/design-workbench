@@ -6,6 +6,11 @@ import { STYLE_BIBLE_PRESETS, type StyleBiblePreset } from '../../shared/assets/
 import type { PptxDeckExportRequest, PptxDeckExportResult } from '../../shared/bridgeApi'
 import type { ConceptOptionItem, DesignBriefIR } from '../../shared/sop/designerSopTypes'
 import {
+  DEFAULT_STUDIO_BRAND,
+  type BudgetTradeoffItem,
+  type StudioBrandProfile
+} from '../../shared/sop/studioToolkitTypes'
+import {
   detectImageMimeFromMagic,
   fetchSafePublicHttpsImage,
   transcodeWebpToPngViaFfmpeg
@@ -445,11 +450,98 @@ function buildFallbackConceptOptions(areaM2: number, brief?: DesignBriefIR): Con
   ]
 }
 
+interface ResolvedBrandContext {
+  studioName: string
+  tagline: string
+  leadDesigner: string
+  contactPhone: string
+  wechatId: string
+  contactLine: string
+  footerBrandText: string
+  logoAsset: ResolvedPptxImage | null
+  qrAsset: ResolvedPptxImage | null
+  hasContactCard: boolean
+}
+
+async function resolveBrandImageDataUrl(raw?: string): Promise<ResolvedPptxImage | null> {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  const match = trimmed.match(/^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i)
+  if (!match || !match[1]) return null
+  try {
+    const buf = Buffer.from(match[1].replace(/\s+/g, ''), 'base64')
+    if (buf.length === 0 || buf.length > 10 * 1024 * 1024) return null
+    const magicMime = detectImageMimeFromMagic(buf)
+    if (!magicMime) return null
+    if (magicMime === 'image/webp') {
+      const transcoded = transcodeWebpToPngViaFfmpeg(buf)
+      if (transcoded && detectImageMimeFromMagic(transcoded) === 'image/png') {
+        const dims = parsePngOrJpegDimensions(transcoded)
+        return {
+          data: `data:image/png;base64,${transcoded.toString('base64')}`,
+          ...(dims ? { width: dims.width, height: dims.height } : {})
+        }
+      }
+      return await normalizeBufferForPptx(buf, 'image/webp')
+    }
+    if (magicMime === 'image/png' || magicMime === 'image/jpeg') {
+      return await normalizeBufferForPptx(buf, magicMime)
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function resolveBrandContext(brandProfile?: StudioBrandProfile): Promise<ResolvedBrandContext> {
+  const merged: StudioBrandProfile = {
+    ...DEFAULT_STUDIO_BRAND,
+    ...(brandProfile || {})
+  }
+  const studioName = cleanText(merged.studioName, DEFAULT_STUDIO_BRAND.studioName)
+  const tagline = cleanText(merged.tagline, DEFAULT_STUDIO_BRAND.tagline)
+  const leadDesigner = cleanText(merged.leadDesigner, DEFAULT_STUDIO_BRAND.leadDesigner)
+  const contactPhone = cleanText(merged.contactPhone)
+  const wechatId = cleanText(merged.wechatId)
+  const [logoAsset, qrAsset] = await Promise.all([
+    resolveBrandImageDataUrl(merged.logoDataUrl),
+    resolveBrandImageDataUrl(merged.qrCodeDataUrl)
+  ])
+  const contactLine = [
+    leadDesigner ? `主案：${leadDesigner}` : '',
+    contactPhone ? `电话：${contactPhone}` : '',
+    wechatId ? `微信：${wechatId}` : ''
+  ]
+    .filter(Boolean)
+    .join('  ·  ')
+  const footerBrandText = [
+    studioName,
+    leadDesigner ? `主案：${leadDesigner}` : '',
+    '原生可编辑商业提案'
+  ]
+    .filter(Boolean)
+    .join('  ·  ')
+
+  return {
+    studioName,
+    tagline,
+    leadDesigner,
+    contactPhone,
+    wechatId,
+    contactLine,
+    footerBrandText,
+    logoAsset,
+    qrAsset,
+    hasContactCard: Boolean(contactPhone || wechatId || qrAsset)
+  }
+}
+
 function addProposalFooter(
   slide: PptxGenJS.Slide,
   safeTitle: string,
   slideNum: number,
-  palette: ProposalThemePalette
+  palette: ProposalThemePalette,
+  brandFooterText?: string
 ): void {
   slide.addShape('line', {
     x: 0.65,
@@ -458,23 +550,405 @@ function addProposalFooter(
     h: 0,
     line: { color: palette.borderHex, width: 0.5 }
   })
-  slide.addText('造境工作台 Design Workbench · 五段式商业概念提案（原生可编辑）', {
-    x: 0.65,
-    y: 7.02,
-    w: 7.2,
-    h: 0.28,
-    fontSize: 8.5,
-    color: palette.mutedHex
-  })
+  slide.addText(
+    cleanText(brandFooterText, `${DEFAULT_STUDIO_BRAND.studioName}  ·  ${DEFAULT_STUDIO_BRAND.leadDesigner}  ·  原生可编辑商业提案`),
+    {
+      x: 0.65,
+      y: 7.02,
+      w: 7.4,
+      h: 0.28,
+      fontSize: 8.5,
+      color: palette.mutedHex
+    }
+  )
   slide.addText(`${safeTitle}  |  第 ${slideNum} 页`, {
-    x: 8.0,
+    x: 8.1,
     y: 7.02,
-    w: 4.68,
+    w: 4.58,
     h: 0.28,
     fontSize: 8.5,
     color: palette.mutedHex,
     align: 'right'
   })
+}
+
+function formatCnySigned(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0
+  const sign = safe > 0 ? '+' : safe < 0 ? '-' : ''
+  return `${sign}¥${Math.abs(safe).toLocaleString('zh-CN')}`
+}
+
+function addBudgetTradeoffSlide(params: {
+  pres: PptxGenJS
+  safeTitle: string
+  slideNum: number
+  areaM2: number
+  palette: ProposalThemePalette
+  brandCtx: ResolvedBrandContext
+  appliedTradeoffs: BudgetTradeoffItem[]
+  targetBudgetWan?: number
+}): void {
+  const { pres, safeTitle, slideNum, areaM2, palette, brandCtx, appliedTradeoffs, targetBudgetWan } = params
+  const s = pres.addSlide()
+  s.background = { color: palette.bgHex }
+
+  const baseCny = Math.round(areaM2 * 3800)
+  const totalDeltaCny = appliedTradeoffs.reduce(
+    (sum, item) => sum + (Number.isFinite(item.deltaCny) ? Math.round(item.deltaCny) : 0),
+    0
+  )
+  const adjustedCny = Math.max(0, baseCny + totalDeltaCny)
+  const hasTarget = typeof targetBudgetWan === 'number' && Number.isFinite(targetBudgetWan) && targetBudgetWan > 0
+  const targetCny = hasTarget ? Math.round((targetBudgetWan as number) * 10000) : 0
+  const savingGreenHex = palette.isLight ? '1F6B3B' : '4ADE80'
+
+  s.addText('BUDGET TRADE-OFF OPTIMIZATION · 预算减配与性价比优化方案', {
+    x: 0.65,
+    y: 0.36,
+    w: 11.8,
+    h: 0.26,
+    fontSize: 9.5,
+    bold: true,
+    color: palette.brassHex,
+    charSpacing: 1.3
+  })
+  s.addText(`预算减配优化对照表（Budget Trade-Off · 共采纳 ${appliedTradeoffs.length} 项）`, {
+    x: 0.65,
+    y: 0.64,
+    w: 12.0,
+    h: 0.44,
+    fontSize: 21,
+    bold: true,
+    color: palette.fgHex
+  })
+
+  // Top KPI Summary Cards
+  const kpiCards: Array<{ label: string; value: string; sub: string; accent: string }> = [
+    {
+      label: '原品质精装档估算',
+      value: `约 ¥${(baseCny / 10000).toFixed(1)} 万`,
+      sub: `按 ${areaM2} ㎡ × ¥3,800/㎡`,
+      accent: palette.fgHex
+    },
+    {
+      label: '本次减配优化净额',
+      value: formatCnySigned(totalDeltaCny),
+      sub: `折合约 ${totalDeltaCny <= 0 ? '-' : '+'}${(Math.abs(totalDeltaCny) / 10000).toFixed(2)} 万`,
+      accent: totalDeltaCny <= 0 ? savingGreenHex : palette.crimsonHex
+    },
+    {
+      label: '优化后预估总造价',
+      value: `约 ¥${(adjustedCny / 10000).toFixed(1)} 万`,
+      sub: `折合 ¥${Math.round(adjustedCny / Math.max(1, areaM2)).toLocaleString('zh-CN')} / ㎡`,
+      accent: palette.brassHex
+    }
+  ]
+  if (hasTarget) {
+    const gapCny = adjustedCny - targetCny
+    kpiCards.push({
+      label: '业主目标预算对照',
+      value: `¥${targetBudgetWan} 万`,
+      sub: gapCny <= 0 ? `已达标（结余 ¥${(Math.abs(gapCny) / 10000).toFixed(2)} 万）` : `尚超 ¥${(gapCny / 10000).toFixed(2)} 万`,
+      accent: gapCny <= 0 ? savingGreenHex : palette.crimsonHex
+    })
+  }
+
+  const gap = 0.22
+  const cardW = (12.03 - gap * (kpiCards.length - 1)) / kpiCards.length
+  kpiCards.forEach((card, idx) => {
+    const cx = 0.65 + idx * (cardW + gap)
+    s.addShape(pres.ShapeType.roundRect, {
+      x: cx,
+      y: 1.22,
+      w: cardW,
+      h: 1.04,
+      fill: { color: idx === 2 ? palette.brassSoftHex : palette.cardHex },
+      line: { color: idx === 2 ? palette.brassHex : palette.borderHex, width: idx === 2 ? 1.2 : 0.7 },
+      rectRadius: 0.06
+    })
+    s.addText(card.label, {
+      x: cx + 0.16,
+      y: 1.32,
+      w: cardW - 0.32,
+      h: 0.22,
+      fontSize: 9,
+      color: palette.mutedHex
+    })
+    s.addText(card.value, {
+      x: cx + 0.16,
+      y: 1.56,
+      w: cardW - 0.32,
+      h: 0.36,
+      fontSize: 16.5,
+      bold: true,
+      color: card.accent
+    })
+    s.addText(card.sub, {
+      x: cx + 0.16,
+      y: 1.94,
+      w: cardW - 0.32,
+      h: 0.24,
+      fontSize: 8.5,
+      color: palette.mutedHex
+    })
+  })
+
+  // Trade-off Comparison Table (cap to 7 items + aggregate overflow row if needed)
+  const displayItems = appliedTradeoffs.length <= 8 ? appliedTradeoffs : appliedTradeoffs.slice(0, 7)
+  const overflowItems = appliedTradeoffs.length > 8 ? appliedTradeoffs.slice(7) : []
+
+  const headerCells: PptxGenJS.TableCell[] = ['序号', '类别', '调整项', '原配基准方案 → 优化替代方案', '费用增减 (元)'].map(
+    (text) => ({
+      text,
+      options: {
+        fill: { color: palette.tableHeaderBgHex },
+        color: palette.tableHeaderFgHex,
+        bold: true,
+        fontSize: 9.5,
+        align: 'center',
+        valign: 'middle',
+        margin: [4, 6, 4, 6],
+        border: { type: 'solid', pt: 0.7, color: palette.borderHex }
+      }
+    })
+  )
+
+  const rows: PptxGenJS.TableRow[] = displayItems.map((item, idx) => {
+    const delta = Number.isFinite(item.deltaCny) ? Math.round(item.deltaCny) : 0
+    const rowFill = idx % 2 === 0 ? palette.cardHex : palette.subCardHex
+    const border = { type: 'solid' as const, pt: 0.5, color: palette.borderHex }
+    return [
+      {
+        text: String(idx + 1).padStart(2, '0'),
+        options: { fill: { color: rowFill }, color: palette.mutedHex, fontSize: 9, align: 'center', valign: 'middle', border }
+      },
+      {
+        text: cleanText(item.category, '主材'),
+        options: { fill: { color: rowFill }, color: palette.brassHex, bold: true, fontSize: 9, align: 'center', valign: 'middle', border }
+      },
+      {
+        text: truncateText(cleanText(item.title, '减配调整项'), 22),
+        options: { fill: { color: rowFill }, color: palette.fgHex, bold: true, fontSize: 9.2, valign: 'middle', margin: [4, 6, 4, 6], border }
+      },
+      {
+        text: truncateText(`${cleanText(item.baselineSpec)} → ${cleanText(item.downgradeSpec)}`, 54),
+        options: { fill: { color: rowFill }, color: palette.fgHex, fontSize: 8.8, valign: 'middle', margin: [4, 6, 4, 6], border }
+      },
+      {
+        text: formatCnySigned(delta),
+        options: {
+          fill: { color: rowFill },
+          color: delta <= 0 ? savingGreenHex : palette.crimsonHex,
+          bold: true,
+          fontSize: 9.5,
+          align: 'right',
+          valign: 'middle',
+          margin: [4, 6, 4, 6],
+          border
+        }
+      }
+    ]
+  })
+
+  if (overflowItems.length > 0) {
+    const overflowSum = overflowItems.reduce(
+      (acc, it) => acc + (Number.isFinite(it.deltaCny) ? Math.round(it.deltaCny) : 0),
+      0
+    )
+    const border = { type: 'solid' as const, pt: 0.5, color: palette.borderHex }
+    rows.push([
+      { text: '…', options: { fill: { color: palette.subCardHex }, color: palette.mutedHex, fontSize: 9, align: 'center', valign: 'middle', border } },
+      { text: '其余项', options: { fill: { color: palette.subCardHex }, color: palette.mutedHex, fontSize: 9, align: 'center', valign: 'middle', border } },
+      { text: `其余 ${overflowItems.length} 项优化汇总`, options: { fill: { color: palette.subCardHex }, color: palette.fgHex, bold: true, fontSize: 9, valign: 'middle', margin: [4, 6, 4, 6], border } },
+      { text: '完整清单请见配套导出的《全屋三档造价与BOM清单.xlsx》Sheet 1', options: { fill: { color: palette.subCardHex }, color: palette.mutedHex, fontSize: 8.5, valign: 'middle', margin: [4, 6, 4, 6], border } },
+      {
+        text: formatCnySigned(overflowSum),
+        options: {
+          fill: { color: palette.subCardHex },
+          color: overflowSum <= 0 ? savingGreenHex : palette.crimsonHex,
+          bold: true,
+          fontSize: 9.5,
+          align: 'right',
+          valign: 'middle',
+          margin: [4, 6, 4, 6],
+          border
+        }
+      }
+    ])
+  }
+
+  const totalBorder = { type: 'solid' as const, pt: 0.9, color: palette.brassHex }
+  rows.push([
+    { text: '合计', options: { fill: { color: palette.brassSoftHex }, color: palette.brassHex, bold: true, fontSize: 9.5, align: 'center', valign: 'middle', border: totalBorder } },
+    { text: `${appliedTradeoffs.length} 项`, options: { fill: { color: palette.brassSoftHex }, color: palette.fgHex, bold: true, fontSize: 9.5, align: 'center', valign: 'middle', border: totalBorder } },
+    { text: '预算优化净额总计', options: { fill: { color: palette.brassSoftHex }, color: palette.fgHex, bold: true, fontSize: 9.5, valign: 'middle', margin: [4, 6, 4, 6], border: totalBorder } },
+    {
+      text: `品质精装档优化后估算：约 ¥${(adjustedCny / 10000).toFixed(1)} 万（原 ¥${(baseCny / 10000).toFixed(1)} 万）`,
+      options: { fill: { color: palette.brassSoftHex }, color: palette.fgHex, bold: true, fontSize: 9.2, valign: 'middle', margin: [4, 6, 4, 6], border: totalBorder }
+    },
+    {
+      text: formatCnySigned(totalDeltaCny),
+      options: {
+        fill: { color: palette.brassSoftHex },
+        color: totalDeltaCny <= 0 ? savingGreenHex : palette.crimsonHex,
+        bold: true,
+        fontSize: 10.5,
+        align: 'right',
+        valign: 'middle',
+        margin: [4, 6, 4, 6],
+        border: totalBorder
+      }
+    }
+  ])
+
+  const rowHeight = Math.min(0.46, Math.max(0.36, 3.85 / Math.max(1, rows.length)))
+  s.addTable([headerCells, ...rows], {
+    x: 0.65,
+    y: 2.44,
+    w: 12.03,
+    colW: [0.75, 1.35, 2.55, 5.58, 1.8],
+    rowH: [0.4, ...rows.map(() => rowHeight)],
+    autoPage: false
+  })
+
+  addProposalFooter(s, safeTitle, slideNum, palette, brandCtx.footerBrandText)
+}
+
+function addBrandClosingContactSlide(params: {
+  pres: PptxGenJS
+  safeTitle: string
+  slideNum: number
+  palette: ProposalThemePalette
+  brandCtx: ResolvedBrandContext
+}): void {
+  const { pres, safeTitle, slideNum, palette, brandCtx } = params
+  const s = pres.addSlide()
+  s.background = { color: palette.bgHex }
+
+  s.addShape(pres.ShapeType.roundRect, {
+    x: 0.9,
+    y: 1.05,
+    w: 11.53,
+    h: 5.25,
+    fill: { color: palette.cardHex },
+    line: { color: palette.brassHex, width: 1.2 },
+    rectRadius: 0.1
+  })
+
+  let leftY = 1.55
+  if (brandCtx.logoAsset) {
+    const fittedLogo = fitContainBox(
+      { x: 1.45, y: 1.45, w: 1.55, h: 0.72 },
+      brandCtx.logoAsset.width,
+      brandCtx.logoAsset.height
+    )
+    s.addImage({
+      data: brandCtx.logoAsset.data,
+      x: fittedLogo.x,
+      y: fittedLogo.y,
+      w: fittedLogo.w,
+      h: fittedLogo.h
+    })
+    leftY = 2.38
+  }
+
+  const textWidth = brandCtx.qrAsset ? 6.8 : 10.2
+  s.addText('THANK YOU · 期待共筑理想居所', {
+    x: 1.45,
+    y: leftY,
+    w: textWidth,
+    h: 0.34,
+    fontSize: 10.5,
+    bold: true,
+    color: palette.brassHex,
+    charSpacing: 1.8
+  })
+  s.addText(brandCtx.studioName, {
+    x: 1.45,
+    y: leftY + 0.42,
+    w: textWidth,
+    h: 0.65,
+    fontSize: 28,
+    bold: true,
+    color: palette.fgHex
+  })
+  s.addText(truncateText(brandCtx.tagline, 60), {
+    x: 1.45,
+    y: leftY + 1.12,
+    w: textWidth,
+    h: 0.42,
+    fontSize: 11.5,
+    color: palette.mutedHex
+  })
+
+  const infoLines: Array<[string, string]> = [
+    ['当前项目', safeTitle],
+    ['主案设计师', brandCtx.leadDesigner]
+  ]
+  if (brandCtx.contactPhone) infoLines.push(['联系电话', brandCtx.contactPhone])
+  if (brandCtx.wechatId) infoLines.push(['微信对接', brandCtx.wechatId])
+
+  const infoStartY = Math.min(4.05, leftY + 1.65)
+  infoLines.forEach(([label, val], idx) => {
+    const ry = infoStartY + idx * 0.44
+    s.addText(label, { x: 1.45, y: ry, w: 1.45, h: 0.32, fontSize: 10.5, color: palette.mutedHex })
+    s.addText(truncateText(val, 40), {
+      x: 2.95,
+      y: ry,
+      w: textWidth - 1.5,
+      h: 0.32,
+      fontSize: 11.5,
+      bold: true,
+      color: palette.fgHex
+    })
+  })
+
+  if (brandCtx.qrAsset) {
+    s.addShape(pres.ShapeType.roundRect, {
+      x: 8.85,
+      y: 1.75,
+      w: 2.95,
+      h: 3.75,
+      fill: { color: palette.subCardHex },
+      line: { color: palette.borderHex, width: 0.8 },
+      rectRadius: 0.08
+    })
+    const fittedQr = fitContainBox(
+      { x: 9.15, y: 2.02, w: 2.35, h: 2.35 },
+      brandCtx.qrAsset.width,
+      brandCtx.qrAsset.height
+    )
+    s.addImage({
+      data: brandCtx.qrAsset.data,
+      x: fittedQr.x,
+      y: fittedQr.y,
+      w: fittedQr.w,
+      h: fittedQr.h
+    })
+    s.addText('扫码添加主案微信', {
+      x: 8.95,
+      y: 4.58,
+      w: 2.75,
+      h: 0.32,
+      fontSize: 11,
+      bold: true,
+      color: palette.brassHex,
+      align: 'center'
+    })
+    if (brandCtx.wechatId || brandCtx.contactPhone) {
+      s.addText(truncateText(brandCtx.wechatId || brandCtx.contactPhone, 24), {
+        x: 8.95,
+        y: 4.92,
+        w: 2.75,
+        h: 0.28,
+        fontSize: 9.5,
+        color: palette.mutedHex,
+        align: 'center'
+      })
+    }
+  }
+
+  addProposalFooter(s, safeTitle, slideNum, palette, brandCtx.footerBrandText)
 }
 
 async function buildFivePartCommercialProposalSlides(params: {
@@ -484,10 +958,23 @@ async function buildFivePartCommercialProposalSlides(params: {
   areaM2: number
   styleBible: StyleBiblePreset
   palette: ProposalThemePalette
+  brandCtx: ResolvedBrandContext
+  appliedTradeoffs: BudgetTradeoffItem[]
   resolvedRenders: ResolvedRenderSlideItem[]
   resolveProtocolBytes?: (url: string) => Promise<{ bytes: Uint8Array; mimeType: string } | null>
 }): Promise<number> {
-  const { pres, request, safeTitle, areaM2, styleBible, palette, resolvedRenders, resolveProtocolBytes } = params
+  const {
+    pres,
+    request,
+    safeTitle,
+    areaM2,
+    styleBible,
+    palette,
+    brandCtx,
+    appliedTradeoffs,
+    resolvedRenders,
+    resolveProtocolBytes
+  } = params
   const brief = request.brief
   const conceptOptions =
     Array.isArray(request.conceptOptions) && request.conceptOptions.length > 0
@@ -624,6 +1111,57 @@ async function buildFivePartCommercialProposalSlides(params: {
       })
     }
 
+    // 顶部白标工作室品牌识别区（可选嵌入 Logo）
+    if (brandCtx.logoAsset) {
+      const fittedLogo = fitContainBox(
+        { x: 0.65, y: 0.36, w: 1.25, h: 0.54 },
+        brandCtx.logoAsset.width,
+        brandCtx.logoAsset.height
+      )
+      s.addImage({
+        data: brandCtx.logoAsset.data,
+        x: fittedLogo.x,
+        y: fittedLogo.y,
+        w: fittedLogo.w,
+        h: fittedLogo.h
+      })
+      s.addText(truncateText(brandCtx.studioName, 24), {
+        x: 2.02,
+        y: 0.38,
+        w: 3.55,
+        h: 0.28,
+        fontSize: 12,
+        bold: true,
+        color: palette.fgHex
+      })
+      s.addText(truncateText(brandCtx.tagline, 36), {
+        x: 2.02,
+        y: 0.66,
+        w: 3.55,
+        h: 0.24,
+        fontSize: 8,
+        color: palette.mutedHex
+      })
+    } else {
+      s.addText(truncateText(brandCtx.studioName, 30), {
+        x: 0.65,
+        y: 0.4,
+        w: 4.9,
+        h: 0.28,
+        fontSize: 12.5,
+        bold: true,
+        color: palette.fgHex
+      })
+      s.addText(truncateText(brandCtx.tagline, 46), {
+        x: 0.65,
+        y: 0.68,
+        w: 4.9,
+        h: 0.24,
+        fontSize: 8.2,
+        color: palette.mutedHex
+      })
+    }
+
     s.addShape(pres.ShapeType.rect, { x: 0.65, y: 1.05, w: 0.7, h: 0.06, fill: { color: palette.brassHex } })
     s.addText('FIVE-PART COMMERCIAL CONCEPT PROPOSAL · 商业概念提案', {
       x: 0.65,
@@ -663,10 +1201,16 @@ async function buildFivePartCommercialProposalSlides(params: {
       ['面积与户型', `约 ${areaM2} ㎡  ·  ${layoutLabel}`],
       ['设计风格', styleDisplayName],
       [
-        '预算与日期',
-        brief?.budgetWan !== undefined && Number.isFinite(brief.budgetWan)
-          ? `概预算约 ${brief.budgetWan} 万  ·  ${proposalDate}`
-          : proposalDate
+        '主案与日期',
+        [
+          brandCtx.leadDesigner ? `主案 ${brandCtx.leadDesigner}` : '',
+          brief?.budgetWan !== undefined && Number.isFinite(brief.budgetWan)
+            ? `预算约 ${brief.budgetWan} 万`
+            : '',
+          proposalDate
+        ]
+          .filter(Boolean)
+          .join('  ·  ')
       ]
     ]
     metaRows.forEach(([k, v], idx) => {
@@ -690,11 +1234,12 @@ async function buildFivePartCommercialProposalSlides(params: {
       })
     })
 
-    s.addText('Generated by 造境工作台 · 原生可编辑 PowerPoint 商业提案', {
+    const coverFooterLine = [brandCtx.studioName, brandCtx.contactLine].filter(Boolean).join('  ｜  ')
+    s.addText(truncateText(coverFooterLine, 70), {
       x: 0.65,
-      y: 6.95,
-      w: 5.0,
-      h: 0.28,
+      y: 6.92,
+      w: 5.05,
+      h: 0.32,
       fontSize: 8.5,
       color: palette.mutedHex
     })
@@ -900,7 +1445,7 @@ async function buildFivePartCommercialProposalSlides(params: {
       })
     }
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   }
 
   // -------------------------------------------------------------------------
@@ -1152,7 +1697,7 @@ async function buildFivePartCommercialProposalSlides(params: {
       }
     )
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   }
 
   // -------------------------------------------------------------------------
@@ -1312,7 +1857,7 @@ async function buildFivePartCommercialProposalSlides(params: {
       autoPage: false
     })
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   }
 
   // -------------------------------------------------------------------------
@@ -1465,7 +2010,7 @@ async function buildFivePartCommercialProposalSlides(params: {
       })
     }
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   }
 
   // -------------------------------------------------------------------------
@@ -1684,7 +2229,24 @@ async function buildFivePartCommercialProposalSlides(params: {
       }
     )
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
+  }
+
+  // -------------------------------------------------------------------------
+  // 条件页 — 预算减配优化对照表（Budget Trade-Off Simulator）
+  // -------------------------------------------------------------------------
+  if (appliedTradeoffs.length > 0) {
+    slideCount++
+    addBudgetTradeoffSlide({
+      pres,
+      safeTitle,
+      slideNum: slideCount,
+      areaM2,
+      palette,
+      brandCtx,
+      appliedTradeoffs,
+      targetBudgetWan: request.targetBudgetWan ?? brief?.budgetWan
+    })
   }
 
   // -------------------------------------------------------------------------
@@ -1793,7 +2355,7 @@ async function buildFivePartCommercialProposalSlides(params: {
       valign: 'top'
     })
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   })
 
   // -------------------------------------------------------------------------
@@ -1983,7 +2545,21 @@ async function buildFivePartCommercialProposalSlides(params: {
       }
     )
 
-    addProposalFooter(s, safeTitle, slideCount, palette)
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
+  }
+
+  // -------------------------------------------------------------------------
+  // 条件尾页 — 白标工作室联系卡片与微信二维码
+  // -------------------------------------------------------------------------
+  if (brandCtx.hasContactCard) {
+    slideCount++
+    addBrandClosingContactSlide({
+      pres,
+      safeTitle,
+      slideNum: slideCount,
+      palette,
+      brandCtx
+    })
   }
 
   return slideCount
@@ -2000,11 +2576,15 @@ export async function exportEditablePptxDeck(
   }
 ): Promise<PptxDeckExportResult> {
   const safeTitle = request.projectTitle?.trim() || '全屋空间设计概念提案'
+  const brandCtx = await resolveBrandContext(request.brandProfile)
+  const appliedTradeoffs: BudgetTradeoffItem[] = Array.isArray(request.budgetTradeoffs)
+    ? request.budgetTradeoffs.filter((t) => Boolean(t && t.applied))
+    : []
 
   const pres = new PptxGenJS()
   pres.layout = 'LAYOUT_WIDE' // 13.333 x 7.5 in (16:9)
-  pres.author = '造境工作台 · Design Workbench'
-  pres.company = 'Design Workbench Studio'
+  pres.author = brandCtx.leadDesigner ? `${brandCtx.studioName} · ${brandCtx.leadDesigner}` : brandCtx.studioName
+  pres.company = brandCtx.studioName
   pres.title = safeTitle
 
   const isLight = request.theme === 'ivory'
@@ -2014,6 +2594,22 @@ export async function exportEditablePptxDeck(
   const mutedHex = isLight ? '6A6D75' : '9DA3AE'
   const brassHex = isLight ? '8A6520' : 'C8A45E'
   const borderHex = isLight ? 'E2DDD2' : '2D303A'
+  const palette: ProposalThemePalette = {
+    isLight,
+    bgHex,
+    cardHex,
+    subCardHex: isLight ? 'F1EDE4' : '22252E',
+    fgHex,
+    mutedHex,
+    brassHex,
+    brassSoftHex: isLight ? 'F4EBD6' : '2A2418',
+    borderHex,
+    crimsonHex: isLight ? 'B91C1C' : 'F87171',
+    crimsonBgHex: isLight ? 'FEF2F2' : '271519',
+    crimsonBorderHex: isLight ? 'DC2626' : '991B1B',
+    tableHeaderBgHex: isLight ? '23262E' : '262A35',
+    tableHeaderFgHex: 'F6F2E9'
+  }
 
   const rawArea = request.areaM2 !== undefined ? request.areaM2 : request.brief?.areaM2
   const areaM2 = normalizeAreaM2(rawArea)
@@ -2043,23 +2639,6 @@ export async function exportEditablePptxDeck(
       (Boolean(request.brief) || (Array.isArray(request.conceptOptions) && request.conceptOptions.length > 0)))
 
   if (useFivePartProposal) {
-    const palette: ProposalThemePalette = {
-      isLight,
-      bgHex,
-      cardHex,
-      subCardHex: isLight ? 'F1EDE4' : '22252E',
-      fgHex,
-      mutedHex,
-      brassHex,
-      brassSoftHex: isLight ? 'F4EBD6' : '2A2418',
-      borderHex,
-      crimsonHex: isLight ? 'B91C1C' : 'F87171',
-      crimsonBgHex: isLight ? 'FEF2F2' : '271519',
-      crimsonBorderHex: isLight ? 'DC2626' : '991B1B',
-      tableHeaderBgHex: isLight ? '23262E' : '262A35',
-      tableHeaderFgHex: 'F6F2E9'
-    }
-
     const slideCount = await buildFivePartCommercialProposalSlides({
       pres,
       request,
@@ -2067,6 +2646,8 @@ export async function exportEditablePptxDeck(
       areaM2,
       styleBible,
       palette,
+      brandCtx,
+      appliedTradeoffs,
       resolvedRenders,
       resolveProtocolBytes: options?.resolveProtocolBytes
     })
@@ -2127,6 +2708,57 @@ export async function exportEditablePptxDeck(
       })
     }
 
+    // 顶部白标工作室品牌识别区（可选嵌入 Logo）
+    if (brandCtx.logoAsset) {
+      const fittedLogo = fitContainBox(
+        { x: 0.7, y: 0.42, w: 1.25, h: 0.56 },
+        brandCtx.logoAsset.width,
+        brandCtx.logoAsset.height
+      )
+      s.addImage({
+        data: brandCtx.logoAsset.data,
+        x: fittedLogo.x,
+        y: fittedLogo.y,
+        w: fittedLogo.w,
+        h: fittedLogo.h
+      })
+      s.addText(truncateText(brandCtx.studioName, 24), {
+        x: 2.08,
+        y: 0.44,
+        w: 3.45,
+        h: 0.28,
+        fontSize: 12.5,
+        bold: true,
+        color: fgHex
+      })
+      s.addText(truncateText(brandCtx.tagline, 36), {
+        x: 2.08,
+        y: 0.74,
+        w: 3.45,
+        h: 0.24,
+        fontSize: 8.2,
+        color: mutedHex
+      })
+    } else {
+      s.addText(truncateText(brandCtx.studioName, 30), {
+        x: 0.7,
+        y: 0.46,
+        w: 4.8,
+        h: 0.3,
+        fontSize: 13,
+        bold: true,
+        color: fgHex
+      })
+      s.addText(truncateText(brandCtx.tagline, 46), {
+        x: 0.7,
+        y: 0.78,
+        w: 4.8,
+        h: 0.24,
+        fontSize: 8.5,
+        color: mutedHex
+      })
+    }
+
     s.addShape(pres.ShapeType.rect, { x: 0.7, y: 1.25, w: 0.65, h: 0.06, fill: { color: brassHex } })
     s.addText('ARCHITECTURAL CONCEPT PROPOSAL · 全案设计提案', {
       x: 0.7,
@@ -2164,22 +2796,23 @@ export async function exportEditablePptxDeck(
     const metaRows = [
       ['设计风格体系', styleBible.nameZh],
       ['预估套内面积', `${areaM2} ㎡`],
-      ['空间效果图数量', `${resolvedRenders.length} 视角方案`],
-      ['提案日期', new Date().toISOString().slice(0, 10)]
+      ['主案设计师', brandCtx.leadDesigner],
+      ['空间与日期', `${resolvedRenders.length} 视角  ·  ${new Date().toISOString().slice(0, 10)}`]
     ]
     metaRows.forEach(([k, v], idx) => {
       const y = 4.6 + idx * 0.46
       s.addText(k, { x: 0.7, y, w: 1.6, h: 0.35, fontSize: 10, color: mutedHex })
-      s.addText(v, { x: 2.35, y, w: 3.1, h: 0.35, fontSize: 11, bold: true, color: fgHex })
+      s.addText(truncateText(v, 30), { x: 2.35, y, w: 3.1, h: 0.35, fontSize: 11, bold: true, color: fgHex })
       s.addShape(pres.ShapeType.line, { x: 0.7, y: y + 0.36, w: 4.6, h: 0, line: { color: borderHex, width: 0.5 } })
     })
 
-    s.addText('Generated by 造境工作台 · 原生可编辑 PowerPoint 汇报稿', {
+    const galleryCoverFooter = [brandCtx.studioName, brandCtx.contactLine].filter(Boolean).join('  ｜  ')
+    s.addText(truncateText(galleryCoverFooter, 68), {
       x: 0.7,
       y: 6.85,
-      w: 4.8,
+      w: 4.85,
       h: 0.3,
-      fontSize: 9,
+      fontSize: 8.8,
       color: mutedHex
     })
   }
@@ -2270,6 +2903,8 @@ export async function exportEditablePptxDeck(
       s.addText(label, { x: x + 0.18, y: y + 0.1, w: w - 0.36, h: 0.24, fontSize: 10, bold: true, color: brassHex })
       s.addText(val, { x: x + 0.18, y: y + 0.36, w: w - 0.36, h: 0.34, fontSize: 11, color: fgHex })
     })
+
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   }
 
   // -------------------------------------------------------------------------
@@ -2374,15 +3009,7 @@ export async function exportEditablePptxDeck(
       valign: 'top'
     })
 
-    s.addText(`${safeTitle}  |  页码 ${slideCount}`, {
-      x: 0.65,
-      y: 6.9,
-      w: 12.0,
-      h: 0.28,
-      fontSize: 9,
-      color: mutedHex,
-      align: 'right'
-    })
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
   })
 
   // -------------------------------------------------------------------------
@@ -2443,42 +3070,130 @@ export async function exportEditablePptxDeck(
       const isRec = i === 1
       s.addShape(pres.ShapeType.roundRect, {
         x,
-        y: 1.65,
+        y: 1.55,
         w: 3.8,
-        h: 3.3,
+        h: 3.25,
         fill: { color: cardHex },
         line: { color: isRec ? brassHex : borderHex, width: isRec ? 1.8 : 0.8 },
         rectRadius: 0.08
       })
-      s.addText(tier.name, { x: x + 0.22, y: 1.9, w: 3.35, h: 0.38, fontSize: 15, bold: true, color: isRec ? brassHex : fgHex })
-      s.addText(tier.total, { x: x + 0.22, y: 2.38, w: 3.35, h: 0.55, fontSize: 26, bold: true, color: fgHex })
-      s.addText(`折合综合单价 ${tier.unit}`, { x: x + 0.22, y: 2.98, w: 3.35, h: 0.3, fontSize: 10.5, color: brassHex })
-      s.addText(tier.desc, { x: x + 0.22, y: 3.4, w: 3.35, h: 1.3, fontSize: 10.5, color: mutedHex, valign: 'top' })
+      s.addText(tier.name, { x: x + 0.22, y: 1.78, w: 3.35, h: 0.36, fontSize: 15, bold: true, color: isRec ? brassHex : fgHex })
+      s.addText(tier.total, { x: x + 0.22, y: 2.24, w: 3.35, h: 0.52, fontSize: 26, bold: true, color: fgHex })
+      s.addText(`折合综合单价 ${tier.unit}`, { x: x + 0.22, y: 2.82, w: 3.35, h: 0.28, fontSize: 10.5, color: brassHex })
+      s.addText(tier.desc, { x: x + 0.22, y: 3.22, w: 3.35, h: 1.35, fontSize: 10.5, color: mutedHex, valign: 'top' })
     })
 
     s.addText(
       '注：详细分项单价、12区家具 BOM 尺寸及水电点位表请见配套导出的《全屋三档造价与BOM清单.xlsx》；本 PPT 全部文字、色板与图片均可在 PowerPoint / Keynote / WPS 中自由二次编辑。',
       {
         x: 0.7,
-        y: 5.35,
+        y: 4.95,
         w: 11.9,
-        h: 0.7,
-        fontSize: 10.5,
+        h: 0.48,
+        fontSize: 9.8,
         color: mutedHex
       }
     )
 
-    s.addText('THANK YOU · 期待共筑理想居所', {
-      x: 0.7,
-      y: 6.45,
-      w: 11.9,
-      h: 0.45,
-      fontSize: 14,
-      bold: true,
-      color: brassHex,
-      align: 'center',
-      charSpacing: 2.0
+    if (appliedTradeoffs.length === 0 && brandCtx.hasContactCard) {
+      // 在画廊模式尾页下方嵌入精致白标联系名片与二维码
+      s.addShape(pres.ShapeType.roundRect, {
+        x: 0.7,
+        y: 5.52,
+        w: 11.9,
+        h: 1.28,
+        fill: { color: cardHex },
+        line: { color: brassHex, width: 1.1 },
+        rectRadius: 0.08
+      })
+      const cardTextW = brandCtx.qrAsset ? 9.8 : 11.4
+      s.addText(`${brandCtx.studioName}  ·  THANK YOU · 期待共筑理想居所`, {
+        x: 0.96,
+        y: 5.66,
+        w: cardTextW,
+        h: 0.34,
+        fontSize: 13,
+        bold: true,
+        color: brassHex
+      })
+      const contactDetail = [
+        brandCtx.leadDesigner ? `主案设计师：${brandCtx.leadDesigner}` : '',
+        brandCtx.contactPhone ? `联系电话：${brandCtx.contactPhone}` : '',
+        brandCtx.wechatId ? `微信对接：${brandCtx.wechatId}` : ''
+      ]
+        .filter(Boolean)
+        .join('   ｜   ')
+      s.addText(truncateText(contactDetail || brandCtx.tagline, 90), {
+        x: 0.96,
+        y: 6.06,
+        w: cardTextW,
+        h: 0.28,
+        fontSize: 10.5,
+        bold: true,
+        color: fgHex
+      })
+      s.addText(truncateText(brandCtx.tagline, 80), {
+        x: 0.96,
+        y: 6.38,
+        w: cardTextW,
+        h: 0.26,
+        fontSize: 9,
+        color: mutedHex
+      })
+      if (brandCtx.qrAsset) {
+        const fittedQr = fitContainBox(
+          { x: 11.35, y: 5.64, w: 1.04, h: 1.04 },
+          brandCtx.qrAsset.width,
+          brandCtx.qrAsset.height
+        )
+        s.addImage({
+          data: brandCtx.qrAsset.data,
+          x: fittedQr.x,
+          y: fittedQr.y,
+          w: fittedQr.w,
+          h: fittedQr.h
+        })
+      }
+    } else {
+      s.addText(`${brandCtx.studioName}  ·  THANK YOU · 期待共筑理想居所`, {
+        x: 0.7,
+        y: 6.18,
+        w: 11.9,
+        h: 0.45,
+        fontSize: 14,
+        bold: true,
+        color: brassHex,
+        align: 'center',
+        charSpacing: 1.6
+      })
+    }
+
+    addProposalFooter(s, safeTitle, slideCount, palette, brandCtx.footerBrandText)
+  }
+
+  // 条件页 — 预算减配优化对照表（Budget Trade-Off Simulator）
+  if (appliedTradeoffs.length > 0) {
+    slideCount++
+    addBudgetTradeoffSlide({
+      pres,
+      safeTitle,
+      slideNum: slideCount,
+      areaM2,
+      palette,
+      brandCtx,
+      appliedTradeoffs,
+      targetBudgetWan: request.targetBudgetWan ?? request.brief?.budgetWan
     })
+    if (brandCtx.hasContactCard) {
+      slideCount++
+      addBrandClosingContactSlide({
+        pres,
+        safeTitle,
+        slideNum: slideCount,
+        palette,
+        brandCtx
+      })
+    }
   }
 
   const outDir = join(projectDir, 'presentations')

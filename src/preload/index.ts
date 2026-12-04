@@ -58,7 +58,10 @@ const api: WorkbenchBridgeApi = {
     resolveOpenAssetImage: (remoteUrl) => ipcRenderer.invoke('assets:resolveOpenAssetImage', remoteUrl),
     listInspirationGallery: () => ipcRenderer.invoke('assets:listInspirationGallery'),
     saveToInspirationGallery: (request) => ipcRenderer.invoke('assets:saveToInspirationGallery', request),
-    revealInFinder: (filePath) => ipcRenderer.invoke('workspace:revealInFinder', filePath)
+    revealInFinder: (filePath) => ipcRenderer.invoke('workspace:revealInFinder', filePath),
+    exportClientQuestionnaire: (request) => ipcRenderer.invoke('workspace:exportClientQuestionnaire', request),
+    exportClientReviewPack: (request) => ipcRenderer.invoke('workspace:exportClientReviewPack', request),
+    saveDataUrlAsset: (request) => ipcRenderer.invoke('workspace:saveDataUrlAsset', request)
   },
   gateway: {
     getConfig: () => ipcRenderer.invoke('gateway:getConfig'),
