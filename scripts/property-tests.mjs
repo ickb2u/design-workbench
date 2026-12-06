@@ -625,7 +625,8 @@ async function main() {
       furnitureCatalogMod,
       furnitureMeshMod,
       authStoreMod,
-      workbenchStoreMod
+      workbenchStoreMod,
+      rasterDataUrlMod
     ] = await Promise.all([
       bundleTsModule(bundleDir, 'src/main/security/safeHttpsImageFetch.ts', 'safeHttpsImageFetch'),
       bundleTsModule(bundleDir, 'src/main/presentation/htmlDeckBuilder.ts', 'htmlDeckBuilder'),
@@ -657,7 +658,8 @@ async function main() {
       bundleTsModule(bundleDir, 'src/renderer/src/components/studio3d/furnitureCatalog.ts', 'furnitureCatalog'),
       bundleTsModule(bundleDir, 'src/renderer/src/components/studio3d/furnitureMeshBuilder.ts', 'furnitureMeshBuilder'),
       bundleTsModule(bundleDir, 'src/renderer/src/store/useAuthStore.ts', 'useAuthStore'),
-      bundleTsModule(bundleDir, 'src/renderer/src/store/useWorkbenchStore.ts', 'useWorkbenchStore')
+      bundleTsModule(bundleDir, 'src/renderer/src/store/useWorkbenchStore.ts', 'useWorkbenchStore'),
+      bundleTsModule(bundleDir, 'src/shared/security/rasterDataUrl.ts', 'rasterDataUrl')
     ])
 
     const sampleBrief = intakeMod.parseQuestionnaireToBrief(sopTypesMod.SAMPLE_LIGHT_FRENCH_QUESTIONNAIRE)
@@ -3630,6 +3632,57 @@ async function main() {
             extraTrials: totalStates,
             detail: `Cross-project isolation OK + 8-machine BFS 0 violations across all 25 TLA+ invariants (${totalStates} states)`
           }
+        }
+      },
+
+      // =====================================================================
+      // P41 (Ablation Failure Modes F2/F3): Isomorphic Raster Data URL Guard
+      // =====================================================================
+      {
+        name: 'P41 [Ablation F2/F3] Isomorphic validateRasterImageDataUrl (Size Cap, MIME Allowlist, Magic Bytes & Non-String)',
+        fn: async ({ seed: s }) => {
+          const { validateRasterImageDataUrl } = rasterDataUrlMod
+          const pngB64 = pngSquare.toString('base64')
+          const jpgB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]).toString('base64')
+          const gifB64 = Buffer.from('GIF89a\x01\x00\x01\x00\x00\x00\x00;', 'latin1').toString('base64')
+          const webpB64 = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4c]).toString('base64')
+          const validSamples = [
+            [`data:image/png;base64,${pngB64}`, 'image/png'],
+            [`data:image/jpeg;base64,${jpgB64}`, 'image/jpeg'],
+            [`data:image/gif;base64,${gifB64}`, 'image/gif'],
+            [`data:image/webp;base64,${webpB64}`, 'image/webp'],
+          ]
+          for (const [u, exp] of validSamples) {
+            const r = validateRasterImageDataUrl(u)
+            assert.equal(r.ok, true, `Valid raster rejected: ${u.slice(0, 30)}`)
+            assert.equal(r.mime, exp)
+          }
+          // Oversized pre-decode cap rejection without OOM
+          const over = `data:image/png;base64,${pngB64}${'A'.repeat(2048)}`
+          assert.equal(validateRasterImageDataUrl(over, 512).ok, false, 'Oversized payload must be rejected')
+
+          // Adversarial invalid samples (100 randomized trials)
+          const badGen = arb.choose(
+            arb.oneOf(null, undefined, 0, 123, true, {}, []),
+            arb.oneOf(
+              `data:image/svg+xml;base64,${Buffer.from(SVG_XSS_PAYLOAD).toString('base64')}`,
+              'data:image/svg+xml;utf8,<svg onload=alert(1)/>',
+              `data:image/tiff;base64,${pngB64}`,
+              `data:image/bmp;base64,${pngB64}`,
+              `data:image/png;base64,${Buffer.from('<html><script>alert(1)</script></html>').toString('base64')}`,
+              'data:image/png;base64,not===valid==base64',
+              'javascript:alert(1)',
+              ''
+            ),
+            arb.map(arb.adversarialString(), (txt) => `data:image/png;base64,${Buffer.from(txt).toString('base64')}`)
+          )
+          await forall(
+            'P41.invalidRasterDataUrlRejected',
+            badGen,
+            (payload) => validateRasterImageDataUrl(payload).ok === false,
+            { runs: 100, seed: s + 4100 }
+          )
+          return '4 raster formats + 512B pre-decode cap + 100 adversarial SVG/non-string/forged payloads verified'
         }
       }
     ]

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Zero-dependency Policy-as-Code & Architecture Linter for Design Workbench.
- * Rules: L1..L7 (skills schema, cross-refs, dead paths, Apple/4-skin CSS, IPC/XSS/Esc, stale drift/CI, video/retry contracts).
+ * Rules: L1..L9 (skills schema, cross-refs, dead paths, Apple/4-skin CSS, IPC/XSS/Esc, stale drift/CI, video/retry, strict session IPC, shared rasterDataUrl & pruned docs).
  * Usage: node scripts/repo-lint.mjs [--strict-docs]
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -258,7 +258,6 @@ function checkL3() {
   const mdFiles = walkFiles('.', { exts: ['.md'] }).filter((abs) => {
     const rel = relative(ROOT, abs).replace(/\\/g, '/')
     if (rel === 'CHANGELOG.md' || rel.startsWith('docs/manual/')) return false
-    if (!STRICT_DOCS && (rel === 'docs/STEP2_SYNC_MEETING.md' || rel === 'docs/USER_GUIDE.md')) return false
     return true
   })
 
@@ -510,6 +509,58 @@ function checkL7() {
 }
 
 // ============================================================================
+// L8 · Strict Session Requirement on workspace: IPC Handlers (Ablation F1)
+// ============================================================================
+function checkL8() {
+  const mainIdxPath = resolve(ROOT, 'src/main/index.ts')
+  if (!existsSync(mainIdxPath)) return
+  const txt = readFileSync(mainIdxPath, 'utf8')
+  const LEGACY_OPT_SESSION = new Set([
+    'workspace:exportClientQuestionnaire',
+    'workspace:exportClientReviewPack',
+  ])
+  const handleRe = /ipcMain\.handle\(\s*['"](workspace:[^'"]+)['"][\s\S]*?(?=\n\s*ipcMain\.handle\(|\n\})/g
+  for (const m of txt.matchAll(handleRe)) {
+    const channel = m[1]
+    const body = m[0]
+    if (/withVerifiedProject\s*\([^,]+,\s*false\b/.test(body) && !LEGACY_OPT_SESSION.has(channel)) {
+      addViolation(
+        'L8',
+        'src/main/index.ts',
+        `IPC handler "${channel}" uses withVerifiedProject(..., false) — new workspace IPC must enforce requireSession = true (Ablation F1)`,
+        lineNumberAt(txt, m.index)
+      )
+    }
+  }
+}
+
+// ============================================================================
+// L9 · Isomorphic Raster Data URL Discipline in src/shared/ (Ablation F2/F3)
+// ============================================================================
+function checkL9() {
+  for (const abs of walkFiles('src/shared', { exts: ['.ts', '.tsx'] })) {
+    const rel = relative(ROOT, abs).replace(/\\/g, '/')
+    if (rel === 'src/shared/security/rasterDataUrl.ts') continue
+    const lines = readFileSync(abs, 'utf8').split(/\r?\n/)
+    lines.forEach((line, idx) => {
+      if (/\batob\s*\(/.test(line)) {
+        addViolation(
+          'L9',
+          abs,
+          'Forbidden `atob()` in src/shared/ — use isomorphic `src/shared/security/rasterDataUrl.ts` (Ablation F2/F3)',
+          idx + 1
+        )
+      }
+    })
+  }
+  for (const staleDoc of ['docs/STEP2_SYNC_MEETING.md', 'docs/USER_GUIDE.md']) {
+    if (existsSync(resolve(ROOT, staleDoc))) {
+      addViolation('L9', staleDoc, `Pruned low-signal doc "${staleDoc}" must not be re-introduced (failed pre-registered ablation)`)
+    }
+  }
+}
+
+// ============================================================================
 // Execute All Rules
 // ============================================================================
 const t0 = performance.now()
@@ -520,10 +571,12 @@ checkL4()
 checkL5()
 checkL6()
 checkL7()
+checkL8()
+checkL9()
 const elapsedMs = Math.round(performance.now() - t0)
 
 if (violations.length === 0) {
-  console.log(`✅ repo-lint PASSED (L1–L7 · ${validSkillIds.size} runtime skills · 0 violations · ${elapsedMs}ms${STRICT_DOCS ? ' · --strict-docs' : ''})`)
+  console.log(`✅ repo-lint PASSED (L1–L9 · ${validSkillIds.size} runtime skills · 0 violations · ${elapsedMs}ms)`)
   process.exit(0)
 }
 
