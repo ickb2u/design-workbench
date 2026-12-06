@@ -2,30 +2,13 @@ export type UserRole = 'admin' | 'designer' | 'trial'
 export type UserStatus = 'active' | 'disabled'
 
 export interface UserAccount {
-  id: string
-  username: string
-  displayName: string
-  role: UserRole
-  status: UserStatus
-  /** 分配生图/建模积分额度（-1 代表管理员无限额度） */
-  quotaCredits: number
-  usedCredits: number
-  /** 可选：体验账号到期时间 ISO 字符串 */
-  expiresAt?: string
-  passwordHash: string
-  createdAt: string
-  lastLoginAt?: string
+  id: string; username: string; displayName: string; role: UserRole; status: UserStatus
+  quotaCredits: number; usedCredits: number; expiresAt?: string; passwordHash: string; createdAt: string; lastLoginAt?: string
 }
 
 export type PublicUser = Omit<UserAccount, 'passwordHash'>
+export interface AuthSession { token: string; user: PublicUser; loggedInAt: string }
 
-export interface AuthSession {
-  token: string
-  user: PublicUser
-  loggedInAt: string
-}
-
-/** 轻量跨环境确定性口令摘要（前端离线 + Node 通用，避免明文落盘） */
 export function hashPasswordSync(username: string, password: string): string {
   const input = `zaojing-v1::${username.trim().toLowerCase()}::${password}`
   let h1 = 0xdeadbeef ^ input.length

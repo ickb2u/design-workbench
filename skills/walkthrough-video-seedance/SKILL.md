@@ -1,5 +1,6 @@
 ---
-name: walkthrough-video-seedance
+id: walkthrough-video-seedance
+name: 房主第一视角全屋动态漫游视频
 description: 房主第一视角全屋动态漫游视频生成与交付技能。基于平面图一笔画动线 + 小云雀 pippit-tool-cli（Seedance 2.5 / 2.5 Flash / 2.0 Fast VIP 首尾帧原生接口）+ 本地 FFmpeg 无缝拼接与实时动态户型小地图（PIP Minimap），自动输出 1080P 高清版、≤14MB 微信直发版与剪映可编辑草稿。
 triggers:
   - 房主视角

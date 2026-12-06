@@ -1,6 +1,19 @@
 ---
-name: anti-cg-gi-refinement
+id: anti-cg-gi-refinement
+name: 反 CG / 色彩渗透（GI）精修
 description: 成品图反 CG / 色彩渗透（GI）结构锁定精修技能：强制锁死墙体门窗与家具体量不变，专除塑料感、假玻璃与过净 HDR，增强接触阴影与漫反射色彩渗透。
+triggers:
+  - 反CG
+  - 反 CG
+  - 色彩渗透
+  - 去除塑料感
+  - GI精修
+  - anti-cg
+stages:
+  - 锁定墙体门窗、吊顶造型与家具体量零形变
+  - 清除塑料高光、死板玻璃与过净 HDR 平光
+  - 补强接触阴影（AO）与墙地色彩渗透（GI）
+  - 保持窗外自然透景并输出真实摄影级成图
 ---
 
 # 成品效果图反 CG / 色彩渗透（GI）精修技能

@@ -9,7 +9,10 @@
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
+    "lint:repo": "node scripts/repo-lint.mjs",
     "test": "node scripts/qa-regression.mjs",
+    "test:props": "node scripts/property-tests.mjs",
+    "test:all": "npm run typecheck && npm run lint:repo && npm test && npm run test:props",
     "pack:mac": "npm run build && electron-builder --mac",
     "pack:win": "npm run build && electron-builder --win",
     "pack:all": "npm run build && electron-builder --mac --win"

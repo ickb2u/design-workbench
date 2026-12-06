@@ -32,11 +32,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: npm ci
 
-      - name: TypeScript typecheck
-        run: npm run typecheck
-
-      - name: Run automated QA regression suite
-        run: npm run test
+      - name: Run full verification gate (typecheck, repo-lint, QA, PBT)
+        run: npm run test:all
 
       - name: Production Electron-Vite build
         run: npm run build
