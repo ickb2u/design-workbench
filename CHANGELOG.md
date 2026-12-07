@@ -5,6 +5,21 @@ All notable changes to **Design Workbench（造境工作台）** are documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-07
+
+### Changed — 55% Lossless Codebase Compression & Velocity Hardening
+- **54.4% Source Compression (`src/`: `60,767 L → 27,729 L`)**: Deleted 32 legacy one-off milestone scripts (`-12,314 L`), 5 unreachable dead `src/` modules, and dead exports; extracted shared presentation, CLI/image, UI helper, and `ModalShell` kits while preserving all **55 / 55 `ipcMain.handle`** channels (`out/main/index.js`: `674.58 kB → 552.46 kB`).
+- **Empirically Pruned Agent-Facing Prose (`-93.6%` non-runtime docs)**: Conducted a pre-registered 3×3 isolated blinded ablation (`M(B)=97.0` vs `M(A)=96.0` & `M(C)=94.0–95.0`, `-5` median turns, `0/9` leakage). Deleted stale `docs/STEP2_SYNC_MEETING.md`, `docs/USER_GUIDE.md`, `.agent/rules/auto-open-video-output.md`, and mislocated `skills/apple-design-engineering/SKILL.md`; slimmed `README.md` (`21 KB → 2.6 KB`); retained minimal `AGENTS.md` (`1,248 B`) + validated `docs/DELIVERY_UI_BRIEF.md` (`1,028 B`).
+
+### Added — Formal Invariants (25), Shrinking PBT (55 Suites) & Policy-as-Code (`L1–L9`)
+- **25 Formal TLA+ Safety Invariants (`specs/DesignWorkbench_Model.tla`, `SM1`–`SM9`)**: Expanded from 11 to 25 formal safety invariants with exhaustive 8-machine BFS verification (`3,334` states, 0 violations).
+- **Zero-Dependency Shrinking Property-Based Testing Engine (`scripts/lib/pbt.mjs`, `scripts/property-tests.mjs`)**: Converted all historical bug families into **41 shrinking property suites (`P01–P41`) + 14 formal invariant suites (`INV-12–25`)** (`7,860+` randomized trials & BFS states per seed).
+- **Executable Policy-as-Code Linter (`scripts/repo-lint.mjs`, `npm run lint:repo`)**: Enforces 9 rule families (`L1–L9`) covering runtime skill frontmatter schema, dead Markdown paths & `AGENTS.md <= 1,300 B`, 4-skin CSS discipline, strict `withVerifiedProject(s, true)` IPC session verification (`L8`), and isomorphic `src/shared/security/rasterDataUrl.ts` usage (`L9`).
+- **Isomorphic Raster Data URL Guard (`src/shared/security/rasterDataUrl.ts`)**: Shared zero-dependency 16-byte prefix decoder with pre-decode 20 MB cap, strict PNG/JPEG/WebP/GIF MIME allowlist, and magic-byte validation (`P41`).
+
+### Fixed — 17 Implicit-Invariant Counterexamples (`CE-01`–`CE-17`)
+- Eliminated duplicate `Escape` double-close in `DesignerSopModal` / `Studio3DModal` / `IntegratedWorkflowModal` (`TLA-12`); clamped negative Excel adjusted budgets (`MAX(0, ...)`) and propagated dynamic `Sheet1!B4` formulas across Sheets 1/2/5/6 (`TLA-13/14`); escaped embedded `[/DW_*]` receipt markers, strict `clampPct(null) -> 50`, and raster-only anti-SVG XSS across all 5 HTML builders (`TLA-15/16/17`); enforced session-bound export IPC (`TLA-18`); closed DXF 35–260 mm T-junction dead zone and quantized compiler seam symmetry (`TLA-19/20`); hardened SSRF against DNS rebinding, IPv6 Teredo `2001::/32`, ISATAP `5efe`, multi-dot `localhost..`, and remote SVG (`TLA-21`); locked `useAuthStore` session liveness/monotonic quota and `useWorkbenchStore` stage-freeze & per-project isolation (`TLA-22/23/24/25`).
+
 ## [0.6.0] - 2026-12-04
 
 ### Added

@@ -1,6 +1,6 @@
 {
   "name": "design-workbench",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "AI 全链路室内/建筑/景观设计工作台（Code 智能体 + 无限节点画布）",
   "main": "./out/main/index.js",
   "author": "Design Workbench",
