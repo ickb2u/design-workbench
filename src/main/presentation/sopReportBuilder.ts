@@ -494,7 +494,7 @@ export function exportSopDeliveryReport(
         </div>
       </div>
       <div class="doc-meta">
-        <div>文档版本：v0.7.0 A4 随图版</div>
+        <div>文档版本：v0.7.1 A4 随图版</div>
         <div>生成日期：${esc(generatedAt)}</div>
         ${contactLine ? `<div>${esc(contactLine)}</div>` : ''}
       </div>

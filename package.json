@@ -1,19 +1,20 @@
 {
   "name": "design-workbench",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "AI 全链路室内/建筑/景观设计工作台（Code 智能体 + 无限节点画布）",
   "main": "./out/main/index.js",
   "author": "Design Workbench",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && node scripts/verify-packaged-app.mjs --bundle-only",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit",
     "lint:repo": "node scripts/repo-lint.mjs",
     "test": "node scripts/qa-regression.mjs",
     "test:props": "node scripts/property-tests.mjs",
     "test:all": "npm run typecheck && npm run lint:repo && npm test && npm run test:props",
-    "pack:mac": "npm run build && electron-builder --mac",
+    "verify:pack": "node scripts/verify-packaged-app.mjs",
+    "pack:mac": "npm run build && PYTHON_PATH=/usr/bin/python3 electron-builder --mac && npm run verify:pack",
     "pack:win": "npm run build && electron-builder --win",
     "pack:all": "npm run build && electron-builder --mac --win"
   },

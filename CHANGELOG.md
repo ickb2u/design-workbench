@@ -5,6 +5,14 @@ All notable changes to **Design Workbench（造境工作台）** are documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-09
+
+### Fixed
+- **Packaged Electron Startup Crash (`electron-builder` v25 Missing `call-bind-apply-helpers`)**: Bundled main-process pure-JS libraries (`exceljs`, `pptxgenjs`, `mammoth`) directly into `out/main/index.js` via `externalizeDepsPlugin({ exclude: ['exceljs', 'pptxgenjs', 'mammoth'] })` in `electron.vite.config.ts` and excluded unused `node_modules` from `app.asar` (`electron-builder.yml`), eliminating transitive dependency pruning failures and shrinking `app.asar` by >85%.
+
+### Added
+- **Automated Packaged-Bundle & ASAR Smoke Verification (`scripts/verify-packaged-app.mjs`)**: Wired `--bundle-only` zero-external-`require()` check into `npm run build` and full `app.asar` runtime boot + IPC + live Excel/PPTX export smoke verification into `npm run pack:mac` (`npm run verify:pack`).
+
 ## [0.7.0] - 2026-12-07
 
 ### Changed — 55% Lossless Codebase Compression & Velocity Hardening

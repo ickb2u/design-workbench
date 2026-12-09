@@ -1,6 +1,6 @@
-# 造境工作台 · Design Workbench `v0.7.0`
+# 造境工作台 · Design Workbench `v0.7.1`
 
-![Version](https://img.shields.io/badge/version-0.7.0-d4b483)
+![Version](https://img.shields.io/badge/version-0.7.1-d4b483)
 ![Electron](https://img.shields.io/badge/Electron-33-47848f)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6)
 ![TLA+](https://img.shields.io/badge/TLA%2B-25%20Invariants%20Verified-6ee7b7)
